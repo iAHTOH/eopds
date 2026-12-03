@@ -1,0 +1,43 @@
+# Личные заметки ассистента / локальные артефакты — НЕ в git
+.agent-notes.local
+
+# Конфигурация с секретами
+config/
+config.json
+.env
+*.env
+.env.*
+!.env.example
+
+# Сборка Go
+/eopds
+/eopds-scanner
+*.exe
+*.test
+*.out
+/bin/
+/dist/
+
+# Данные времени выполнения
+/books/
+/logs/
+/tmp/
+/data/
+*.db
+*.db-journal
+*.sqlite
+*.sqlite3
+
+# Файлы ОС и редакторов
+.DS_Store
+Thumbs.db
+*.swp
+*~
+.idea/
+.vscode/
+
+# Релизные артефакты
+/checksums.txt
+
+# Локальные данные IDE-плагина Continue
+.continue/

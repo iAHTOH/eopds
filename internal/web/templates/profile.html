@@ -1,0 +1,189 @@
+{{define "content"}}
+<div class="prof-cards">
+<div class="card settings-content">
+    <header class="card-head">
+      <h1>{{T "profile.title"}}</h1>
+      <p class="muted">{{T "profile.subtitle"}}</p>
+    </header>
+
+    {{if .FlashErr}}<div class="alert" role="alert">{{.FlashErr}}</div>{{end}}
+    {{if .FlashOK}}<div class="alert alert-ok" role="status">{{.FlashOK}}</div>{{end}}
+    {{if .MustChangePassword}}<div class="alert" role="alert">{{T "profile.must_change_banner"}}</div>{{end}}
+
+    {{/* Аватар + краткая сводка */}}
+    <section class="prof-identity">
+      <div class="prof-avatar-wrap">
+        {{if .HasAvatar}}
+        <img class="prof-avatar" src="{{.AvatarURL}}" alt="" width="96" height="96">
+        {{else}}
+        <span class="prof-avatar prof-avatar-initial" aria-hidden="true">{{.Initial}}</span>
+        {{end}}
+      </div>
+      <div class="prof-identity-body">
+        <p class="prof-greet">{{T "profile.greeting_now"}}: <b>{{.GreetName}}</b></p>
+        <p class="muted">@{{.User.Username}} · <span class="badge badge-{{.User.Role}}">{{roleName .User.Role}}</span></p>
+        <div class="prof-avatar-actions form-actions">
+          <form method="post" action="/settings/profile/avatar" enctype="multipart/form-data" class="avatar-upload">
+  {{csrfField}}
+            <label class="avatar-file btn">
+              <input type="file" name="avatar" accept="image/png,image/jpeg,image/gif" onchange="this.form.submit()">
+              {{T "profile.avatar_upload"}}
+            </label>
+          </form>
+          {{if .HasAvatar}}
+          <form method="post" action="/settings/profile/avatar">
+  {{csrfField}}
+            <input type="hidden" name="delete" value="1">
+            <button type="submit" class="btn">{{T "profile.avatar_remove"}}</button>
+          </form>
+          {{end}}
+        </div>
+        <p class="muted small">{{T "profile.avatar_hint"}}</p>
+      </div>
+    </section>
+
+    {{/* Основные данные */}}
+    <h2 class="section-title" id="main">{{T "profile.section_main"}}</h2>
+    <form method="post" action="/settings/profile" autocomplete="off" id="prefs-form">
+  {{csrfField}}
+      <label class="row"><span>{{T "profile.display_name"}}</span>
+        <input name="display_name" value="{{.DisplayName}}" maxlength="100" placeholder="{{T "profile.display_name_ph"}}"></label>
+      <p class="muted small">{{T "profile.display_name_hint"}}</p>
+
+      <label class="row"><span>{{T "profile.email"}}</span>
+        <input type="email" name="email" value="{{.Email}}" placeholder="name@example.com"></label>
+      <p class="muted small">{{T "profile.email_hint"}}</p>
+
+      {{/* Подтверждение адреса: состояние + повторная отправка письма + ввод
+           6-значного кода из письма. Внутри формы профиля, чтобы всё было
+           рядом с полем почты; у элементов — свои formaction/method. */}}
+      {{if .Email}}
+      <div class="prof-verify">
+        {{if .EmailVerified}}
+        <span class="badge badge-admin">{{T "profile.email_verified"}}</span>
+        <span class="muted small">{{.EmailVerifiedDate}}</span>
+        {{else}}
+        <span class="badge badge-reader">{{T "profile.email_unverified"}}</span>
+        {{if .EmailVerifyAvailable}}
+        <button type="submit" class="btn" formaction="/settings/profile/verify">{{T "profile.email_verify_send"}}</button>
+        {{else}}
+        <span class="muted small">{{T "profile.email_verify_unavailable"}}</span>
+        {{end}}
+        {{end}}
+      </div>
+      {{/* Форма ввода 6-значного кода — только когда код ДЕЙСТВИТЕЛЬНО
+           отправлен: есть ожидающий код-токен (.EmailCodePending) и адрес
+           ещё не подтверждён. После подтверждения или до отправки письма
+           поле не показывается. */}}
+      {{if .EmailCodePending}}
+      <div class="prof-code">
+        <label class="row pref-row"><span>{{T "profile.email_code_label"}}</span>
+          <input name="code" inputmode="numeric" autocomplete="one-time-code"
+                 pattern="[0-9 ]{6,7}" maxlength="7" placeholder="123 456"></label>
+        <div class="form-actions">
+          <button type="submit" class="btn btn-accent"
+                  formaction="/settings/profile/verify/code"
+                  formnovalidate>{{T "profile.email_code_submit"}}</button>
+        </div>
+        <p class="muted small">{{T "profile.email_code_hint"}}</p>
+      </div>
+      {{end}}
+      <p class="muted small">{{T "profile.email_verify_hint"}}</p>
+      {{end}}
+
+      <h2 class="section-title">{{T "profile.section_prefs"}}</h2>
+      {{/* Предпочтения — строки «подпись слева, поле справа», поле прижато
+           к правому краю (как у блока «Профиль»). */}}
+      <label class="row pref-row"><span>{{T "profile.pref_lang"}}</span>
+        <select name="pref_lang">
+          <option value="" {{if eq .PrefLang ""}}selected{{end}}>{{T "profile.pref_default"}}</option>
+          <option value="ru" {{if eq .PrefLang "ru"}}selected{{end}}>Русский</option>
+          <option value="en" {{if eq .PrefLang "en"}}selected{{end}}>English</option>
+        </select>
+      </label>
+      <label class="row pref-row"><span>{{T "profile.pref_theme"}}</span>
+        <select name="pref_theme">
+          <option value="" {{if eq .PrefTheme ""}}selected{{end}}>{{T "profile.pref_default"}}</option>
+          <option value="light" {{if eq .PrefTheme "light"}}selected{{end}}>{{T "profile.theme_light"}}</option>
+          <option value="dark" {{if eq .PrefTheme "dark"}}selected{{end}}>{{T "profile.theme_dark"}}</option>
+        </select>
+      </label>
+      <label class="row pref-row"><span>{{T "profile.read_font"}}</span>
+        <select name="read_font">
+          <option value="" {{if eq .ReadFont ""}}selected{{end}}>{{T "profile.pref_default"}}</option>
+          <option value="serif" {{if eq .ReadFont "serif"}}selected{{end}}>{{T "profile.font_serif"}}</option>
+          <option value="sans" {{if eq .ReadFont "sans"}}selected{{end}}>{{T "profile.font_sans"}}</option>
+          <option value="mono" {{if eq .ReadFont "mono"}}selected{{end}}>{{T "profile.font_mono"}}</option>
+        </select>
+      </label>
+      <label class="row pref-row"><span>{{T "profile.read_font_size"}}</span>
+        <input type="number" name="read_font_size" min="50" max="300" step="10" value="{{.ReadFontSize}}" placeholder="100"></label>
+      <h2 class="section-title" id="notify">{{T "profile.section_notify"}}</h2>
+      {{/* Подписки на письма. Отправляются отдельной формой на каждой
+           странице: здесь — на новой странице, на странице профиля НЕ
+           отправляются (сервер только сохраняет состояние). */}}
+      {{/* Переключатель (как «Полный скан» в разделе «Сканирование»):
+           ввод принадлежит форме профиля через атрибут form. */}}
+      <label class="switch">
+        <input type="checkbox" form="prefs-form" name="notify_new_books" value="1"
+               {{if .NotifyNewBooks}}checked{{end}}>
+        <span class="switch-slider" aria-hidden="true"></span>
+        <span class="switch-label">{{T "profile.notify_new_books"}}</span>
+      </label>
+      <p class="muted small">{{T "profile.notify_new_books_hint"}}</p>
+
+      <div class="form-actions">
+        <button type="submit" class="btn btn-accent">{{T "profile.save"}}</button>
+      </div>
+    </form>
+
+    {{/* 18+ */}}
+    <h2 class="section-title" id="adult">{{T "profile.adult_title"}}</h2>
+    <div class="prof-adult">
+      <span class="prof-adult-label">{{T "profile.adult_label"}}</span>
+      {{if .AllowAdult}}
+      <span class="badge badge-admin">{{T "profile.adult_allowed"}}</span>
+      {{else}}
+      <span class="badge badge-reader">{{T "profile.adult_denied"}}</span>
+      {{end}}
+    </div>
+    <p class="muted small">{{T "profile.adult_hint"}}</p>
+</div>
+
+{{/* Отдельные модули: каждый — самостоятельная карточка .card рядом с
+     профилем (не внутри его рамки). */}}
+<div class="card settings-content">
+  <section class="form-section">
+    <h2 class="section-title" id="password">{{T "profile.section_password"}}</h2>
+    <p class="muted small">{{T "profile.password_hint"}}</p>
+    <form method="post" action="/settings/profile/password" autocomplete="off">
+{{csrfField}}
+      <label class="row pref-row"><span>{{T "profile.old_password"}}</span>
+        {{template "pw_input" .OldPasswordInput}}</label>
+      <label class="row pref-row"><span>{{T "profile.new_password"}}</span>
+        {{template "pw_input" .NewPasswordInput}}</label>
+      <label class="row pref-row"><span>{{T "profile.confirm_password"}}</span>
+        {{template "pw_input" .ConfirmPasswordInput}}</label>
+      <div class="form-actions">
+        <button type="submit" class="btn btn-accent">{{T "profile.change_password"}}</button>
+      </div>
+    </form>
+  </section>
+</div>
+
+<div class="card settings-content">
+  <section class="form-section">
+    <h2 class="section-title" id="security">{{T "profile.section_security"}}</h2>
+    <p class="muted small">{{T "profile.logout_others_hint"}}</p>
+    <form method="post" action="/settings/profile/logout-others">
+{{csrfField}}
+      <div class="form-actions">
+        <button type="submit" class="btn">{{T "profile.logout_others"}}</button>
+      </div>
+    </form>
+  </section>
+</div>
+
+</div>
+{{template "pw_toggle_script"}}
+{{end}}

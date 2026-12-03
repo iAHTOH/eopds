@@ -1,0 +1,15 @@
+{{define "content"}}
+<div class="card card-narrow">
+  <header class="card-head">
+    <h1>{{T "verify.title"}}</h1>
+  </header>
+  {{if .Verified}}
+  <div class="alert alert-ok" role="status">{{.Message}}</div>
+  {{else}}
+  <div class="alert" role="alert">{{.Message}}</div>
+  {{end}}
+  <p class="muted small" style="margin-top:14px">
+    {{if .User}}<a href="/settings/profile">{{T "verify.to_profile"}}</a>{{else}}<a href="/login">{{T "verify.to_login"}}</a>{{end}}
+  </p>
+</div>
+{{end}}

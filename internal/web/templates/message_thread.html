@@ -1,0 +1,75 @@
+{{define "content"}}
+{{/* Переписка: сообщения + форма отправки. Новые сообщения подгружаются
+     опросом /messages/{id}/poll и дописываются в список без перезагрузки. */}}
+<div class="messages-wrap thread-wrap"
+     data-conv="{{.Conv.ID}}" data-last="{{.LastID}}" data-poll="/messages/{{.Conv.ID}}/poll">
+  <header class="thread-head">
+    <a class="icon-btn" href="/messages" title="{{T "messages.back"}}" aria-label="{{T "messages.back"}}">
+      <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M15 5 8 12l7 7"/>
+      </svg>
+    </a>
+    {{if .Conv.PeerAvatar}}
+    <img class="avatar avatar-sm" src="/settings/avatar?u={{.Conv.PeerID}}" alt="" width="32" height="32">
+    {{else}}
+    <span class="avatar avatar-sm avatar-initial" aria-hidden="true">{{initial .Conv.PeerName}}</span>
+    {{end}}
+    <div class="thread-peer">
+      <span class="thread-name">{{.Conv.PeerName}}</span>
+      {{if .Conv.PeerVerified}}<span class="badge badge-ok" title="{{T "messages.peer_verified"}}">{{T "messages.verified"}}</span>{{end}}
+    </div>
+    <div class="thread-actions">
+      <form method="post" action="/messages/{{.Conv.ID}}/mute">
+        {{csrfField}}
+        <input type="hidden" name="mute" value="{{if .Conv.MuteEmail}}0{{else}}1{{end}}">
+        <button type="submit" class="btn btn-ghost">
+          {{if .Conv.MuteEmail}}{{T "messages.unmute"}}{{else}}{{T "messages.mute"}}{{end}}
+        </button>
+      </form>
+      <form method="post" action="/messages/{{.Conv.ID}}/hide" onsubmit="return confirm('{{T "messages.confirm_hide"}}');">
+        {{csrfField}}
+        <button type="submit" class="btn btn-ghost btn-danger">{{T "messages.delete"}}</button>
+      </form>
+    </div>
+  </header>
+
+  {{if .FlashOK}}<div class="alert alert-ok" role="status">{{.FlashOK}}</div>{{end}}
+  {{if .FlashErr}}<div class="alert" role="alert">{{.FlashErr}}</div>{{end}}
+
+  <section class="card thread" id="thread">
+    {{if .Messages}}
+    <ol class="msg-items" id="msg-items">
+      {{range .Messages}}
+      <li class="msg-item{{if .Mine}} msg-mine{{end}}" data-id="{{.ID}}">
+        {{if not .Mine}}
+        <span class="msg-author">{{.SenderName}}</span>
+        {{end}}
+        <div class="msg-bubble">
+          <div class="msg-text">{{.Body}}</div>
+          <div class="msg-meta">
+            <time datetime="{{.CreatedAt}}">{{.CreatedAt}}</time>
+            {{if .EditedAt}}<span class="muted"> · {{T "messages.edited"}}</span>{{end}}
+          </div>
+        </div>
+      </li>
+      {{end}}
+    </ol>
+    {{else}}
+    <p class="muted msg-empty" id="msg-empty">{{T "messages.thread_empty"}}</p>
+    {{end}}
+    <div id="bottom"></div>
+  </section>
+
+  <form method="post" action="/messages/{{.Conv.ID}}/send" class="card msg-form">
+    {{csrfField}}
+    <label class="sr-only" for="msg-body">{{T "messages.placeholder"}}</label>
+    <textarea id="msg-body" name="body" rows="3" maxlength="{{.MessageMaxLen}}"
+              placeholder="{{T "messages.placeholder"}}" required></textarea>
+    <div class="msg-form-foot">
+      <span class="muted msg-hint">{{T "messages.enter_hint"}}</span>
+      <button type="submit" class="btn btn-primary">{{T "messages.send"}}</button>
+    </div>
+  </form>
+</div>
+<script src="/static/js/messages.js" defer></script>
+{{end}}

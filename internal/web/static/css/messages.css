@@ -1,0 +1,226 @@
+/* ==== Личные сообщения (ЛС) ====
+   Список диалогов, переписка и форма отправки. Используются переменные тем
+   (--card, --border, --accent и т.д.), поэтому оформление работает в обеих
+   темах. */
+
+.messages-wrap {
+  max-width: 1080px;
+  margin: 0 auto;
+}
+
+.msg-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(240px, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+@media (max-width: 800px) {
+  .msg-layout { grid-template-columns: 1fr; }
+}
+
+.msg-list-title {
+  margin: 0 0 10px;
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+.msg-empty { margin: 8px 0; }
+
+/* --- список диалогов --- */
+.conv-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.conv-item { border-bottom: 1px solid var(--border); }
+.conv-item:last-child { border-bottom: none; }
+
+.conv-link {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 4px;
+  color: inherit;
+  text-decoration: none;
+}
+
+.conv-link:hover { background: var(--hover-bg); }
+
+.conv-body {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.conv-name { font-weight: 600; }
+
+.conv-preview {
+  color: var(--muted);
+  font-size: .85rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.conv-unread .conv-name { color: var(--accent); }
+.conv-me { color: var(--muted); }
+
+.badge-count {
+  min-width: 22px;
+  text-align: center;
+  background: var(--accent);
+  color: var(--btn-text);
+  border-radius: 11px;
+  padding: 2px 7px;
+  font-size: .75rem;
+  font-weight: 600;
+}
+
+/* --- «новое сообщение» --- */
+.msg-new-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.msg-new-form .btn-primary { margin-top: 4px; }
+
+.msg-hint { font-size: .8rem; }
+
+/* --- переписка --- */
+.thread-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 860px;
+  margin: 0 auto;
+}
+
+.thread-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.thread-peer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.thread-name { font-weight: 600; font-size: 1.05rem; }
+
+.thread-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.thread {
+  max-height: 62vh;
+  overflow-y: auto;
+  padding: 12px;
+}
+
+.msg-items {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.msg-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  max-width: 78%;
+}
+
+.msg-item.msg-mine { align-self: flex-end; align-items: flex-end; }
+
+.msg-author {
+  font-size: .78rem;
+  color: var(--muted);
+  margin: 0 4px 2px;
+}
+
+.msg-bubble {
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: var(--hint-bg, var(--hover-bg));
+  border: 1px solid var(--border);
+}
+
+.msg-mine .msg-bubble {
+  background: var(--active-bg);
+  border-color: transparent;
+}
+
+.msg-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.msg-meta {
+  margin-top: 3px;
+  font-size: .72rem;
+  color: var(--muted);
+}
+
+.msg-form { margin-top: 4px; }
+
+.msg-form textarea {
+  width: 100%;
+  resize: vertical;
+  min-height: 64px;
+  padding: 9px 11px;
+  font: inherit;
+  color: var(--text);
+  background: var(--input-bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.msg-form textarea:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--focus-ring);
+}
+
+.msg-form-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.msg-form .btn-primary {
+  width: auto;
+  margin-top: 0;
+  padding: 8px 18px;
+}
+
+/* --- бейдж непрочитанных в шапке --- */
+.icon-btn.has-unread { position: relative; }
+
+.icon-badge {
+  position: absolute;
+  top: -4px;
+  right: -6px;
+  min-width: 16px;
+  padding: 0 4px;
+  font-size: .65rem;
+  line-height: 16px;
+  text-align: center;
+  font-weight: 700;
+  color: var(--btn-text);
+  background: var(--accent);
+  border-radius: 8px;
+}

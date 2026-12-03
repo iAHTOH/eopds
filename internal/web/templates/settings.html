@@ -1,0 +1,661 @@
+{{define "content"}}
+<div class="settings-wrap">
+  {{template "settings_nav" .}}
+  <div class="card settings-content">
+    {{if eq .Sec "users"}}
+    {{template "settings_users" .}}
+    {{else if eq .Sec "scan"}}
+    {{template "settings_scan" .}}
+    {{else if eq .Sec "mail"}}
+    {{template "settings_mail" .}}
+    {{else if eq .Sec "general"}}
+    {{template "settings_general" .}}
+    {{else if eq .Sec "updates"}}
+    {{template "settings_updates" .}}
+    {{else if or (eq .Sec "log") (eq .Sec "invites") (eq .Sec "requests")}}
+    {{template "settings_stub" .}}
+    {{else}}
+    {{template "settings_general" .}}
+    {{end}}
+  </div>
+</div>
+{{end}}
+
+{{define "settings_users"}}
+<header class="card-head">
+  <h1>{{T "settings.nav_users"}}</h1>
+  <p class="muted">{{T "settings.users_subtitle"}}</p>
+</header>
+
+{{if .GeneratedPassword}}
+<div class="alert alert-ok" role="status">
+  <strong>{{T "users.pw_title"}}</strong>
+  {{if .GeneratedFor}}<span class="muted small">— {{.GeneratedFor}}</span>{{end}}
+  <div class="gen-password" style="margin:.4rem 0;font-family:ui-monospace,monospace;font-size:1.2rem;letter-spacing:.03em">
+    <code id="gen-password">{{.GeneratedPassword}}</code>
+    <button type="button" class="btn btn-sm" id="copy-password"
+            data-copied="{{T "users.copied"}}"
+            data-failed="{{T "users.copy_failed"}}">{{T "users.copy"}}</button>
+  </div>
+  <span class="small muted">{{T "users.pw_once"}}</span>
+</div>
+{{end}}
+
+{{$flash := .UsersFlash}}
+{{if $flash}}
+{{$key := printf "users.flash.%s" $flash}}
+<div class="alert {{if or (eq $flash "delete_ok") (eq $flash "role_ok") (eq $flash "active_ok")}}alert-ok{{end}}" role="status">{{T $key}}</div>
+{{end}}
+
+{{if .CanManage}}
+<h2 class="section-title" id="add">{{T "users.add"}}</h2>
+<p class="muted small">{{T "users.add_hint"}}</p>
+<section class="form-section">
+<form method="post" action="/settings/users/create" class="users-add" autocomplete="off">
+  {{csrfField}}
+  <label class="row"><span>{{T "users.username"}}</span>
+    <input name="username" required minlength="3" maxlength="32" spellcheck="false"
+           pattern="[A-Za-z0-9_.\-]{3,32}" placeholder="reader"></label>
+  <label class="row"><span>{{T "users.email_optional"}}</span>
+    <input name="email" type="email" spellcheck="false" placeholder="user@example.com"></label>
+  <label class="row"><span>{{T "users.role"}}</span>
+    <select name="role">
+      <option value="reader">{{roleName "reader"}}</option>
+      {{if .IsRealAdmin}}
+      <option value="moderator">{{roleName "moderator"}}</option>
+      <option value="admin">{{roleName "admin"}}</option>
+      {{end}}
+    </select></label>
+  <p class="muted small">{{T "users.pw_auto_hint"}}</p>
+  <div class="form-actions">
+    <button type="submit" class="btn btn-accent">{{T "users.create"}}</button>
+  </div>
+</form>
+</section>
+
+<h2 class="section-title" id="invite">{{T "users.invite_title"}}</h2>
+<p class="muted small">{{T "users.invite_hint"}}</p>
+<section class="form-section">
+<form method="post" action="/settings/users/invite" class="users-invite" autocomplete="off">
+  {{csrfField}}
+  <label class="row"><span>{{T "users.email"}}</span>
+    <input name="email" type="email" required spellcheck="false" placeholder="user@example.com"></label>
+  <label class="row"><span>{{T "users.role"}}</span>
+    <select name="role">
+      <option value="reader">{{roleName "reader"}}</option>
+      {{if .IsRealAdmin}}
+      <option value="moderator">{{roleName "moderator"}}</option>
+      <option value="admin">{{roleName "admin"}}</option>
+      {{end}}
+    </select></label>
+  <div class="form-actions">
+    <button type="submit" class="btn">{{T "users.invite_send"}}</button>
+  </div>
+</form>
+</section>
+{{end}}
+
+<h2 class="section-title" id="users">{{T "settings.nav_users"}}</h2>
+<table class="table">
+  <thead>
+    <tr>
+      <th>#</th>
+      <th>{{T "users.username"}}</th>
+      <th>{{T "users.email"}}</th>
+      <th>{{T "users.role"}}</th>
+      <th>{{T "users.status"}}</th>
+      <th>{{T "users.created"}}</th>
+      {{if .CanManage}}<th>{{T "users.actions"}}</th>{{end}}
+    </tr>
+  </thead>
+  <tbody>
+    {{range .UserRows}}
+    {{$u := .User}}
+    <tr>
+      <td>{{$u.ID}}</td>
+      <td>{{$u.Username}}{{if $u.IsRoot}} <span class="badge badge-root">root</span>{{end}}
+        {{if $u.MustChangePassword}} <span class="badge badge-moderator" title="{{T "users.must_change_hint"}}">{{T "users.must_change"}}</span>{{end}}</td>
+      <td>{{if $u.Email}}{{$u.Email}}{{else}}<span class="muted">—</span>{{end}}</td>
+      <td><span class="badge badge-{{$u.Role}}">{{roleName $u.Role}}</span></td>
+      <td>{{if $u.IsActive}}<span class="dot dot-on"></span>{{T "users.active"}}{{else}}<span class="dot dot-off"></span>{{T "users.inactive"}}{{end}}</td>
+      <td class="muted">{{$u.CreatedAt}}</td>
+      {{if $.CanManage}}
+      <td class="user-actions">
+        {{if .CanRole}}
+        <form method="post" action="/settings/users/{{$u.ID}}/role" class="inline-form">
+          {{csrfField}}
+          <select name="role" onchange="this.form.submit()" title="{{T "users.change_role"}}">
+            <option value="reader" {{if eq $u.Role "reader"}}selected{{end}}>{{roleName "reader"}}</option>
+            <option value="moderator" {{if eq $u.Role "moderator"}}selected{{end}}>{{roleName "moderator"}}</option>
+            <option value="admin" {{if eq $u.Role "admin"}}selected{{end}}>{{roleName "admin"}}</option>
+          </select>
+        </form>
+        {{end}}
+        {{if .CanManage}}
+        <form method="post" action="/settings/users/{{$u.ID}}/active" class="inline-form">
+          {{csrfField}}
+          <input type="hidden" name="active" value="{{if $u.IsActive}}0{{else}}1{{end}}">
+          <button type="submit" class="btn btn-sm">{{if $u.IsActive}}{{T "users.disable"}}{{else}}{{T "users.enable"}}{{end}}</button>
+        </form>
+        <form method="post" action="/settings/users/{{$u.ID}}/password" class="inline-form">
+          {{csrfField}}
+          <button type="submit" class="btn btn-sm">{{T "users.reset_pw"}}</button>
+        </form>
+        {{end}}
+        {{if .CanDelete}}
+        <form method="post" action="/settings/users/{{$u.ID}}/delete" class="inline-form"
+              onsubmit="return confirm('{{T "users.delete_confirm"}}');">
+          {{csrfField}}
+          <input type="hidden" name="confirm" value="yes">
+          <button type="submit" class="btn btn-sm btn-dark-danger">{{T "users.delete"}}</button>
+        </form>
+        {{end}}
+      </td>
+      {{end}}
+    </tr>
+    {{else}}
+    <tr><td colspan="7" class="muted">{{T "users.empty"}}</td></tr>
+    {{end}}
+  </tbody>
+</table>
+
+<script>
+(function(){
+  // Копирование сгенерированного пароля в буфер обмена. navigator.clipboard
+  // доступен только в secure context (HTTPS/localhost); при работе по plain
+  // HTTP используем фолбэк через временный <textarea> + execCommand.
+  var btn = document.getElementById('copy-password');
+  var code = document.getElementById('gen-password');
+  if (!btn || !code) return;
+  var label = btn.textContent;
+  var resetTimer = null;
+
+  function flash(ok) {
+    btn.textContent = ok ? btn.dataset.copied : btn.dataset.failed;
+    if (resetTimer) clearTimeout(resetTimer);
+    resetTimer = setTimeout(function(){ btn.textContent = label; }, 1800);
+  }
+
+  function legacyCopy(text) {
+    var ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'absolute';
+    ta.style.left = '-9999px';
+    document.body.appendChild(ta);
+    ta.select();
+    var ok = false;
+    try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+    document.body.removeChild(ta);
+    return ok;
+  }
+
+  btn.addEventListener('click', function(){
+    var text = code.textContent || '';
+    if (navigator.clipboard && window.isSecureContext) {
+      navigator.clipboard.writeText(text).then(function(){ flash(true); },
+        function(){ flash(legacyCopy(text)); });
+    } else {
+      flash(legacyCopy(text));
+    }
+  });
+})();
+</script>
+{{end}}
+
+{{define "settings_scan"}}
+<header class="card-head">
+  <h1>{{T "settings.nav_scan"}}</h1>
+  <p class="muted">{{T "settings.scan_subtitle"}}</p>
+</header>
+
+<!-- Плашка прогресса фонового сканирования (управляется через /scan/status). -->
+<div id="scan-progress" class="alert alert-info" role="status" hidden>
+  <strong id="sp-title">Сканирование идёт…</strong>
+  <span id="sp-dots"></span>
+  <div class="scan-stats">
+    <span>{{T "scan.found"}}: <b id="sp-found">0</b></span>
+    <span>{{T "scan.created"}}: <b id="sp-created">0</b></span>
+    <span>{{T "scan.updated"}}: <b id="sp-updated">0</b></span>
+    <span>{{T "scan.errors"}}: <b id="sp-errors">0</b></span>
+    <span>{{T "scan.skipped"}}: <b id="sp-skipped">0</b></span>
+    <span class="muted">⏱ <b id="sp-elapsed">0</b></span>
+  </div>
+  <p class="small muted" style="margin:.4rem 0 0">Процесс идёт в фоне — можно закрыть страницу, сканирование продолжится.</p>
+</div>
+
+{{if eq .ScanStatus "done"}}
+<div class="alert alert-ok" role="status">
+  {{T "scan.done"}}: {{T "scan.found"}} {{.Found}} ({{T "scan.created"}} {{.Created}}, {{T "scan.updated"}} {{.Updated}}), {{T "scan.parsed"}} {{.Parsed}}{{if .Errors}}, {{T "scan.errors"}} {{.Errors}}{{end}}{{if .Skipped}}, {{T "scan.skipped"}} {{.Skipped}}{{end}}.
+  <br><span class="small muted">{{T "dash.scan_start"}}: {{.StartedAt}} · {{T "dash.scan_duration"}}: {{.Elapsed}}</span>
+</div>
+{{else if eq .ScanStatus "no_paths"}}
+<div class="alert" role="alert">{{T "scan.no_paths"}}</div>
+{{else if eq .ScanStatus "busy"}}
+<div class="alert" role="alert">{{T "scan.busy"}}</div>
+{{else if eq .ScanStatus "error"}}
+<div class="alert" role="alert">{{T "scan.error"}}</div>
+{{end}}
+
+<h2 class="section-title" id="scan">{{T "settings.scan_dirs"}}</h2>
+<p class="muted">{{T "settings.scan_dirs_hint"}}</p>
+{{if eq .ScanErr "not_abs"}}
+<div class="alert" role="alert">{{T "settings.scan_err_not_abs"}}</div>
+{{else if eq .ScanErr "no_dir"}}
+<div class="alert" role="alert">{{T "settings.scan_err_no_dir"}}</div>
+{{end}}
+<section class="form-section">
+<form method="post" action="/settings/scan-dirs" class="scan-dirs">
+  {{csrfField}}
+  <div id="scan-dirs-list" class="scan-dirs-list">
+    {{range .ScanPaths}}
+    <div class="scan-dir-row">
+      <input name="path" value="{{.}}" placeholder="{{T "settings.scan_example"}}" spellcheck="false">
+      <button type="button" class="icon-btn dir-remove" title="{{T "settings.remove_dir"}}" aria-label="{{T "settings.remove_dir"}}">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M5 12h14"/></svg>
+      </button>
+    </div>
+    {{end}}
+  </div>
+  <!-- Эталон строки каталога: JS клонирует её, если строк в списке пока нет
+       (чистая установка — каталоги не заданы). -->
+  <template id="scan-dir-tpl">
+    <div class="scan-dir-row">
+      <input name="path" value="" placeholder="{{T "settings.scan_example"}}" spellcheck="false">
+      <button type="button" class="icon-btn dir-remove" title="{{T "settings.remove_dir"}}" aria-label="{{T "settings.remove_dir"}}">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M5 12h14"/></svg>
+      </button>
+    </div>
+  </template>
+  <div class="form-actions">
+    <button type="button" class="icon-btn" id="add-scan-dir" title="{{T "settings.add_dir"}}" aria-label="{{T "settings.add_dir"}}">
+      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+    </button>
+    <button type="submit" class="btn btn-accent">{{T "settings.save"}}</button>
+  </div>
+</form>
+</section>
+
+{{if .IsAdmin}}
+<h2 class="section-title" id="run">{{T "scan.run"}}</h2>
+<p class="muted small">{{T "scan.note"}}</p>
+<section class="form-section">
+<form method="post" action="/scan/run" class="scan-run" id="scan-form">
+  {{csrfField}}
+  <div class="form-actions">
+    <button type="submit" class="btn btn-accent" id="scan-btn">{{T "scan.run"}}</button>
+    <label class="switch" title="{{T "scan.full"}}">
+      <input type="checkbox" name="full" value="1" id="scan-full">
+      <span class="switch-slider" aria-hidden="true"></span>
+      <span class="switch-label">{{T "scan.full"}}</span>
+    </label>
+  </div>
+</form>
+</section>
+{{end}}
+
+<h2 class="section-title" id="danger">{{T "settings.danger"}}</h2>
+<p class="muted">{{T "settings.clear_library_hint"}}</p>
+<section class="form-section">
+<form method="post" action="/settings/clear-library" class="danger-zone"
+      onsubmit="return confirm('{{T "settings.clear_library_confirm"}}');">
+  {{csrfField}}
+  <input type="hidden" name="confirm" value="yes">
+  <div class="form-actions">
+    <button type="submit" class="btn btn-dark-danger">{{T "settings.clear_library"}}</button>
+  </div>
+</form>
+</section>
+
+<script>
+(function(){
+  // Управление списком каталогов.
+  var list = document.getElementById('scan-dirs-list');
+  var add = document.getElementById('add-scan-dir');
+  var tpl = document.getElementById('scan-dir-tpl');
+  if (add && list) {
+    // newRow() возвращает новый элемент строки каталога: клонирует первую
+    // существующую строку, а если список пуст (чистая установка — каталоги
+    // ещё не заданы) — берёт эталон из <template>.
+    function newRow() {
+      var src = list.querySelector('.scan-dir-row');
+      if (src) return src.cloneNode(true);
+      if (tpl && tpl.content && tpl.content.firstElementChild) {
+        return tpl.content.firstElementChild.cloneNode(true);
+      }
+      return null;
+    }
+    add.addEventListener('click', function(){
+      var clone = newRow();
+      if (!clone) return;
+      var input = clone.querySelector('input');
+      if (input) input.value = '';
+      list.appendChild(clone);
+      if (input) input.focus();
+    });
+    list.addEventListener('click', function(e){
+      var btn = e.target.closest('.dir-remove');
+      if (!btn) return;
+      var rows = list.querySelectorAll('.scan-dir-row');
+      if (rows.length > 1) { btn.closest('.scan-dir-row').remove(); }
+      else { var i = btn.closest('.scan-dir-row').querySelector('input'); if (i) i.value = ''; }
+    });
+  }
+
+  // Опрос статуса фонового сканирования.
+  var box = document.getElementById('scan-progress');
+  var btn = document.getElementById('scan-btn');
+  if (!box) return;
+  var startedAt = 0, pollTimer = null;
+
+  function fmt(ms) {
+    var s = Math.floor(ms / 1000), h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), sec = s % 60;
+    if (h) return h + ' ч ' + m + ' мин ' + sec + ' с';
+    if (m) return m + ' мин ' + sec + ' с';
+    return sec + ' с';
+  }
+  function set(id, v) { var e = document.getElementById(id); if (e) e.textContent = v; }
+
+  function render(st) {
+    if (st.running) {
+      box.hidden = false;
+      if (!startedAt) startedAt = Date.parse(st.started_at || '') || Date.now();
+      set('sp-found', st.found || 0);
+      set('sp-created', st.created || 0);
+      set('sp-updated', st.updated || 0);
+      set('sp-errors', st.errors || 0);
+      set('sp-skipped', st.skipped || 0);
+      set('sp-elapsed', fmt(Date.now() - startedAt));
+      if (btn) { btn.disabled = true; btn.classList.add('is-busy'); }
+      set('sp-dots', '.'.repeat((Math.floor((Date.now() - startedAt) / 700) % 3) + 1));
+    } else {
+      box.hidden = true;
+      if (btn) { btn.disabled = false; btn.classList.remove('is-busy'); }
+      if (startedAt) {
+        startedAt = 0;
+        if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+        location.reload();
+      }
+    }
+  }
+
+  function poll() {
+    fetch('/scan/status', {credentials: 'same-origin', headers: {'Accept': 'application/json'}})
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (st) { if (st) render(st); })
+      .catch(function () {});
+  }
+
+  pollTimer = setInterval(poll, 2000);
+  poll();
+})();
+</script>
+{{end}}
+
+{{define "settings_general"}}
+<header class="card-head">
+  <h1>{{T "settings.nav_general"}}</h1>
+  <p class="muted">{{T "settings.subtitle"}}</p>
+</header>
+<p class="muted">{{T "settings.stub"}}</p>
+{{end}}
+
+{{define "settings_mail"}}
+{{$s := .SMTP}}
+<header class="card-head">
+  <h1>{{T "settings.nav_mail"}}</h1>
+  <p class="muted">{{T "settings.mail_subtitle"}}</p>
+</header>
+
+<div class="mail-status">
+  {{if eq $s.SenderStatus "on"}}<span class="badge badge-admin">{{T "mail.status.on"}}</span>
+  {{else if eq $s.SenderStatus "off"}}<span class="badge badge-reader">{{T "mail.status.off"}}</span>
+  {{else}}<span class="badge badge-moderator">{{T "mail.status.incomplete"}}</span>{{end}}
+  {{if $s.VerifiedAt}}<span class="badge badge-reader" title="{{$s.VerifyMsg}}">✓ {{T "mail.status.verified"}} {{$s.VerifiedAt}}</span>
+  {{else}}<span class="badge badge-reader">{{T "mail.status.never"}}</span>{{end}}
+</div>
+
+{{if .MailFlash}}
+<div class="alert alert-ok" role="status">{{T (printf "mail.%s" .MailFlash)}}
+  {{if .MailError}}<br>{{.MailError}}{{end}}
+  {{if $s.VerifyMsg}}<br><span class="small">{{if $s.VerifiedAt}}{{T "mail.verified"}} — {{end}}{{$s.VerifyMsg}}</span>{{end}}
+</div>
+{{else if .MailError}}<div class="alert" role="alert">{{.MailError}}</div>
+{{else if $s.VerifyMsg}}<div class="alert {{if $s.VerifiedAt}}alert-ok{{end}}" role="status">
+  {{if $s.VerifiedAt}}{{T "mail.verified"}} — {{end}}{{$s.VerifyMsg}}</div>{{end}}
+
+<h2 class="section-title" id="smtp">{{T "mail.group_connection"}}</h2>
+<section class="form-section">
+<form method="post" action="/settings/mail" autocomplete="off">
+  {{csrfField}}
+  <label class="row"><span>{{T "mail.host"}}</span>
+    <input name="host" value="{{$s.FormHost}}" placeholder="{{T "mail.host_hint"}}" spellcheck="false" required></label>
+  <label class="row"><span>{{T "mail.port"}}</span>
+    <input name="port" type="number" min="1" max="65535" value="{{$s.FormPort}}" required></label>
+  <label class="row"><span>{{T "mail.security"}}</span>
+    <select name="security">
+      <option value="smtps" {{if eq $s.FormSecurity "smtps"}}selected{{end}}>{{T "mail.sec_smtps"}}</option>
+      <option value="starttls" {{if eq $s.FormSecurity "starttls"}}selected{{end}}>{{T "mail.sec_starttls"}}</option>
+      <option value="none" {{if eq $s.FormSecurity "none"}}selected{{end}}>{{T "mail.sec_none"}}</option>
+    </select></label>
+  <label class="row"><span>{{T "mail.username"}}</span>
+    <input name="username" value="{{$s.FormUsername}}" autocomplete="off" spellcheck="false"></label>
+  <label class="row"><span>{{T "mail.password"}}</span>
+    {{template "pw_input" $s.PasswordInput}}</label>
+  <p class="muted small">{{T "mail.password_keep"}} {{T "mail.password_clear"}}</p>
+
+  <h2 class="section-title">{{T "mail.group_sender"}}</h2>
+  <label class="row"><span>{{T "mail.from_addr"}}</span>
+    <input name="from_addr" type="text" value="{{$s.FormFromAddr}}" spellcheck="false"
+           placeholder="address@example.com" required></label>
+  <label class="row"><span>{{T "mail.from_name"}}</span>
+    <input name="from_name" value="{{$s.FormFromName}}"></label>
+  <label class="row"><span>{{T "mail.reply_to"}}</span>
+    <input name="reply_to" type="email" value="{{$s.FormReplyTo}}" spellcheck="false"></label>
+
+  <h2 class="section-title">{{T "mail.group_links"}}</h2>
+  <label class="row"><span>{{T "mail.public_url"}}</span>
+    <input name="public_url" type="url" value="{{$s.FormPublicURL}}" spellcheck="false"
+           placeholder="https://library.example.com"></label>
+  <p class="muted small">{{T "mail.public_url_hint"}}</p>
+
+  <h2 class="section-title">{{T "mail.group_test"}}</h2>
+  <!-- Переключатель включения отправки — как «Полный скан» в разделе
+       «Сканирование» (общий класс .switch). -->
+  <label class="switch">
+    <input type="checkbox" name="enabled" value="1" {{if $s.FormEnabled}}checked{{end}}>
+    <span class="switch-slider" aria-hidden="true"></span>
+    <span class="switch-label">{{T "mail.enabled"}}</span>
+  </label>
+  <p class="muted small">{{T "mail.enabled_hint"}}</p>
+
+  <!-- Получатель тестового письма (пусто — возьмётся адрес отправителя). -->
+  <label class="row"><span>{{T "mail.test_to"}}</span>
+    <input name="to" type="text" value="{{.TestTo}}" spellcheck="false"
+           placeholder="address@example.com"></label>
+  <p class="muted small">{{T "mail.verify_hint"}}</p>
+
+  <!-- Все кнопки — внутри формы SMTP: браузер отправляет поля текущей формы,
+       если у кнопки нет атрибута form="…". formaction задаёт свой обработчик. -->
+  <div class="form-actions">
+    <button type="submit" class="btn btn-accent">{{T "mail.save"}}</button>
+    <button type="submit" class="btn"
+            formaction="/settings/mail/verify" formmethod="post">{{T "mail.verify"}}</button>
+    <button type="submit" class="btn"
+            formaction="/settings/mail/test" formmethod="post">{{T "mail.test"}}</button>
+    {{if $s.UpdatedAt}}<span class="muted small">{{T "mail.updated"}} {{$s.UpdatedAt}}</span>{{end}}
+  </div>
+</form>
+</section>
+
+<h2 class="section-title" id="log">{{T "mail.group_log"}}</h2>
+<p class="muted small">{{T "mail.log_hint"}}</p>
+{{if .MailSent}}
+<table class="table">
+  <thead><tr>
+    <th>{{T "mail.col_time"}}</th><th>{{T "mail.col_recipient"}}</th>
+    <th>{{T "mail.col_template"}}</th><th>{{T "mail.col_status"}}</th>
+  </tr></thead>
+  <tbody>
+  {{range .MailSent}}
+    <tr>
+      <td class="nowrap small muted">{{.Time}}</td>
+      <td>{{.Recipient}}</td>
+      <td>{{if .Template}}{{T (printf "mail.tpl.%s" .Template)}}{{end}}</td>
+      <td><span class="badge {{if eq .Status "sent"}}badge-reader{{else if eq .Status "error"}}badge-admin{{else}}badge-moderator{{end}}">{{T (printf "mail.st.%s" .Status)}}</span>
+        {{if .Error}}<div class="muted small">{{.Error}}</div>{{end}}</td>
+    </tr>
+  {{end}}
+  </tbody>
+</table>
+{{else}}<p class="muted">{{T "mail.log_empty"}}</p>{{end}}
+
+<section class="form-section">
+<form method="post" action="/settings/mail/clear" class="danger-zone"
+      onsubmit="return confirm('{{T "mail.clear_log_confirm"}}');">
+  {{csrfField}}
+  <div class="form-actions">
+    <button type="submit" class="btn btn-dark-danger">{{T "mail.clear_log"}}</button>
+  </div>
+</form>
+</section>
+{{template "pw_toggle_script"}}
+{{end}}
+
+{{define "settings_updates"}}
+{{$st := .UpdStatus}}
+<header class="card-head">
+  <h1>{{T "settings.nav_updates"}}</h1>
+  <p class="muted">{{T "upd.subtitle"}}</p>
+</header>
+
+{{/* Плашка результата действия (?upd=…). */}}
+{{if .UpdFlash}}
+<div class="alert {{if or (eq .UpdFlash "applied") (eq .UpdFlash "latest")}}alert-ok{{else if eq .UpdFlash "found"}}alert-info{{end}}" role="status">
+  {{T (printf "upd.flash.%s" .UpdFlash)}}
+</div>
+{{end}}
+
+<div class="upd-status">
+  <div class="upd-row">
+    <span class="muted">{{T "upd.current"}}:</span>
+    <b>{{.CurrentVersion}}</b>
+  </div>
+  {{if .UpdEnabled}}
+  <div class="upd-row">
+    <span class="muted">{{T "upd.latest"}}:</span>
+    {{if $st.LatestVersion}}<b>{{$st.LatestVersion}}</b>{{else}}<span class="muted">—</span>{{end}}
+    {{if $st.UpdateAvailable}}<span class="badge badge-admin">{{T "upd.available"}}</span>{{end}}
+  </div>
+  <div class="upd-row">
+    <span class="muted">{{T "upd.checked_at"}}:</span>
+    {{if .UpdCheckedAt}}{{.UpdCheckedAt}}{{else}}<span class="muted">{{T "upd.never"}}</span>{{end}}
+  </div>
+  <div class="upd-row">
+    <span class="muted">{{T "upd.mode"}}:</span>
+    {{if and $st.InContainer .UpdDockerOTA}}<span class="badge badge-admin">{{T "upd.mode_docker"}}</span>
+    {{else if $st.InContainer}}<span class="badge badge-reader">{{T "upd.mode_container"}}</span>
+    {{else if $st.CanSelfUpdate}}<span class="badge badge-admin">{{T "upd.mode_binary"}}</span>
+    {{else}}<span class="badge badge-moderator">{{T "upd.mode_readonly"}}</span>{{end}}
+  </div>
+  {{else}}
+  <div class="alert" role="alert">{{T "upd.disabled"}}</div>
+  {{end}}
+</div>
+
+{{/* Ход операции обновления контейнера через Docker. */}}
+{{if .UpdOTA.Phase}}
+{{if or (eq .UpdOTA.Phase "starting") (eq .UpdOTA.Phase "prepared")}}
+<div class="alert alert-info" role="status">{{T "upd.ota_progress"}}</div>
+{{else if eq .UpdOTA.Phase "failed"}}
+<div class="alert" role="alert">{{T "upd.ota_failed"}}{{if .UpdOTA.Message}}: {{.UpdOTA.Message}}{{end}}</div>
+{{end}}
+{{end}}
+
+{{if $st.LastError}}
+<div class="alert" role="alert">{{T "upd.last_error"}}: {{$st.LastError}}</div>
+{{end}}
+
+{{if .UpdEnabled}}
+{{if and $st.InContainer .UpdDockerOTA}}
+<h2 class="section-title">{{T "upd.how_docker"}}</h2>
+<p class="muted">{{T "upd.docker_hint"}}</p>
+{{else if $st.InContainer}}
+<h2 class="section-title">{{T "upd.how_container"}}</h2>
+<p class="muted">{{T "upd.container_hint"}}</p>
+<pre class="upd-cmd"><code>docker compose pull &amp;&amp; docker compose up -d</code></pre>
+{{else if not $st.CanSelfUpdate}}
+<h2 class="section-title">{{T "upd.how_manual"}}</h2>
+<p class="muted">{{T "upd.manual_hint"}}</p>
+{{if $st.ReleaseURL}}<p><a href="{{$st.ReleaseURL}}" target="_blank" rel="noopener">{{T "upd.release_page"}}</a></p>{{end}}
+{{end}}
+
+<h2 class="section-title" id="version">{{T "upd.actions"}}</h2>
+<section class="form-section">
+  <div class="form-actions">
+    <form method="post" action="/settings/update/check" class="inline-form">
+      {{csrfField}}
+      <button type="submit" class="btn">{{T "upd.check"}}</button>
+    </form>
+    {{if and $st.UpdateAvailable (or $st.CanSelfUpdate (and $st.InContainer $.UpdDockerOTA))}}
+    <form method="post" action="/settings/update/apply" class="inline-form" id="upd-apply-form">
+      {{csrfField}}
+      <button type="submit" class="btn btn-accent" id="upd-apply-btn">{{T "upd.apply"}}</button>
+    </form>
+    {{end}}
+  </div>
+  {{if $st.ReleaseNotes}}
+  <details class="upd-notes">
+    <summary>{{T "upd.notes"}}</summary>
+    <pre class="upd-notes-body">{{$st.ReleaseNotes}}</pre>
+  </details>
+  {{end}}
+</section>
+
+{{/* После применения бинарник подменён, процесс перезапустится через ~0.5 с.
+     Страница опрашивает /api/health и перезагружается, когда сервис поднялся. */}}
+<script>
+(function(){
+  var form = document.getElementById('upd-apply-form');
+  if (!form) return;
+  var btn = document.getElementById('upd-apply-btn');
+  form.addEventListener('submit', function(){
+    if (btn) { btn.disabled = true; btn.classList.add('is-busy'); }
+  });
+})();
+</script>
+{{if eq .UpdFlash "applied"}}
+<div class="alert alert-info" id="upd-restart" role="status">{{T "upd.restarting"}}</div>
+<script>
+(function(){
+  // Опрос /api/health до подъёма сервиса после перезапуска.
+  var box = document.getElementById('upd-restart');
+  var tries = 0;
+  function poll(){
+    tries++;
+    fetch('/api/health', {credentials: 'same-origin', headers: {'Accept': 'application/json'}})
+      .then(function(r){ return r.ok ? r.json() : null; })
+      .then(function(st){
+        if (st && st.version && st.version !== 'dev') { location.reload(); return; }
+        if (tries > 75) { if (box) box.textContent = 'Timeout.'; return; }
+        setTimeout(poll, 1000);
+      })
+      .catch(function(){ if (tries <= 75) setTimeout(poll, 1000); });
+  }
+  setTimeout(poll, 1500);
+})();
+</script>
+{{end}}
+{{end}}
+{{end}}
+
+{{define "settings_stub"}}
+{{$key := "settings.nav_log"}}
+{{if eq .Sec "updates"}}{{$key = "settings.nav_updates"}}
+{{else if eq .Sec "invites"}}{{$key = "settings.nav_invites"}}
+{{else if eq .Sec "requests"}}{{$key = "settings.nav_requests"}}{{end}}
+<header class="card-head">
+  <h1>{{T $key}}</h1>
+</header>
+<div class="alert alert-info" role="status">{{T "settings.soon"}}</div>
+{{end}}

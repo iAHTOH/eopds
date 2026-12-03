@@ -1,0 +1,76 @@
+{{define "content"}}
+{{if .Popular}}{{template "popular_head" .}}{{end}}
+{{if .ShowList}}
+  {{if .Page.Items}}{{template "lib_book_list" .}}{{else}}<p class="muted">{{if .ShelfMode}}{{T "lib.shelf_empty"}}{{else}}{{T "lib.empty"}}{{end}}</p>{{end}}
+{{else}}
+  {{template "lib_prefix_index" .}}
+{{end}}
+{{end}}
+
+{{/* Шапка страницы «Популярные книги»: вкладки по критерию + сортировка. */}}
+{{define "popular_head"}}
+<div class="card popular-head">
+  <div class="lib-tabs popular-tabs">
+    <a href="/dashboard/popular?by=downloads{{if eq .Sort "asc"}}&sort=asc{{end}}"{{if eq .PopularKind "downloads"}} class="active"{{end}}>{{T "dash.popular_by_downloads"}}</a>
+    <a href="/dashboard/popular?by=rating{{if eq .Sort "asc"}}&sort=asc{{end}}"{{if eq .PopularKind "rating"}} class="active"{{end}}>{{T "dash.popular_by_rating"}}</a>
+    <span class="muted popular-total">{{T "lib.total"}}: {{.Page.Total}}</span>
+    <span class="popular-sort">
+      {{T "popular.sort"}}:
+      <a href="/dashboard/popular?by={{.PopularKind}}&sort=desc"{{if eq .Sort "desc"}} class="active-sort"{{end}}>↓</a>
+      <a href="/dashboard/popular?by={{.PopularKind}}&sort=asc"{{if eq .Sort "asc"}} class="active-sort"{{end}}>↑</a>
+    </span>
+  </div>
+</div>
+{{end}}
+
+{{define "lib_prefix_index"}}
+<div class="card">
+  <table class="table lib-index">
+    {{range .PrefixRows}}
+    <tr>
+      <td><a href="{{.URL}}" class="book-title">{{.Key}}</a></td>
+      <td style="text-align:right;"><span class="muted">{{T "lib.total_prefix"}} {{.Count}} {{T "lib.books_n"}}</span></td>
+    </tr>
+    {{else}}
+    <tr><td><p class="muted">{{T "lib.empty"}}</p></td></tr>
+    {{end}}
+  </table>
+</div>
+{{end}}
+
+{{define "lib_book_list"}}
+<div class="card">
+  <ul class="book-list">
+  {{range .Page.Items}}
+    <li class="book-row">
+      <table class="book-card">
+        <tr>
+          <td style="width:90px;padding-right:14px;">
+            <a href="/library/book/{{.ID}}">
+              <img src="/library/book/{{.ID}}/cover" width="80" alt="" loading="lazy" onerror="this.onerror=null;this.src='/static/img/eopds_nocover.webp'">
+            </a>
+          </td>
+          <td>
+            <p class="book-main">
+              <a class="book-title" href="/library/book/{{.ID}}"><b>{{.Title}}</b></a>
+            </p>
+            {{if .Authors}}<p class="muted small">{{T "lib.field_authors"}}: {{range $i, $a := .Authors}}{{if $i}}, {{end}}<a href="/library/books?author={{$a.ID}}">{{$a.Name}}</a>{{end}}</p>{{end}}
+            {{if .Genres}}<p class="muted small">{{T "lib.field_genres"}}: {{range $i, $g := .Genres}}{{if $i}}, {{end}}<a href="/library/books?genre={{$g.ID}}">{{$g.Code}}</a>{{end}}</p>{{end}}
+            {{if .Series}}<p class="muted small">{{T "lib.field_series"}}: {{range $i, $s := .Series}}{{if $i}}, {{end}}<a href="/library/books?series={{$s.ID}}">{{$s.Title}}</a>{{if $s.Seq}} #{{$s.Seq}}{{end}}{{end}}</p>{{end}}
+            <p class="muted small">{{T "lib.field_size"}}: {{kb .SizeBytes}} {{T "lib.kb"}}{{if .DocDate}} · {{T "lib.field_date"}}: {{.DocDate}}{{end}}</p>
+            {{if .Annotation}}<div class="annotation small">{{trim .Annotation 400}}</div>{{end}}
+            {{if $.ShelfMode}}
+            <form method="post" action="/library/shelf/{{.ID}}/remove" class="shelf-remove-form">
+  {{csrfField}}
+              <button type="submit" class="dl-link shelf-remove-btn">{{T "lib.shelf_remove"}}</button>
+            </form>
+            {{end}}
+          </td>
+        </tr>
+      </table>
+    </li>
+  {{end}}
+  </ul>
+  {{template "lib_pager" .Pagination}}
+</div>
+{{end}}

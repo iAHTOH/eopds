@@ -1,0 +1,67 @@
+{{define "settings_nav"}}
+<nav class="settings-nav card">
+  <p class="settings-nav-title">{{T "nav.settings"}}</p>
+  {{range .NavGroups}}
+  {{if .Title}}<span class="settings-nav-group">{{T .Title}}</span>{{end}}
+  {{range .Items}}
+  <a href="/settings?sec={{.Sec}}" class="settings-nav-item{{if eq .Sec $.Sec}} active{{end}}">{{T .Label}}</a>
+  {{end}}
+  {{end}}
+</nav>
+{{end}}
+
+{{/* pw_input — поле пароля с «глазиком» показа/скрытия.
+     Параметры: dict "id" (id поля) "name" (имя поля) "placeholder" "value"
+     "autocomplete" (по умолчанию new-password).
+     Используется в формах настроек; скрипт подключается здесь же
+     (template pw_toggle_script) или через {{template "pw_toggle_script"}}. */}}
+{{define "pw_input"}}
+<span class="pw-wrap">
+  <input id="{{.ID}}" name="{{.Name}}" type="password"
+         value="{{if .Value}}{{.Value}}{{end}}"
+         autocomplete="{{if .Autocomplete}}{{.Autocomplete}}{{else}}new-password{{end}}"
+         placeholder="{{if .Placeholder}}{{.Placeholder}}{{end}}"
+         {{if .Required}}required{{end}} {{if .MinLength}}minlength="{{.MinLength}}"{{end}}
+         data-pw-toggle="pw-toggle-{{.ID}}">
+  <button type="button" class="pw-toggle" id="pw-toggle-{{.ID}}"
+          aria-label="{{T "login.show_password"}}" aria-pressed="false"
+          data-hide-label="{{T "login.hide_password"}}" title="{{T "login.show_password"}}">
+    <svg class="ico-eye" viewBox="0 0 24 24" width="18" height="18" fill="none"
+         stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M1.5 12S5 5.5 12 5.5 22.5 12 22.5 12 19 18.5 12 18.5 1.5 12 1.5 12z"/>
+      <circle cx="12" cy="12" r="3"/>
+    </svg>
+    <svg class="ico-eye-off" viewBox="0 0 24 24" width="18" height="18" fill="none"
+         stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M17.94 17.94A10.6 10.6 0 0 1 12 19.5C5 19.5 1.5 12 1.5 12a19.7 19.7 0 0 1 5.06-5.94"/>
+      <path d="M9.9 4.24A10.5 10.5 0 0 1 12 4.5c7 0 10.5 7.5 10.5 7.5a19.8 19.8 0 0 1-3.22 4.24"/>
+      <path d="M9.88 9.88a3 3 0 0 0 4.24 4.24"/>
+      <line x1="2" y1="2" x2="22" y2="22"/>
+    </svg>
+  </button>
+</span>
+{{end}}
+
+{{/* Скрипт подключается один раз на страницу (id === "pw_toggle_script"). */}}
+{{define "pw_toggle_script"}}
+<script>
+(function () {
+  document.querySelectorAll('[data-pw-toggle]').forEach(function (input) {
+    var btn = document.getElementById(input.getAttribute('data-pw-toggle'));
+    if (!btn) return;
+    var labelShow = btn.getAttribute('aria-label');
+    var labelHide = btn.getAttribute('data-hide-label') || labelShow;
+    btn.addEventListener('click', function () {
+      var show = input.type === 'password';
+      input.type = show ? 'text' : 'password';
+      btn.setAttribute('aria-pressed', show ? 'true' : 'false');
+      btn.classList.toggle('is-active', show);
+      var lbl = show ? labelHide : labelShow;
+      btn.setAttribute('aria-label', lbl);
+      btn.setAttribute('title', lbl);
+      input.focus();
+    });
+  });
+})();
+</script>
+{{end}}

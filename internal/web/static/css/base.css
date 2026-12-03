@@ -1,0 +1,1472 @@
+/* Базовая структура EOPDS. Не содержит цветов — только переменные темы. */
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  font-size: 100%;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  background: var(--input-bg);
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 15px;
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+}
+
+a {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+a:hover {
+  color: var(--accent-hover);
+}
+
+/* --- Верхнее меню (topbar) --- */
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 50;
+  background: var(--header-bg);
+  border-bottom: 1px solid var(--border);
+  backdrop-filter: saturate(1.1);
+}
+
+.topbar-inner {
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 4px 20px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-decoration: none;
+  color: inherit;
+  flex: 0 0 auto;
+}
+
+.brand-logo {
+  height: 36px;
+  width: auto;
+  display: block;
+}
+
+.brand-text {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.1;
+}
+
+.brand-name {
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: .06em;
+  color: var(--brand);
+}
+
+.brand-sub {
+  font-size: 10px;
+  letter-spacing: .1em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 0 0 auto;
+  /* Прижимаем группу действий к правому краю шапки. */
+  margin-left: auto;
+}
+
+/* Центральный блок шапки: строка поиска сверху, меню категорий — под ней.
+   Вертикальные отступы минимизированы, чтобы шапка была компактной. */
+.topbar-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+}
+/* Строка поиска: растягивается на всю ширину центрального блока. */
+.topbar-search {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  width: 100%;
+}
+.topbar-search .searchbar {
+  width: 100%;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+/* Уменьшаем вертикальные отступы поиска и меню только внутри шапки. */
+.topbar-main .searchbar input[type="search"] { padding: 5px 14px; }
+.topbar-main .search-submit { padding: 5px 30px 5px 16px; }
+/* Меню категорий под строкой поиска — вплотную к строке поиска. */
+.topbar-main > .catnav {
+  min-width: 0;
+  margin-left: -12px;
+}
+.topbar-main > .catnav a { padding: 3px 12px; }
+/* На узких экранах поиск в шапке скрываем, чтобы не теснить
+   бренд и меню аккаунта (как ранее скрывалось горизонтальное меню). */
+@media (max-width: 900px) {
+  .topbar-search { display: none; }
+}
+
+/* Выбор языка */
+.lang-picker {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--muted);
+}
+
+.lang-picker .icon {
+  flex: 0 0 auto;
+}
+
+.lang-picker select {
+  width: auto;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: .04em;
+  cursor: pointer;
+}
+
+.lang-picker select:focus {
+  box-shadow: none;
+}
+
+/* Иконочная кнопка (переключатель темы) */
+.icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  color: var(--muted);
+  background: transparent;
+  transition: color .12s, border-color .12s, background-color .12s;
+}
+
+.icon-btn:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--hover-bg);
+}
+
+/* --- Контент --- */
+.page {
+  max-width: 980px;
+  margin: 0 auto;
+  padding: 28px 20px 48px;
+}
+
+.card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 28px 32px 32px;
+}
+
+.card-narrow {
+  max-width: 560px;
+  margin: 0 auto;
+}
+
+/* Рамка вокруг изображений (как у карточек-разделов). */
+.img-frame {
+  display: inline-block;
+  max-width: 100%;
+  padding: 10px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.img-frame img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border-radius: 6px;
+}
+
+.card-head {
+  margin: 0 0 20px;
+}
+
+.card-head h1 {
+  margin: 0 0 4px;
+  font-size: 22px;
+  font-weight: 600;
+}
+
+.muted {
+  color: var(--muted);
+  margin: 0;
+  font-size: 13px;
+}
+
+/* --- Формы --- */
+fieldset {
+  border: none;
+  border-top: 1px solid var(--border);
+  margin: 14px 0 0;
+  padding: 12px 0 0;
+}
+
+legend {
+  font-weight: 600;
+  font-size: 14px;
+  padding: 0 4px 0 0;
+}
+
+.row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 8px 0;
+}
+
+.row>span {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+input,
+select {
+  width: 100%;
+  padding: 9px 11px;
+  font: inherit;
+  color: var(--text);
+  background: var(--input-bg);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  outline: none;
+  transition: border-color .15s, box-shadow .15s;
+}
+
+input:focus,
+select:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--focus-ring);
+}
+
+.btn-primary {
+  width: 100%;
+  margin-top: 24px;
+  padding: 11px 16px;
+  font: inherit;
+  font-weight: 600;
+  color: var(--btn-text);
+  background: var(--accent);
+  border: none;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: background-color .15s;
+}
+
+.btn-primary:hover {
+  background: var(--accent-hover);
+}
+
+.danger-zone {
+  margin-top: 8px;
+}
+
+.alert {
+  margin: 16px 0 0;
+  padding: 11px 14px;
+  font-size: 14px;
+  color: var(--alert-text);
+  background: var(--alert-bg);
+  border: 1px solid var(--alert-border);
+  border-radius: 8px;
+}
+
+.alert-ok {
+  color: #7fce85;
+  background: rgba(89, 184, 94, .10);
+  border-color: rgba(89, 184, 94, .35);
+}
+
+.alert-info {
+  color: #7fb2ce;
+  background: rgba(89, 140, 184, .10);
+  border-color: rgba(89, 140, 184, .35);
+}
+
+/* Статистика идущего сканирования (плашка прогресса). */
+.scan-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  margin-top: 6px;
+  font-size: 14px;
+}
+.scan-stats b { font-variant-numeric: tabular-nums; }
+
+/* Кнопка в состоянии «идёт» — визуально неактивна. */
+.btn.is-busy, .btn-primary.is-busy {
+  opacity: .6;
+  cursor: progress;
+}
+
+/* Поле пароля с кнопкой-«глазиком» показа/скрытия */
+.pw-wrap {
+  position: relative;
+  display: block;
+}
+
+.pw-wrap input {
+  padding-right: 42px;
+}
+
+.pw-toggle {
+  position: absolute;
+  top: 0;
+  right: 0;
+  height: 100%;
+  width: 40px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  border-radius: 0 7px 7px 0;
+  transition: color .12s;
+}
+
+.pw-toggle:hover,
+.pw-toggle:focus-visible {
+  color: var(--accent);
+  outline: none;
+}
+
+.pw-toggle .ico-eye-off {
+  display: none;
+}
+
+.pw-toggle.is-active .ico-eye {
+  display: none;
+}
+
+.pw-toggle.is-active .ico-eye-off {
+  display: block;
+}
+
+.scan-run {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin: 8px 0 16px;
+}
+
+/* Toggle switch (переключатель «Полный скан») рядом с кнопкой запуска. */
+.switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+  user-select: none;
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.switch input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.switch-slider {
+  position: relative;
+  flex: 0 0 auto;
+  width: 42px;
+  height: 24px;
+  border-radius: 999px;
+  background: var(--input-bg);
+  border: 1px solid var(--border);
+  transition: background-color .15s, border-color .15s;
+}
+
+.switch-slider::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--muted);
+  transition: transform .18s, background-color .15s;
+}
+
+.switch input:checked + .switch-slider {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.switch input:checked + .switch-slider::after {
+  transform: translateX(18px);
+  background: var(--btn-text);
+}
+
+.switch input:focus-visible + .switch-slider {
+  box-shadow: 0 0 0 3px var(--focus-ring);
+}
+
+.switch:hover .switch-label {
+  color: var(--text);
+}
+
+.small {
+  font-size: 12px;
+}
+
+.portal-actions {
+  margin-top: 16px;
+}
+
+.portal-actions .btn-primary {
+  display: inline-block;
+  text-decoration: none;
+  width: auto;
+  padding: 10px 18px;
+}
+
+/* --- Каталоги сканирования --- */
+.scan-dirs {
+  margin-bottom: 24px;
+}
+
+.scan-dirs-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.scan-dir-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.scan-dir-row input {
+  flex: 1 1 auto;
+}
+
+.scan-dir-row .icon-btn {
+  flex: 0 0 auto;
+  height: 38px;
+  width: 38px;
+}
+
+/* ==== Единый набор элементов форм (профиль, сканирование, почта) ====
+   Один шаблон разметки во всех разделах настроек:
+     <section class="form-section">
+       <h2 class="section-title">…</h2>
+       <p class="muted small">…</p>
+       <label class="row">…</label>
+       <div class="form-actions"> <button …>…</button> </div>
+     </section>
+   Кнопки действий — стиль «Загрузить фото» из профиля:
+   компактная кнопка с рамкой, не на всю ширину. */
+
+/* Секция формы: отступы между блоками едины везде. */
+.form-section { margin: 0 0 20px; }
+.form-section:last-child { margin-bottom: 0; }
+.form-section > .section-title { margin-top: 0; }
+
+/* Ряд кнопок под полями (сохранить, проверить, отправить…). */
+.form-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+/* Базовая кнопка-действие: как «Загрузить фото» в профиле (dl-link). */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 4px 12px;
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--muted);
+  background: none;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: pointer;
+  text-decoration: none;
+  transition: color .12s, border-color .12s, background-color .12s;
+}
+.btn:hover { color: var(--accent); border-color: var(--accent); background: var(--hover-bg); }
+.btn:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--focus-ring); }
+.btn:disabled, .btn.is-busy { opacity: .55; cursor: default; }
+
+/* Главная кнопка секции — та же форма, но цветом акцента (для сохранения). */
+.btn-accent { color: var(--accent); border-color: var(--accent); }
+.btn-accent:hover { color: var(--btn-text); background: var(--accent); border-color: var(--accent); }
+
+/* Опасное действие — стиль тот же, цвет предупреждающий. */
+.btn-dark-danger { color: #b3261e; border-color: #b3261e; }
+.btn-dark-danger:hover { color: #fff; background: #b3261e; border-color: #b3261e; }
+
+/* Обёртка переключателя в строке действий — выравнивание по кнопкам. */
+.form-actions .switch { margin: 0; }
+
+/* Строка профиля/предпочтений: подпись слева, поле справа (прижато к
+   правому краю). Одно на всю ширину — никакого вертикального «размазывания». */
+.pref-row {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin: 10px 0;
+}
+
+.pref-row > span {
+  flex: 0 1 auto;
+}
+
+/* Поле не растягивается на всю ширину: фиксированная (но не слишком
+   широкая) ширина, прижато вправо. */
+.pref-row > select,
+.pref-row > input,
+.pref-row > .pw-wrap {
+  flex: 0 0 240px;
+  width: 240px;
+  max-width: 100%;
+}
+
+/* На узких экранах — обратно в столбик, поле на всю ширину. */
+@media (max-width: 520px) {
+  .pref-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .pref-row > select,
+  .pref-row > input,
+  .pref-row > .pw-wrap {
+    flex: 1 1 auto;
+    width: 100%;
+  }
+}
+
+/* --- Таблицы и бейджи --- */
+.section-title {
+  font-size: 16px;
+  margin: 4px 0 12px;
+  color: var(--text);
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+
+.table th,
+.table td {
+  text-align: left;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.table th {
+  color: var(--muted);
+  font-weight: 600;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: .04em;
+}
+
+.table tbody tr:hover {
+  background: var(--hover-bg);
+}
+
+.badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.badge-root {
+  background: var(--active-bg);
+  color: var(--accent);
+  margin-left: 4px;
+}
+
+.badge-admin {
+  background: rgba(241, 90, 35, .15);
+  color: var(--accent);
+}
+
+.badge-moderator {
+  background: rgba(90, 150, 241, .15);
+  color: #6b97e6;
+}
+
+.badge-reader {
+  background: rgba(120, 170, 90, .15);
+  color: #7fae5a;
+}
+
+.dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-right: 5px;
+  vertical-align: middle;
+}
+
+.dot-on {
+  background: #59b85e;
+}
+
+.dot-off {
+  background: #b85c5c;
+}
+
+/* --- Дашборд --- */
+.dash {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.stats {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 16px;
+}
+
+.stat {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.stat-label {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.stat-value {
+  font-size: 28px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+@media (max-width: 720px) {
+  .stats {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+/* --- Футер --- */
+/* Верхней линии нет: блоки футера — отдельные рамки (карточки). */
+.site-footer {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+/* ---- Футер: сетка 2 строки (случайная книга / новые поступления + полка) ----
+   Все три блока оформлены одинаково: `.foot-card` = рамка карточки, внутри —
+   заголовок `.foot-title` и содержимое. */
+.footer-grid {
+  max-width: 980px;
+  margin: 0 auto;
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.foot-card {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 12px;
+  min-width: 0;
+}
+
+.foot-title {
+  display: block;
+  font-size: 12px;
+  letter-spacing: .06em;
+  color: var(--muted);
+  margin: 0 0 8px;
+}
+
+.footer-random .random-card {
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+}
+
+.random-cover img {
+  border-radius: 8px;
+  display: block;
+}
+
+.random-body {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.random-title {
+  font-weight: 600;
+  margin: 0 0 6px;
+}
+
+.random-title a {
+  color: var(--text);
+}
+
+.random-title a:hover {
+  color: var(--accent);
+}
+
+.random-annot {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+  margin: 6px 0 0;
+}
+
+.random-body .small,
+.random-body .muted.small {
+  font-size: 12px;
+  margin: 2px 0;
+}
+
+.footer-bottom {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+}
+
+@media (max-width: 640px) {
+  .footer-bottom {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* --- Обложки в ряду (полки: футер, популярные на дашборде, новые поступления) ---
+   Единый вид во всех местах: одна ширина, пропорции обложки, обрезка
+   длинных названий до двух строк. */
+.shelf-grid {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.shelf-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 84px;
+  text-decoration: none;
+  color: var(--muted);
+  font-size: 11px;
+  text-align: center;
+  gap: 6px;
+}
+
+.shelf-item img {
+  width: 64px;
+  height: 88px;
+  object-fit: cover;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--hint-bg);
+}
+
+.shelf-item:hover {
+  color: var(--accent);
+}
+
+.shelf-item:hover img {
+  border-color: var(--accent);
+}
+
+.shelf-item span {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  line-height: 1.3;
+}
+
+.footer-link { color: inherit; text-decoration: none; }
+.footer-link:hover { color: var(--accent); }
+
+@media (max-width: 480px) {
+  .card {
+    padding: 20px;
+  }
+
+  .brand-name {
+    font-size: 18px;
+  }
+}
+
+.last-scan-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  margin: 6px 0;
+  align-items: baseline;
+}
+
+.last-scan-line .muted {
+  margin-right: 2px;
+}
+
+/* Библиотека */
+.lib-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-top: 10px;
+}
+
+.lib-tabs a {
+  padding: 6px 12px;
+  border-radius: 6px;
+  text-decoration: none;
+  border: 1px solid var(--border, #ccc);
+  color: inherit;
+}
+
+.lib-tabs a.active {
+  background: var(--accent, #2563eb);
+  color: #fff;
+  border-color: transparent;
+}
+
+.lib-crumb {
+  margin: 12px 0;
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  align-items: baseline;
+}
+
+.book-list {
+  list-style: none;
+  padding: 0;
+  margin: 8px 0;
+}
+
+/* Строка списка книг/сущностей (authors, series, genres, каталог). */
+.book-row {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border, #e5e5e5);
+}
+
+/* Строка-сущность: название слева, счётчик/действия справа. */
+.entity-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.book-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.book-title {
+  text-decoration: none;
+  color: inherit;
+}
+
+.book-title:hover {
+  color: var(--accent, #2563eb);
+}
+
+.badge {
+  font-size: .7rem;
+  text-transform: uppercase;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(128, 128, 128, .18);
+}
+
+.book-card {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 8px 0;
+}
+
+.book-card th {
+  text-align: left;
+  width: 160px;
+  vertical-align: top;
+  padding: 6px 8px 6px 0;
+  font-weight: 600;
+}
+
+.book-card td {
+  padding: 6px 0;
+}
+
+.annotation p {
+  white-space: pre-wrap;
+}
+
+.pager {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 16px 0 4px;
+  align-items: center;
+}
+
+.pager .pg {
+  min-width: 34px;
+  text-align: center;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border, #ccc);
+  text-decoration: none;
+  color: inherit;
+}
+
+.pager .pg.cur {
+  background: var(--accent, #2563eb);
+  color: #fff;
+  border-color: transparent;
+}
+
+.pager .pg.disabled {
+  opacity: .4;
+}
+
+.pager .pg.dot {
+  border: none;
+}
+
+
+/* Кнопка удаления с полки (в списке книг на полке). */
+.shelf-remove-form { margin-top: 8px; }
+.shelf-remove-btn {
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+  font-size: 13px;
+}
+.shelf-remove-btn:hover { color: var(--accent); border-color: var(--accent); background: var(--hover-bg); }
+/* --- Поиск --- */
+.searchbar {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+  flex: 1 1 460px;
+  min-width: 260px;
+}
+.searchbar input[type="search"] {
+  flex: 1 1 auto;
+  min-width: 160px;
+  padding: 8px 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--input-bg);
+  color: var(--text);
+  font-size: 14px;
+}
+.searchbar input[type="search"]:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--focus-ring);
+}
+
+/* Кнопка «Найти» — как пункт меню с выпадающим выбором типа поиска */
+.search-type { position: relative; display: inline-block; }
+.search-submit {
+  display: inline-block;
+  padding: 8px 30px 8px 16px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 14px;
+  cursor: pointer;
+  transition: color .12s, background-color .12s;
+}
+.search-submit:hover { color: var(--accent); background: var(--hover-bg); }
+.search-type::after {
+  content: " ▾";
+  position: absolute;
+  right: 13px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 11px;
+  color: var(--muted);
+  pointer-events: none;
+}
+.search-type:hover::after { color: var(--accent); }
+.search-type .search-type-menu {
+  display: none;
+  position: absolute;
+  right: 0;
+  left: auto;
+  top: 100%;
+  min-width: 150px;
+}
+.search-type:hover .search-type-menu,
+.search-type:focus-within .search-type-menu { display: block; }
+.search-type-menu button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 7px 10px;
+  border: none;
+  background: transparent;
+  border-radius: 6px;
+  color: var(--muted);
+  font-size: 14px;
+  cursor: pointer;
+  transition: color .12s, background-color .12s;
+}
+.search-type-menu button:hover { color: var(--accent); background: var(--hover-bg); }
+
+/* --- Категории --- */
+.catnav {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+  align-items: center;
+  position: relative;
+}
+.catnav-item { position: relative; display: inline-block; }
+.catnav a {
+  display: inline-block;
+  padding: 8px 14px;
+  border-radius: 8px;
+  text-decoration: none;
+  color: var(--muted);
+  font-size: 14px;
+  transition: color .12s, background-color .12s;
+}
+.catnav a:hover { color: var(--accent); background: var(--hover-bg); }
+.catnav-item.active > a { color: var(--accent); background: var(--active-bg); }
+.catnav-item.has-sub > a::after { content: " ▾"; font-size: 11px; }
+.catnav-sub {
+  display: none;
+  position: absolute;
+  left: 0;
+  top: 100%;
+  min-width: 160px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px;
+  box-shadow: 0 8px 24px rgba(0,0,0,.35);
+  z-index: 50;
+}
+.catnav-item.has-sub:hover .catnav-sub,
+.catnav-item.has-sub:focus-within .catnav-sub { display: block; }
+.catnav-sub a {
+  display: block;
+  padding: 7px 10px;
+  border-radius: 6px;
+  white-space: nowrap;
+  color: var(--muted);
+}
+.catnav-sub a:hover { color: var(--accent); background: var(--hover-bg); }
+
+/* Список каталогов/папок */
+.cat-list { list-style: none; margin: 0; padding: 0; }
+.cat-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 8px;
+  border-bottom: 1px solid var(--border);
+}
+.cat-row:last-child { border-bottom: none; }
+.cat-icon { font-size: 20px; line-height: 1; }
+.cat-row .book-title { flex: 0 1 auto; }
+.cat-row .muted { margin-left: auto; white-space: nowrap; }
+
+/* Автоподсказки поиска: мини-карточки книг */
+.searchbar { position: relative; }
+.suggest {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(100% + 4px);
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: 0 12px 32px rgba(0,0,0,.45);
+  padding: 6px;
+  z-index: 70;
+  max-height: 70vh;
+  overflow-y: auto;
+}
+.suggest-item {
+  display: flex;
+  gap: 12px;
+  padding: 8px;
+  border-radius: 8px;
+  text-decoration: none;
+  color: var(--text);
+  transition: background-color .12s;
+}
+.suggest-item:hover, .suggest-item:focus { background: var(--hover-bg); }
+.suggest-cover {
+  flex: 0 0 auto;
+  width: 44px;
+  height: 64px;
+  object-fit: cover;
+  border-radius: 4px;
+  background: var(--input-bg);
+  border: 1px solid var(--border);
+}
+.suggest-body { min-width: 0; }
+.suggest-title {
+  font-weight: 600;
+  font-size: 14px;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.suggest-authors { font-size: 12px; color: var(--muted); margin-top: 1px; }
+.suggest-annot {
+  font-size: 12px;
+  color: var(--muted);
+  margin-top: 4px;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.suggest-item:hover .suggest-title { color: var(--accent); }
+.suggest-empty { padding: 10px 12px; color: var(--muted); font-size: 13px; }
+
+/* Ссылки скачивания в карточке книги */
+.download-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.dl-link {
+  display: inline-block;
+  padding: 3px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--muted);
+  font-size: 13px;
+  text-decoration: none;
+  transition: color .12s, border-color .12s, background-color .12s;
+}
+.dl-link:hover { color: var(--accent); border-color: var(--accent); background: var(--hover-bg); }
+
+/* Кнопка «Читать»: стиль как у .dl-link, но шире; под строкой скачивания. */
+.read-row { margin: 6px 0 4px; }
+.dl-link.read-wide { min-width: 210px; text-align: center; }
+
+/* Карточка книги: число скачиваний над блоком рейтинга. */
+.book-downloads { margin: 14px 0 4px; font-size: 14px; }
+
+/* Дашборд: блок «Популярные книги» (две колонки, как в футере). */
+.popular-cols {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+}
+@media (max-width: 640px) {
+  .popular-cols { grid-template-columns: 1fr; }
+}
+.popular-col .foot-title { margin-bottom: 8px; }
+/* Страница «Популярные книги»: вкладки и сортировка. */
+.popular-head { margin-bottom: 12px; }
+.popular-tabs { margin: 0; align-items: center; }
+.popular-tabs .popular-total { margin-left: auto; font-size: 13px; }
+.popular-sort { margin-left: 12px; font-size: 13px; color: var(--muted); }
+.popular-sort a {
+  display: inline-block;
+  min-width: 22px;
+  text-align: center;
+  color: var(--muted);
+  text-decoration: none;
+}
+.popular-sort a.active-sort { color: var(--accent); font-weight: 700; }
+
+/* Сообщения системы (дашборд) */
+.events-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.events-head h1 { margin: 0; }
+.events-list { list-style: none; margin: 0; padding: 0; max-height: 460px; overflow-y: auto; }
+.ev {
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+  line-height: 1.4;
+}
+.ev:last-child { border-bottom: none; }
+.ev-time { color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; font-size: 12px; }
+.ev-msg { color: var(--text); overflow-wrap: anywhere; }
+.ev-actor { font-weight: 600; color: var(--text); }
+/* Роли — мягкий отличительный цвет (не резкий). */
+.ev-role-reader { color: var(--muted); font-weight: 600; }
+.ev-role-moderator { color: var(--accent); font-weight: 600; }
+.ev-role-admin { color: var(--brand); font-weight: 700; }
+/* Уровни — мягкая подсветка слева, без резких цветов. */
+.ev-warn  { border-left: 3px solid var(--alert-border); background: var(--hint-bg); }
+.ev-error { border-left: 3px solid var(--alert-border); background: var(--alert-bg); }
+.ev-error .ev-msg { color: var(--alert-text); }
+/* Ссылки в журнале: актёр → профиль, название книги → карточка. */
+.ev-actor-link {
+  color: inherit;
+  text-decoration: none;
+  border-bottom: 1px dotted currentColor;
+}
+.ev-actor-link:hover { color: var(--accent); border-bottom-color: var(--accent); }
+.ev-msg a {
+  color: var(--text);
+  text-decoration: none;
+  border-bottom: 1px dotted var(--muted);
+}
+.ev-msg a:hover { color: var(--accent); border-bottom-color: var(--accent); }
+.ev-error .ev-msg a { color: var(--alert-text); }
+
+/* ==== Настройка: двухколоночный каркас (навигация + контент) ==== */
+.settings-wrap {
+  display: grid;
+  grid-template-columns: 220px 1fr;
+  gap: 18px;
+  align-items: start;
+}
+@media (max-width: 760px) {
+  .settings-wrap { grid-template-columns: 1fr; }
+}
+.settings-nav {
+  position: sticky;
+  top: 12px;
+  padding: 12px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.settings-nav-title {
+  margin: 4px 8px 8px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.settings-nav-item {
+  display: block;
+  padding: 8px 10px;
+  border-radius: 7px;
+  color: var(--text);
+  text-decoration: none;
+  font-size: 14px;
+}
+.settings-nav-item:hover { background: var(--hint-bg); color: var(--accent); }
+.settings-nav-item.active { background: var(--hint-bg); color: var(--accent); font-weight: 600; }
+.settings-nav-group {
+  margin: 10px 8px 4px;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: .04em;
+  color: var(--muted);
+}
+.settings-content { max-width: 720px; }
+
+/* Профиль: несколько отдельных карточек-модулей друг под другом
+   (профиль / смена пароля / безопасность) с отступом между рамками. */
+.prof-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+/* ==== Профиль: аватар и сводка ==== */
+.prof-identity {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  padding: 8px 0 4px;
+}
+.prof-avatar {
+  width: 96px;
+  height: 96px;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 1px solid var(--border);
+  flex: 0 0 auto;
+}
+.prof-avatar-initial {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 40px;
+  font-weight: 700;
+  color: var(--accent);
+  background: var(--hint-bg);
+}
+.prof-identity-body { min-width: 0; }
+.prof-greet { margin: 0 0 4px; font-size: 15px; }
+.prof-avatar-actions {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  margin: 8px 0 2px;
+  flex-wrap: wrap;
+}
+.avatar-file {
+  display: inline-flex;
+  cursor: pointer;
+}
+.avatar-file input[type=file] { display: none; }
+.avatar-upload { display: inline-flex; }
+
+/* Ввод 6-значного кода подтверждения адреса: компактно, рядом с бейджем
+   состояния; поле прижато к правому краю (как прочие строки профиля). */
+.prof-code { margin: 10px 0 4px; }
+.prof-code .pref-row { margin: 0 0 4px; }
+.prof-code .form-actions { margin-top: 0; }
+/* Код удобно вводить с клавиатуры телефона — цифровая раскладка,
+   цифры крупным моноширинным шрифтом. */
+.prof-code input[name="code"] {
+  font-family: monospace;
+  font-size: 18px;
+  letter-spacing: 3px;
+  text-align: center;
+}
+
+
+/* Блок 18+ (read-only) */
+.prof-adult {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 6px 0;
+}
+.prof-adult-label { font-size: 14px; }
+
+/* ==== Меню пользователя в шапке (аватар + выпадающее меню) ==== */
+.usermenu { position: relative; display: inline-block; }
+.usermenu-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: none;
+  background: none;
+  text-decoration: none;
+  cursor: pointer;
+  border-radius: 50%;
+}
+.usermenu-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.usermenu.has-sub:hover .usermenu-sub,
+.usermenu.has-sub:focus-within .usermenu-sub { display: block; }
+/* Аватар */
+.avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  object-fit: cover;
+  background: var(--hint-bg);
+  color: var(--accent);
+  font-weight: 700;
+  line-height: 1;
+  border: 1px solid var(--border);
+}
+.avatar-sm { width: 32px; height: 32px; font-size: 14px; }
+.avatar-initial { user-select: none; }
+.usermenu:hover .avatar { border-color: var(--accent); }
+/* Выпадающее меню — выравниваем по правому краю (не уходит за экран) */
+.usermenu-sub {
+  right: 0;
+  left: auto;
+  min-width: 180px;
+}
+.usermenu-logout { margin: 4px 0 0; padding: 0; }
+.usermenu-logout button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 7px 10px;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  cursor: pointer;
+}
+.usermenu-logout button:hover { color: var(--accent); background: var(--hover-bg); }
+
+/* ==== Настройки: почта (SMTP) ==== */
+.mail-status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin: 4px 0 8px;
+}
+.nowrap { white-space: nowrap; }
+
+/* Управление пользователями (раздел Настройки → Пользователи):
+   компактные кнопки действий в строке таблицы. */
+.btn-sm { padding: 3px 9px; font-size: .82rem; line-height: 1.3; }
+.user-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.inline-form { display: inline-flex; margin: 0; }
+.inline-form select { padding: 3px 6px; font-size: .82rem; }
+.gen-password code {
+  display: inline-block; padding: 4px 10px; border-radius: 6px;
+  background: var(--hover-bg, rgba(0,0,0,.05)); user-select: all;
+}

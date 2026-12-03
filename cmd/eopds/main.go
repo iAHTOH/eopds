@@ -1,0 +1,173 @@
+// Command eopds — единая точка входа Go-ядра EOPDS.
+//
+// Подкоманды:
+//
+//	eopds serve   — HTTP-сервер (портал, OPDS, админка)
+//	eopds admin   — то же, что serve (синоним)
+//	eopds scan    — сканер коллекции (JSON Lines в stdout)
+//	eopds version — печать версии
+//
+// Контракт развёртывания: ENV EOPDS_DB_*, порт 8080, каталоги /config и /books
+// (см. docs/deploy/configuration.md). Если БД не сконфигурирована/недоступна —
+// сервер показывает мастер установки.
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/iAHTOH/eopds/internal/platform/config"
+	"github.com/iAHTOH/eopds/internal/platform/version"
+	"github.com/iAHTOH/eopds/internal/store"
+	"github.com/iAHTOH/eopds/internal/web"
+)
+
+func main() {
+	if err := run(os.Args[1:]); err != nil {
+		fmt.Fprintln(os.Stderr, "eopds:", err)
+		os.Exit(1)
+	}
+}
+
+func run(args []string) error {
+	cmd := "serve"
+	if len(args) > 0 {
+		cmd = args[0]
+	}
+
+	switch cmd {
+	case "version", "-v", "--version":
+		fmt.Println(version.String())
+		return nil
+	case "serve", "admin":
+		return serve()
+	case "scan":
+		return runScan(args[1:])
+	case "-h", "--help", "help":
+		usage()
+		return nil
+	default:
+		usage()
+		return fmt.Errorf("неизвестная подкоманда %q", cmd)
+	}
+}
+
+func usage() {
+	fmt.Fprintln(os.Stderr, `Использование: eopds <команда>
+
+Команды:
+  serve    HTTP-сервер (портал, OPDS, админка, установка)
+  admin    синоним serve
+  scan     сканер коллекции (--root DIR)
+  version  показать версию`)
+}
+
+// serve запускает HTTP-сервер.
+func serve() error {
+	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{
+		Level: slog.LevelInfo,
+	}))
+
+	cfg, err := config.Load()
+	if err != nil {
+		// Ошибка конфигурации не фатальна: покажем установщик.
+		log.Warn("конфигурация", "err", err)
+	}
+
+	srv, err := web.New(cfg, log)
+	if err != nil {
+		return err
+	}
+
+	// Пытаемся подключиться к БД (если сконфигурирована). Ошибка подключения
+	// не фатальна: сервер поднимется и покажет мастер установки/ошибку.
+	// Делаем несколько попыток — контейнер БД может стартовать параллельно.
+	ctx := context.Background()
+	var st store.Store
+	if config.Configured(cfg) {
+		st, err = openWithRetry(ctx, cfg, log, 15, 2*time.Second)
+	}
+	// Фоновая проверка обновлений: живёт до остановки процесса (ctxUpdate).
+	ctxUpdate, cancelUpdate := context.WithCancel(context.Background())
+	defer cancelUpdate()
+	if st != nil {
+		srv.SetStore(st)
+		log.Info("БД подключена", "type", cfg.DBType, "version", version.String())
+		// Фоновое обслуживание БД (уборка просроченных токенов почты и т.п.).
+		// Контекст живёт до конца serve (см. defer ниже).
+		stopMaintenance := srv.StartMaintenance(ctxUpdate)
+		defer stopMaintenance()
+		// Применяем config.json (root-администратор, каталоги сканирования).
+		if err := srv.ApplyConfigOnStart(ctx); err != nil {
+			log.Warn("применение конфигурации", "err", err)
+		}
+		installed, _ := st.IsInstalled(ctx)
+		if !installed {
+			log.Info("система не установлена — требуется мастер установки")
+		}
+	} else {
+		log.Info("БД не подключена, откроется мастер установки", "reason", err)
+	}
+	// Апдейтер не зависит от БД: проверка релизов работает и до установки.
+	if !srv.StartUpdater(ctxUpdate) {
+		log.Info("самообновление неактивно", "interval", cfg.UpdateCheckInterval.String())
+	}
+
+	httpSrv := &http.Server{
+		Addr:              cfg.Addr,
+		Handler:           srv.Handler(),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+
+	errCh := make(chan error, 1)
+	go func() {
+		log.Info("HTTP-сервер запущен", "addr", cfg.Addr)
+		if err := httpSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			errCh <- err
+		}
+	}()
+
+	// Ожидание сигнала завершения или ошибки сервера.
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
+
+	select {
+	case err := <-errCh:
+		return err
+	case <-sig:
+		log.Info("остановка по сигналу")
+	}
+
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	return httpSrv.Shutdown(shutdownCtx)
+}
+
+// openWithRetry пытается открыть БД attempts раз с паузой delay между попытками.
+// Нужен при параллельном старте контейнера БД (depends_on: healthy не гарантирует
+// готовность при перезапуске). Возвращает последнюю ошибку, если не вышло.
+func openWithRetry(ctx context.Context, cfg config.Config, log *slog.Logger, attempts int, delay time.Duration) (store.Store, error) {
+	var err error
+	for i := 1; i <= attempts; i++ {
+		var st store.Store
+		if st, err = store.Open(ctx, cfg, web.LoggerAdapter(log)); err == nil {
+			return st, nil
+		}
+		if i < attempts {
+			log.Info("БД ещё не готова, повтор подключения", "attempt", i, "of", attempts, "err", err)
+			select {
+			case <-time.After(delay):
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+	}
+	return nil, err
+}

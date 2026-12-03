@@ -1,0 +1,37 @@
+services:
+  go-dev:
+    # Образ собирается в OMV (Services -> Compose -> Dockerfiles) из docs/deploy/dev-env/Dockerfile.
+    # Имя должно совпадать с тем, что задано при сборке (eopds-dev:latest).
+    image: eopds-dev:latest
+    container_name: dev-env
+    restart: unless-stopped
+    # Держим контейнер живым; VS Code Attach подключается поверх.
+    command: sleep infinity
+    # Прямой доступ к сети NAS: стенд по 127.0.0.1:8088 / :5432 изнутри.
+    network_mode: host
+    # Работаем от пользователя ahtoh (1000:100) - права совпадают с файлами на хосте.
+    user: "1000:100"
+    working_dir: /workspaces
+    environment:
+      TZ: Europe/Moscow
+      # HOME на bind: VS Code-сервер, gh, git-кэш пишут сюда и переживают recreate.
+      HOME: /workspaces/.home
+      # Кэши Go - на томе /go (см. volumes), переживают recreate.
+      GOPATH: /go
+      GOCACHE: /go/.cache/go-build
+      GOFLAGS: -modcacherw
+      # Авторизация GitHub: токен из .env стека/хоста. gh читает GH_TOKEN из коробки,
+      # git через credential helper '!gh auth git-credential' (см. Dockerfile).
+      GH_TOKEN: ${GIT_TOKEN}
+      GH_CONFIG_DIR: /workspaces/.home/.config/gh
+    volumes:
+      # Проекты (persistent, на диске NAS)
+      - /docker/dev-env/Project:/workspaces:cached
+      # Кэши Go (persistent): модули + build-кэш
+      - /docker/dev-env/go-pkg-cache:/go
+      # Docker CLI с хоста (образ не раздуваем, сборка стенда изнутри)
+      - /usr/bin/docker:/usr/local/bin/docker:ro
+      - /usr/libexec/docker/cli-plugins/docker-compose:/usr/local/lib/docker/cli-plugins/docker-compose:ro
+      - /usr/libexec/docker/cli-plugins/docker-buildx:/usr/local/lib/docker/cli-plugins/docker-buildx:ro
+      # Доступ к Docker-демону
+      - /var/run/docker.sock:/var/run/docker.sock

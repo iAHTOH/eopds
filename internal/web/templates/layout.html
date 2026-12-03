@@ -1,0 +1,24 @@
+{{define "layout"}}<!doctype html>
+<html lang="{{.Lang}}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="/static/img/favicon.ico" sizes="any">
+  <link rel="shortcut icon" href="/static/img/favicon.ico">
+  <title>{{T "app.name"}}</title>
+  <link rel="stylesheet" href="/static/css/base.css">
+  <link rel="stylesheet" href="/static/css/theme-{{.Theme}}.css">
+  <link rel="stylesheet" href="/static/css/library.css">
+  <link rel="stylesheet" href="/static/css/messages.css">
+</head>
+<body>
+  {{template "site_top" .}}
+
+  <main class="page">
+    {{if .Breadcrumbs}}{{template "lib_breadcrumbs" .}}{{end}}
+    {{template "content" .}}
+  </main>
+
+  {{template "site_footer" .}}
+</body>
+</html>{{end}}

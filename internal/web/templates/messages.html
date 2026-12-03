@@ -1,0 +1,61 @@
+{{define "content"}}
+<div class="messages-wrap">
+  <header class="card-head">
+    <h1>{{T "messages.title"}}</h1>
+    <p class="muted">{{T "messages.subtitle"}}</p>
+  </header>
+
+  {{if .FlashOK}}<div class="alert alert-ok" role="status">{{.FlashOK}}</div>{{end}}
+  {{if .FlashErr}}<div class="alert" role="alert">{{.FlashErr}}</div>{{end}}
+
+  <div class="msg-layout">
+    <section class="card msg-list">
+      <h2 class="msg-list-title">{{T "messages.dialogs"}}</h2>
+      {{if .Conversations}}
+      <ul class="conv-list">
+        {{range .Conversations}}
+        <li class="conv-item{{if .Unread}} conv-unread{{end}}">
+          <a class="conv-link" href="/messages/{{.ID}}">
+            {{if .PeerAvatar}}
+            <img class="avatar avatar-sm" src="/settings/avatar?u={{.PeerID}}" alt="" width="32" height="32">
+            {{else}}
+            <span class="avatar avatar-sm avatar-initial" aria-hidden="true">{{initial .PeerName}}</span>
+            {{end}}
+            <span class="conv-body">
+              <span class="conv-name">{{.PeerName}}</span>
+              <span class="conv-preview">
+                {{if .LastFromMe}}<span class="conv-me">{{T "messages.you"}}:</span> {{end}}{{.Preview}}
+              </span>
+            </span>
+            {{if .Unread}}<span class="badge badge-count">{{.Unread}}</span>{{end}}
+          </a>
+        </li>
+        {{end}}
+      </ul>
+      {{else}}
+      <p class="muted msg-empty">{{T "messages.empty"}}</p>
+      {{end}}
+    </section>
+
+    <aside class="card msg-new">
+      <h2 class="msg-list-title">{{T "messages.new"}}</h2>
+      {{if .Peers}}
+      <form method="post" action="/messages/new" class="msg-new-form">
+        {{csrfField}}
+        <label for="msg-peer" class="muted">{{T "messages.recipient"}}</label>
+        <select id="msg-peer" name="peer" required>
+          <option value="">{{T "messages.choose"}}</option>
+          {{range .Peers}}
+          <option value="{{.ID}}">{{if .DisplayName}}{{.DisplayName}} ({{.Username}}){{else}}{{.Username}}{{end}}</option>
+          {{end}}
+        </select>
+        <button type="submit" class="btn btn-primary">{{T "messages.start"}}</button>
+      </form>
+      <p class="muted msg-hint">{{T "messages.new_hint"}}</p>
+      {{else}}
+      <p class="muted">{{T "messages.no_peers"}}</p>
+      {{end}}
+    </aside>
+  </div>
+</div>
+{{end}}

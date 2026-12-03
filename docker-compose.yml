@@ -1,0 +1,49 @@
+# Стек eopds: сервер + PostgreSQL (демо/самостоятельный запуск).
+#
+# Конфигурация приложения (БД, root-администратор, каталоги сканирования)
+# хранится в ./config/config.json: его создаёт мастер установки, каталог
+# монтируется (bind-mount) — удобно для бэкапа и ручных правок.
+#
+# Креды PostgreSQL-сервиса берутся из .env (см. .env.example).
+#
+# Запуск:   docker compose up --build -d
+# Открыть:  http://localhost:8080/   (мастер установки)
+# Логи:     docker compose logs -f eopds
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: eopds-db
+    environment:
+      POSTGRES_DB: ${EOPDS_DB_NAME:-eopds}
+      POSTGRES_USER: ${EOPDS_DB_USER:-eopds}
+      POSTGRES_PASSWORD: ${EOPDS_DB_PASSWORD:-eopds123}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: [ "CMD-SHELL", "pg_isready -U ${EOPDS_DB_USER:-eopds} -d ${EOPDS_DB_NAME:-eopds}" ]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  eopds:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: eopds
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      EOPDS_CONFIG_DIR: /config
+      EOPDS_ROOT_LIB: /books
+      EOPDS_SERVER_ADDR: ":8080"
+    volumes:
+      - ./config:/config
+      - ${EOPDS_BOOKS_DIR:-./books}:/books:ro
+    ports:
+      - "8080:8080"
+    restart: unless-stopped
+
+volumes:
+  pgdata:

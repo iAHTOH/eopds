@@ -1,0 +1,525 @@
+// Package admin — HTTP-сервер административной панели и мастера установки.
+//
+// Стек — чистый stdlib: net/http + html/template + ванильный CSS. CGO выключен.
+//
+// Логика маршрутов:
+//   - если БД не сконфигурирована/недоступна или не установлена → мастер
+//     установки (/install);
+//   - после установки — главная админки (заглушка на этом этапе).
+package web
+
+import (
+	"context"
+	"encoding/json"
+	"html/template"
+	"log/slog"
+	"net/http"
+	"strconv"
+	"sync"
+	"time"
+
+	selfupdater "github.com/iAHTOH/go-selfupdater"
+
+	"github.com/iAHTOH/eopds/internal/comms/emailcheck"
+	"github.com/iAHTOH/eopds/internal/platform/config"
+	"github.com/iAHTOH/eopds/internal/platform/i18n"
+	"github.com/iAHTOH/eopds/internal/platform/version"
+	"github.com/iAHTOH/eopds/internal/store"
+)
+
+// Server — HTTP-сервер админки/установщика.
+type Server struct {
+	cfg   config.Config
+	log   *slog.Logger
+	mu    sync.RWMutex
+	store store.Store // nil, пока не установлено/не подключено
+
+	// Наборы шаблонов: каждая страница = layout + страница (изолированно).
+	pages map[string]*template.Template
+	i18n  *i18n.Bundle
+
+	scan *scanState // состояние единственного фонового сканирования
+
+	// mail — отправка исходящих писем (SMTP).
+	mail *mailService
+	// mailCheck — проверка адресов (синтаксис + MX) с кэшем.
+	mailCheck *emailcheck.Checker
+
+	// Ограничители публичных форм (сброс пароля): по адресу и по IP.
+	resetByEmail *rateLimiter
+	resetByIP    *rateLimiter
+
+	// updater — самообновление (проверка релизов на GitHub и подмена
+	// бинарника). nil, если отключено конфигурацией или окружение
+	// не позволяет определить путь к исполняемому файлу.
+	updater *selfupdater.Updater
+	// stopMaintenance — остановка фонового обслуживания БД (выставляется
+	// в StartMaintenance); нужна для корректного завершения перед
+	// перезапуском после самообновления.
+	stopMaintenance func()
+
+	// otaMu — мьютекс состоявшейся Docker-операции обновления (Docker OTA).
+	// Держится с момента запуска helper-контейнера до его завершения, чтобы
+	// повторный запрос не запустил вторую операцию (см. update_docker.go).
+	otaMu sync.Mutex
+}
+
+// New создаёт сервер и строит наборы шаблонов.
+func New(cfg config.Config, log *slog.Logger) (*Server, error) {
+	bundle, err := i18n.Load()
+	if err != nil {
+		return nil, err
+	}
+	s := &Server{cfg: cfg, log: log, pages: make(map[string]*template.Template), i18n: bundle,
+		scan: newScanState(), mailCheck: emailcheck.NewChecker(),
+		resetByEmail: newRateLimiter(resetPerEmailLimit, resetPerEmailWindow),
+		resetByIP:    newRateLimiter(resetPerIPLimit, resetPerIPWindow)}
+	s.mail = newMailService(s)
+	// Самообновление: апдейтер создаётся сразу (статус нужен разделу
+	// «Обновления»), фоновая проверка стартует из main через StartUpdater.
+	s.initUpdater()
+	pageFiles := map[string]string{
+		"install":         "templates/install.html",
+		"home":            "templates/home.html",
+		"library":         "templates/library.html",
+		"library_catalog": "templates/library_catalog.html",
+		"library_books":   "templates/library_books.html",
+		"library_authors": "templates/library_authors.html",
+		"library_series":  "templates/library_series.html",
+		"library_genres":  "templates/library_genres.html",
+		"library_book":    "templates/library_book.html",
+		"reader":          "templates/reader.html",
+		"settings":        "templates/settings.html",
+		"profile":         "templates/profile.html",
+		"login":           "templates/login.html",
+		"reset":           "templates/reset.html",
+		"reset_confirm":   "templates/reset_confirm.html",
+		"verify":          "templates/verify.html",
+		"invite":          "templates/invite.html",
+		"portal":          "templates/portal.html",
+		"library_home":    "templates/library_home.html",
+		"messages":        "templates/messages.html",
+		"message_thread":  "templates/message_thread.html",
+	}
+	// csrfFuncs — заглушки CSRF-функций на этапе разбора шаблонов: без них
+	// ParseFS падает ещё до рендера. Настоящие токены подставляются в render
+	// через FuncMap на клонированной копии набора.
+	csrfFuncs := template.FuncMap{
+		"csrfField": func() template.HTML { return "" },
+		"csrfToken": func() string { return "" },
+	}
+	for name, file := range pageFiles {
+		base := template.New("layout").Funcs(template.FuncMap{
+			"T":         func(k string) string { return k },
+			"langName":  langName,
+			"langCode":  langCode,
+			"roleName":  roleName,
+			"kb":        kb,
+			"trim":      trimText,
+			"initial":   greetingInitial,
+			"div2":      div2,
+			"seq":       seq,
+			"mul2":      mul2,
+			"csrfField": csrfFuncs["csrfField"],
+			"csrfToken": csrfFuncs["csrfToken"],
+		})
+		if _, err := base.ParseFS(templatesFS, "templates/layout.html", "templates/chrome.html", "templates/lib_parts.html", "templates/library_entities.html", "templates/settings_parts.html", file); err != nil {
+			return nil, err
+		}
+		s.pages[name] = base
+	}
+	return s, nil
+}
+
+// SetStore устанавливает активное хранилище (после подключения/установки).
+func (s *Server) SetStore(st store.Store) {
+	s.mu.Lock()
+	s.store = st
+	s.mu.Unlock()
+}
+
+// getStore возвращает текущее хранилище (или nil).
+func (s *Server) getStore() store.Store {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.store
+}
+
+// Handler возвращает корневой http.Handler с маршрутами.
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /", s.handlePortal)
+	mux.HandleFunc("GET /install", s.handleInstallForm)
+	mux.HandleFunc("POST /install", s.handleInstallSubmit)
+	mux.HandleFunc("GET /login", s.handleLoginForm)
+	mux.HandleFunc("POST /login", s.publicForm(s.handleLoginSubmit))
+	mux.HandleFunc("POST /logout", s.requireAuth(s.handleLogout))
+	// Сброс пароля по почте: запрос ссылки и установка нового пароля.
+	mux.HandleFunc("GET /reset", s.handleResetForm)
+	mux.HandleFunc("POST /reset", s.publicForm(s.handleResetSubmit))
+	mux.HandleFunc("GET /reset/confirm", s.handleResetConfirm)
+	mux.HandleFunc("POST /reset/confirm", s.publicForm(s.handleResetConfirm))
+	// Подтверждение адреса почты: переход по ссылке из письма (без входа —
+	// ссылка может быть открыта на другом устройстве/в другом браузере).
+	mux.HandleFunc("GET /verify", s.handleVerifyConfirm)
+	// Регистрация по ссылке-приглашению (без входа — ссылка из письма).
+	mux.HandleFunc("GET /invite", s.handleInvite)
+	mux.HandleFunc("POST /invite", s.publicForm(s.handleInvite))
+	mux.HandleFunc("GET /dashboard", s.requireAuth(s.handleDashboard))
+	mux.HandleFunc("GET /dashboard/popular", s.requireAuth(s.handleDashboardPopular))
+	mux.HandleFunc("GET /dashboard/events/download", s.requireAuth(s.handleEventsDownload))
+	// Публичный просмотр библиотеки доступен и гостям (без входа). Загрузка
+	// файлов, читалка и полка — только для авторизованных (ниже).
+	mux.HandleFunc("GET /library", s.optionalAuth(s.handleLibraryIndex))
+	mux.HandleFunc("GET /library/books", s.optionalAuth(s.handleLibraryBooks))
+	mux.HandleFunc("GET /library/catalog/{id}", s.optionalAuth(s.handleLibraryCatalog))
+	mux.HandleFunc("GET /library/authors", s.optionalAuth(s.handleLibraryAuthors))
+	mux.HandleFunc("GET /library/series", s.optionalAuth(s.handleLibrarySeries))
+	mux.HandleFunc("GET /library/genres", s.optionalAuth(s.handleLibraryGenres))
+	mux.HandleFunc("GET /library/book/{id}", s.optionalAuth(s.handleLibraryBook))
+	mux.HandleFunc("GET /library/book/{id}/cover", s.optionalAuth(s.handleBookCover))
+	mux.HandleFunc("GET /library/search", s.optionalAuth(s.handleLibrarySearch))
+	mux.HandleFunc("GET /library/suggest", s.optionalAuth(s.handleLibrarySuggest))
+	mux.HandleFunc("GET /library/new", s.optionalAuth(s.handleLibraryNew))
+	// Скачивание, чтение и прогресс — только для авторизованных.
+	mux.HandleFunc("GET /library/book/{id}/download", s.requireAuth(s.handleBookDownload))
+	mux.HandleFunc("GET /library/book/{id}/read", s.requireAuth(s.handleBookRead))
+	mux.HandleFunc("GET /library/book/{id}/html", s.requireAuth(s.handleBookHTML))
+	mux.HandleFunc("POST /library/book/{id}/progress", s.requireAuth(s.handleBookProgress))
+	// Оценки и отзывы: просмотр публичен, действия — только для авторизованных.
+	mux.HandleFunc("POST /library/book/{id}/rate", s.requireAuth(s.handleBookRate))
+	mux.HandleFunc("POST /library/book/{id}/comment", s.requireAuth(s.handleBookCommentAdd))
+	mux.HandleFunc("POST /library/book/{id}/comment/{cid}/delete", s.requireAuth(s.handleBookCommentDelete))
+
+	// OPDS 1.2 (Atom) / 2.0 (JSON) — только для авторизованных (HTTP Basic).
+	// Гостям отдаётся 401 с WWW-Authenticate.
+	mux.HandleFunc("GET /opds", s.requireAuthOPDS(s.handleOPDSRoot))
+	mux.HandleFunc("GET /opds/new", s.requireAuthOPDS(s.handleOPDSNew))
+	mux.HandleFunc("GET /opds/books", s.requireAuthOPDS(s.handleOPDSBooks))
+	mux.HandleFunc("GET /opds/search", s.requireAuthOPDS(s.handleOPDSSearch))
+	mux.HandleFunc("GET /opds/search.xml", s.requireAuthOPDS(s.handleOPDSSearchDescription))
+	mux.HandleFunc("GET /opds/authors", s.requireAuthOPDS(s.handleOPDSAuthors))
+	mux.HandleFunc("GET /opds/series", s.requireAuthOPDS(s.handleOPDSSeries))
+	mux.HandleFunc("GET /opds/genres", s.requireAuthOPDS(s.handleOPDSGenres))
+	mux.HandleFunc("GET /library/shelf", s.requireAuth(s.handleLibraryShelf))
+	// Личные сообщения: только для авторизованных. Опрос новых сообщений
+	// (/messages/{id}/poll) отдаёт JSON для «живого» обновления страницы.
+	mux.HandleFunc("GET /messages", s.requireAuth(s.handleMessagesList))
+	mux.HandleFunc("POST /messages/new", s.requireAuth(s.handleMessageNew))
+	mux.HandleFunc("GET /messages/{id}", s.requireAuth(s.handleMessageThread))
+	mux.HandleFunc("GET /messages/{id}/poll", s.requireAuth(s.handleMessagePoll))
+	mux.HandleFunc("POST /messages/{id}/send", s.requireAuth(s.handleMessageSend))
+	mux.HandleFunc("POST /messages/{id}/read", s.requireAuth(s.handleMessageRead))
+	mux.HandleFunc("POST /messages/{id}/hide", s.requireAuth(s.handleMessageHide))
+	mux.HandleFunc("POST /messages/{id}/mute", s.requireAuth(s.handleMessageMute))
+	mux.HandleFunc("POST /library/shelf/{id}/remove", s.requireAuth(s.handleShelfRemove))
+	mux.HandleFunc("POST /scan/run", s.requireAuth(s.requireRole("admin", s.handleScanRun)))
+	mux.HandleFunc("GET /scan/status", s.requireAuth(s.handleScanStatus))
+	mux.HandleFunc("GET /settings", s.requireAuth(s.requireMinRole("moderator", s.handleSection("settings"))))
+	mux.HandleFunc("POST /settings/scan-dirs", s.requireAuth(s.requireRole("admin", s.handleSaveScanPaths)))
+	mux.HandleFunc("POST /settings/clear-library", s.requireAuth(s.requireRole("admin", s.handleClearLibrary)))
+	// Почта (SMTP): раздел настроек и действия с почтовым сервером.
+	mux.HandleFunc("POST /settings/mail", s.requireAuth(s.requireRole("admin", s.handleSaveMail)))
+	mux.HandleFunc("POST /settings/mail/verify", s.requireAuth(s.requireRole("admin", s.handleVerifyMail)))
+	mux.HandleFunc("POST /settings/mail/test", s.requireAuth(s.requireRole("admin", s.handleTestMail)))
+	mux.HandleFunc("POST /settings/mail/clear", s.requireAuth(s.requireRole("admin", s.handleClearMailLog)))
+	// Обновления (самообновление): проверка и применение — только admin.
+	mux.HandleFunc("GET /settings/update", s.requireAuth(s.requireRole("admin", s.handleUpdatePage)))
+	mux.HandleFunc("POST /settings/update/check", s.requireAuth(s.requireRole("admin", s.handleUpdatePageCheck)))
+	mux.HandleFunc("POST /settings/update/apply", s.requireAuth(s.requireRole("admin", s.handleUpdatePageApply)))
+	// Пользователи: создание/деактивация/пароль — модератор и выше (с
+	// ограничениями по рангу см. settings_users.go); смена роли и удаление —
+	// только admin.
+	mux.HandleFunc("POST /settings/users/create", s.requireAuth(s.requireMinRole("moderator", s.handleUserCreate)))
+	mux.HandleFunc("POST /settings/users/{id}/role", s.requireAuth(s.requireRole("admin", s.handleUserRole)))
+	mux.HandleFunc("POST /settings/users/{id}/active", s.requireAuth(s.requireMinRole("moderator", s.handleUserActive)))
+	mux.HandleFunc("POST /settings/users/{id}/password", s.requireAuth(s.requireMinRole("moderator", s.handleUserPassword)))
+	mux.HandleFunc("POST /settings/users/{id}/delete", s.requireAuth(s.requireRole("admin", s.handleUserDelete)))
+	// Приглашения: модератор и выше (роль ограничивается в обработчике).
+	mux.HandleFunc("POST /settings/users/invite", s.requireAuth(s.requireMinRole("moderator", s.handleUserInvite)))
+	mux.HandleFunc("GET /settings/profile", s.requireAuth(s.handleProfile))
+	mux.HandleFunc("POST /settings/profile", s.requireAuth(s.handleProfileSave))
+	mux.HandleFunc("POST /settings/profile/password", s.requireAuth(s.handlePasswordChange))
+	mux.HandleFunc("POST /settings/profile/avatar", s.requireAuth(s.handleAvatarUpload))
+	mux.HandleFunc("POST /settings/profile/logout-others", s.requireAuth(s.handleLogoutOthers))
+	mux.HandleFunc("POST /settings/profile/verify", s.requireAuth(s.handleResendVerification))
+	// Подтверждение адреса 6-значным кодом из письма (вводится в профиле).
+	mux.HandleFunc("POST /settings/profile/verify/code", s.requireAuth(s.handleVerifyCode))
+	mux.HandleFunc("GET /settings/avatar", s.requireAuth(s.handleAvatarServe))
+	mux.HandleFunc("GET /healthz", s.handleHealth)
+	// Самообновление: статус — чтение, проверка/применение — POST
+	// (CSRF проверяется в requireAuth → csrfGuard). Только role admin.
+	mux.HandleFunc("GET /api/admin/update",
+		s.requireAuth(s.requireRole("admin", s.handleUpdateStatus)))
+	mux.HandleFunc("POST /api/admin/update/check",
+		s.requireAuth(s.requireRole("admin", s.handleUpdateCheck)))
+	mux.HandleFunc("POST /api/admin/update/apply",
+		s.requireAuth(s.requireRole("admin", s.handleUpdateApply)))
+	mux.HandleFunc("GET /api/health", s.handleHealth)
+	mux.HandleFunc("GET /api/version", s.handleVersion)
+	// Аутентификация выполняется в каждом обработчике (requireAuth), поэтому
+	// CSRF-middleware подключается после неё — внутри requireAuth (см. ниже):
+	// иначе currentUser ещё пуст и привязка токена к пользователю не сработает.
+	mux.Handle("GET /static/", http.FileServer(http.FS(staticFS)))
+	return s.withThemeCookie(mux)
+}
+
+// withThemeCookie запоминает выбранную тему в cookie.
+func (s *Server) withThemeCookie(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if t := r.URL.Query().Get("theme"); isKnownTheme(t) {
+			http.SetCookie(w, &http.Cookie{
+				Name: "theme", Value: t, Path: "/", MaxAge: 31536000,
+				SameSite: http.SameSiteLaxMode,
+			})
+		}
+		if l := r.URL.Query().Get("lang"); s.i18n.Has(l) {
+			http.SetCookie(w, &http.Cookie{
+				Name: "lang", Value: l, Path: "/", MaxAge: 31536000,
+				SameSite: http.SameSiteLaxMode,
+			})
+		}
+		// Числовой языковой фильтр (?lang=0|1|2|3|9) запоминаем отдельно,
+		// чтобы он сохранялся при переходах по ссылкам без ?lang=.
+		if lv := r.URL.Query().Get("lang"); lv != "" {
+			if n, err := strconv.Atoi(lv); err == nil {
+				switch n {
+				case 0, 1, 2, 3, 9:
+					http.SetCookie(w, &http.Cookie{
+						Name: "lang_num", Value: lv, Path: "/", MaxAge: 31536000,
+						SameSite: http.SameSiteLaxMode,
+					})
+				}
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// isInstalled проверяет, пройден ли мастер установки.
+func (s *Server) isInstalled(ctx context.Context) bool {
+	st := s.getStore()
+	if st == nil {
+		return false
+	}
+	ok, err := st.IsInstalled(ctx)
+	if err != nil {
+		s.log.Warn("проверка установки", "err", err)
+		return false
+	}
+	return ok
+}
+
+// render рендерит страницу (layout + контент) в ответ.
+func (s *Server) render(w http.ResponseWriter, r *http.Request, page string, data map[string]any) {
+	tmpl, ok := s.pages[page]
+	if !ok {
+		s.log.Error("render: unknown page", "page", page)
+		http.Error(w, "template error", http.StatusInternalServerError)
+		return
+	}
+	tr := s.i18n.Translator(resolveLang(r))
+	cloned, err := tmpl.Clone()
+	if err != nil {
+		s.log.Error("render: clone", "page", page, "err", err)
+		http.Error(w, "template error", http.StatusInternalServerError)
+		return
+	}
+	// CSRF: токен в контексте (выдан middleware) либо новый cookie; в шаблоны —
+	// и как строка ({{csrfToken}}), и как готовое скрытое поле ({{csrfField}}).
+	token := csrfToken(r)
+	if token == "" {
+		token = s.setCSRFCookie(w, r)
+	}
+	cloned = cloned.Funcs(template.FuncMap{"T": tr, "langName": langName, "langCode": langCode, "roleName": roleName, "kb": kb, "trim": trimText, "initial": greetingInitial, "div2": div2, "seq": seq, "mul2": mul2,
+		"csrfToken": func() string { return token },
+		"csrfField": func() template.HTML {
+			return template.HTML(`<input type="hidden" name="` + csrfFormField + `" value="` + template.HTMLEscapeString(token) + `">`)
+		}})
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if err := cloned.ExecuteTemplate(w, "layout", data); err != nil {
+		s.log.Error("render", "page", page, "err", err)
+		http.Error(w, "template error", http.StatusInternalServerError)
+	}
+}
+
+// baseData — общие данные для шаблонов (с учётом выбранной темы).
+func (s *Server) baseData(r *http.Request) map[string]any {
+	var user *store.User
+	if u := currentUser(r); u != nil {
+		user = u
+	}
+	data := map[string]any{
+		"User":       user,
+		"IsAdmin":    user != nil && (user.IsRoot || user.Role == "admin"),
+		"Version":    version.String(),
+		"AppName":    "EOPDS",
+		"Theme":      resolveThemeFor(r, user),
+		"Lang":       resolveLangFor(r, user),
+		"Langs":      s.i18n.Languages(),
+		"FooterText": "Жизнь должна быть наполнена книгами, которые наполнены жизнью.",
+		"Nav":        "",
+	}
+	// Бейдж непрочитанных ЛС в шапке: считаем на каждой странице (короткий
+	// запрос по индексу). Число > 99 показываем как «99+».
+	if user != nil {
+		if st := s.getStore(); st != nil {
+			if n, err := st.DMUnreadCount(r.Context(), user.ID); err == nil && n > 0 {
+				if n > 99 {
+					data["DMUnreadBadge"] = "99+"
+				} else {
+					data["DMUnreadBadge"] = strconv.FormatInt(n, 10)
+				}
+			}
+		}
+	}
+	// Данные футера/статистики (только если БД доступна).
+	if st := s.getStore(); st != nil {
+		if stats, err := st.Stats(r.Context()); err == nil {
+			data["StatsBooks"] = stats.Books
+			data["StatsAuthors"] = stats.Authors
+		}
+		if g, gt, err := st.ListGenres(r.Context(), 1, 0); err == nil {
+			_ = g
+			data["StatsGenres"] = gt
+		}
+		if se, stt, err := st.ListSeriesByPrefix(r.Context(), "", 1, 1); err == nil {
+			_ = se
+			data["StatsSeries"] = stt
+		}
+		if rb, err := st.RandomBook(r.Context()); err == nil {
+			data["RandomBook"] = rb
+		}
+		// Новые поступления (последние добавленные в библиотеку книги).
+		if nb, err := st.RecentBooks(r.Context(), 3); err == nil {
+			data["NewBooks"] = nb
+		}
+		// Книжная полка пользователя (последние добавленные на полку).
+		if user != nil {
+			if pg, err := st.ShelfBooks(r.Context(), user.ID, 1, 3); err == nil {
+				data["ShelfBooks"] = pg.Items
+			}
+		}
+		// Популярные книги (топ-3): по скачиваниям и по рейтингу — для дашборда.
+		if pg, err := st.PopularBooks(r.Context(), store.PopularByDownloads, 1, 3, false); err == nil {
+			data["PopularDownloads"] = pg.Items
+		}
+		if pg, err := st.PopularBooks(r.Context(), store.PopularByRating, 1, 3, false); err == nil {
+			data["PopularRating"] = pg.Items
+		}
+		// Каталоги верхнего уровня — для выпадающего меню «Каталоги» в шапке.
+		// Список может меняться после сканирования, поэтому грузим на каждой странице.
+		if cats, err := st.ListRootCatalogs(r.Context()); err == nil {
+			data["RootCatalogs"] = cats
+		}
+	}
+	return data
+}
+
+// handlePortal — публичная главная (заглушка; позже — стиль старого /web/).
+func (s *Server) handlePortal(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path != "/" {
+		http.NotFound(w, r)
+		return
+	}
+	if !s.isInstalled(r.Context()) {
+		http.Redirect(w, r, "/install", http.StatusSeeOther)
+		return
+	}
+	if _, r2 := s.authenticate(w, r); r2 != nil {
+		r = r2
+	}
+	data := s.libData(r, "")
+	data["Nav"] = ""
+	s.render(w, r, "library_home", data)
+}
+
+// handleDashboard — главная админки со статистикой (требует входа).
+func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
+	data := s.baseData(r)
+	data["Installed"] = true
+	data["Nav"] = "dashboard"
+	if st := s.getStore(); st != nil {
+		if stats, err := st.Stats(r.Context()); err != nil {
+			s.log.Warn("dashboard: stats", "err", err)
+		} else {
+			data["Stats"] = stats
+		}
+		if sum, ok := loadScanSummary(r.Context(), st); ok {
+			data["LastScan"] = sum
+			if t, err := time.Parse(time.RFC3339, sum.StartedAt); err == nil {
+				data["LastScanStart"] = t.Local().Format("02.01.2006 15:04:05")
+			}
+			data["LastScanDur"] = formatDuration(time.Duration(sum.ElapsedMS) * time.Millisecond)
+		}
+		s.addEventsData(r, data, st)
+	}
+	s.render(w, r, "home", data)
+}
+
+// handleHealth — состояние сервиса (GET /api/health, алиас /healthz).
+func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
+	status := "ok"
+	db := string(s.cfg.DBType)
+	var schemaVersion int
+
+	st := s.getStore()
+	if st == nil {
+		status = "no-db"
+	} else if err := st.Ping(r.Context()); err != nil {
+		status = "error"
+	} else if v, err := st.SchemaVersion(r.Context()); err == nil {
+		schemaVersion = v
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"status":         status,
+		"version":        version.Version,
+		"commit":         version.Commit,
+		"built_at":       version.BuildTime,
+		"schema_version": schemaVersion,
+		"db":             db,
+	})
+}
+
+// handleVersion — версия и сведения о сборке (GET /api/version).
+func (s *Server) handleVersion(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{
+		"version":  version.Version,
+		"commit":   version.Commit,
+		"built_at": version.BuildTime,
+		"go":       goVersion(),
+	})
+}
+
+// requireInstalled редиректит на /install, если система не установлена.
+// Возвращает true, если запрос можно продолжать.
+func (s *Server) requireInstalled(w http.ResponseWriter, r *http.Request) bool {
+	if !s.isInstalled(r.Context()) {
+		http.Redirect(w, r, "/install", http.StatusSeeOther)
+		return false
+	}
+	return true
+}
+
+// handleSection рендерит раздел админки (заглушка с общим каркасом).
+func (s *Server) handleSection(nav string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !s.requireInstalled(w, r) {
+			return
+		}
+		data := s.baseData(r)
+		data["Nav"] = nav
+		if nav == "settings" {
+			s.settingsData(r, data)
+		}
+		s.render(w, r, nav, data)
+	}
+}
+
+// writeJSON пишет JSON-ответ.
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(v)
+}

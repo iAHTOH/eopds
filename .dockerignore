@@ -1,0 +1,37 @@
+# Контекст сборки образа eopds.
+# ================== Git и агентские файлы ==================
+.git/
+.gitignore
+.gitattributes
+.agent-notes.local
+
+# ================== Система / IDE ==================
+.DS_Store
+Desktop.ini
+Thumbs.db
+.vscode/
+.idea/
+.devcontainer/
+
+# ================== Окружение и данные ==================
+.env
+.env.*
+*.env
+config/
+config.json
+books/
+data/
+tmp/
+logs/
+*.log
+
+# ================== Сборка ==================
+/eopds
+/eopds-scanner
+*.test
+*.out
+/bin/
+/dist/
+
+# ================== Артефакты релизов ==================
+/checksums.txt
