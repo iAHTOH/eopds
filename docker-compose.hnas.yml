@@ -1,0 +1,43 @@
+# Тестовый стенд eopds на домашнем NAS (hnas) — OTA из GHCR.
+#
+# Образ ставится из GHCR (multi-arch amd64/arm64) и обновляется штатными
+# средствами:
+#   docker compose -f docker-compose.hnas.yml pull
+#   docker compose -f docker-compose.hnas.yml up -d
+# либо из веб-интерфейса (раздел «Обновления») — docker.sock проброшен.
+#
+# Отличия от прежней локальной сборки:
+#   - больше не build из Dockerfile.go; используется ghcr.io/iahtoh/eopds;
+#   - версия зафиксирована тегом EOPDS_IMAGE_TAG (по умолчанию 0.1.0);
+#   - внешняя БД, конфиги и библиотека — как прежде.
+#
+# Параметры БД — в форме мастера установки (/config/config.json).
+#
+# ВАЖНО: имя проекта задано явно (eopds-test), чтобы команды compose для
+# этого файла НЕ затрагивали чужой контейнер `eopds` (NodeBB), у которого
+# исторически тоже project=eopds. Так up/down/--remove-orphans здесь
+# физически не могут тронуть NodeBB.
+name: eopds-test
+
+services:
+  eopds-go:
+    image: ${EOPDS_IMAGE:-ghcr.io/iahtoh/eopds}:${EOPDS_IMAGE_TAG:-0.1.0}
+    container_name: eopds-go
+    # Доступ к Docker-сокету: контейнер работает от UID 1000, а сокет
+    # принадлежит группе docker (GID 982 на hnas). group_add даёт процессу
+    # доступ к /var/run/docker.sock без прав root.
+    group_add:
+      - "982"
+    environment:
+      EOPDS_CONFIG_DIR: /config
+      EOPDS_HOST_LIB: /srv/dev-disk-by-uuid-e831fb0d-2bba-40eb-813f-ea2c8df2b113/e-Book
+      EOPDS_ROOT_LIB: /books
+      EOPDS_SERVER_ADDR: ":8080"
+      TZ: Europe/Moscow
+    volumes:
+      - /docker/eopds_test:/config
+      - /srv/dev-disk-by-uuid-e831fb0d-2bba-40eb-813f-ea2c8df2b113/e-Book:/books:ro
+      - /var/run/docker.sock:/var/run/docker.sock
+    ports:
+      - "8088:8080"
+    restart: unless-stopped
