@@ -144,8 +144,14 @@ func Apply(ctx context.Context, db *sql.DB, d Dialect, log Logger) (int, error) 
 	if err != nil {
 		return 0, err
 	}
+	return applyMigrations(ctx, db, d, migs, log)
+}
+
+// applyMigrations — ядро применения набора миграций (тестируемое отдельно,
+// в т.ч. с синтетическим набором для проверки апгрейда схемы).
+func applyMigrations(ctx context.Context, db *sql.DB, d Dialect, migs []migration, log Logger) (int, error) {
 	if len(migs) == 0 {
-		return 0, fmt.Errorf("migrate: no migrations embedded for dialect %q", d)
+		return 0, fmt.Errorf("migrate: no migrations for dialect %q", d)
 	}
 
 	has, err := tableExists(ctx, db, d, "schema_migrations")
