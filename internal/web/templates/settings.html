@@ -539,7 +539,7 @@
 <div class="upd-status">
   <div class="upd-row">
     <span class="muted">{{T "upd.current"}}:</span>
-    <b>{{.CurrentVersion}}</b>
+    <b data-current-version="{{.CurrentVersion}}">{{.CurrentVersion}}</b>
   </div>
   {{if .UpdEnabled}}
   <div class="upd-row">
@@ -625,37 +625,74 @@
 })();
 </script>
 {{if eq .UpdFlash "applied"}}
-<div class="alert alert-info" id="upd-restart" role="status">{{T "upd.restarting"}}</div>
+<div class="alert alert-info" id="upd-restart" role="status"
+     data-updated="{{T "upd.updated"}}" data-timeout="{{T "upd.timeout"}}">{{T "upd.restarting"}}</div>
 <script>
 (function(){
-  // Опрос /api/health до подъёма сервиса после перезапуска.
+  // Наблюдаем за подъёмом нового процесса ПОСЛЕ обновления — без
+  // перезагрузки страницы (она каждый раз заново грузит превью/обложки и
+  // даёт лишнюю нагрузку).
   //
-  // Важно: пока helper делает pull, *старый* процесс ещё отвечает с прежней
-  // версией. Поэтому ждём не «любой не-dev версии» (это вызывало бесконечный
-  // цикл перезагрузок), а смены версии относительно исходной. Перед reload
-  // убираем ?upd=applied из URL, чтобы плашка и опрос не запустились снова.
+  // Маркер «нового процесса» — короткий git-хеш (commit) из /api/health:
+  // он меняется при любом обновлении, даже если версия не изменилась.
+  // Пока helper делает pull, старый процесс ещё отвечает прежним commit —
+  // это нормально, ждём дальше. Когда Docker пересоздал контейнер, старый
+  // процесс умирает (fetch падает), затем поднимается новый с другим commit.
   var box = document.getElementById('upd-restart');
-  var before = {{printf "%q" $st.CurrentVersion}};
+  var beforeCommit = {{printf "%q" .CurrentCommit}};
+  var beforeVersion = {{printf "%q" $st.CurrentVersion}};
   var tries = 0;
-  function finished(){
+  var MAX = 150; // ~5 минут при шаге 2с (pull может быть долгим)
+
+  function cleanURL(){
     try {
       var u = new URL(window.location.href);
       u.searchParams.delete('upd');
       history.replaceState(null, '', u.pathname + u.search + '#version');
     } catch (e) {}
-    location.reload();
   }
+
+  function done(st){
+    cleanURL();
+    if (box) {
+      var v = (st && st.version) ? st.version : 'OK';
+      box.className = 'alert alert-ok';
+      box.textContent = box.dataset.updated.replace('%s', v);
+    }
+    // Обновим показанную версию в строке статуса (если элемент есть).
+    try {
+      var el = document.querySelector('[data-current-version]');
+      if (el && st && st.version && st.version !== beforeVersion) {
+        el.textContent = el.textContent.replace(beforeVersion, st.version);
+      }
+    } catch (e) {}
+  }
+
+  function failed(msg){
+    if (box) {
+      box.className = 'alert alert-warn';
+      box.textContent = msg || box.dataset.timeout;
+    }
+  }
+
   function poll(){
     tries++;
     fetch('/api/health', {credentials: 'same-origin', headers: {'Accept': 'application/json'}})
       .then(function(r){ return r.ok ? r.json() : null; })
       .then(function(st){
-        // Дождались нового процесса: версия отличается от исходной.
-        if (st && st.version && st.version !== 'dev' && st.version !== before) { finished(); return; }
-        if (tries > 90) { if (box) box.textContent = 'Timeout.'; return; }
+        // Новый процесс поднялся: commit отличается от исходного.
+        if (st && st.commit && st.commit !== 'unknown' && st.commit !== beforeCommit) {
+          done(st); return;
+        }
+        if (tries > MAX) { failed(); cleanURL(); return; }
         setTimeout(poll, 2000);
       })
-      .catch(function(){ if (tries <= 90) setTimeout(poll, 2000); });
+      .catch(function(){
+        // Сервис недоступен — идёт пересоздание контейнера. Это ожидаемо,
+        // просто ждём. По таймауту просим обновить страницу вручную.
+        if (tries > MAX) { failed(); cleanURL(); return; }
+        setTimeout(poll, 2000);
+      });
   }
   setTimeout(poll, 2000);
 })();
