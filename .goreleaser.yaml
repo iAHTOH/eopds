@@ -49,6 +49,22 @@ release:
   draft: false
   prerelease: auto
   name_template: "eopds {{ .Version }}"
+  footer: |
+    ────────────
+
+    ### Как обновиться
+
+    **Docker (GHCR, рекомендуется):**
+    ```bash
+    docker pull ghcr.io/iahtoh/eopds:{{ .Version }}
+    ```
+    В развёртывании через compose — `docker compose pull && docker compose up -d`
+    либо кнопка «Обновить» в *Настройках → Обновления* (Docker OTA).
+
+    **Бинарник:** скачайте архив для своей платформы ниже, распакуйте и
+    замените исполняемый файл `eopds`.
+
+    Документация: https://github.com/iAHTOH/eopds/tree/dev/docs
 
 # Multi-arch образ в GHCR через dockers_v2: один manifest-список, платформы
 # amd64/arm64. Dockerfile.release берёт готовые бинарники из контекста.
