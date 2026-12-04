@@ -2,8 +2,8 @@
 # Многоступенчатая сборка: Go без CGO → минимальный alpine-рантайм.
 
 # --- Сборка ---
-# Сборщик фиксирован по патч-версии для воспроизводимости.
-FROM golang:1.27.4-alpine AS build
+# Версия Go должна совпадать с go.mod (.go-version) — 1.27.
+FROM golang:1.27-alpine AS build
 WORKDIR /src
 
 # Короткий git-хэш для версии: docker build --build-arg COMMIT=$(git rev-parse --short HEAD)

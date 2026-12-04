@@ -5,8 +5,10 @@
 # монтируется (bind-mount) — удобно для бэкапа и ручных правок.
 #
 # Креды PostgreSQL-сервиса берутся из .env (см. .env.example).
+# Пароль ОБЯЗАТЕЛЕН и должен быть задан явно: дефолтного пароля нет
+# (${EOPDS_DB_PASSWORD:?...} завершит запуск, если .env не настроен).
 #
-# Запуск:   docker compose up --build -d
+# Запуск:   cp .env.example .env  (заполнить пароль)  &&  docker compose up --build -d
 # Открыть:  http://localhost:8080/   (мастер установки)
 # Логи:     docker compose logs -f eopds
 services:
@@ -16,7 +18,7 @@ services:
     environment:
       POSTGRES_DB: ${EOPDS_DB_NAME:-eopds}
       POSTGRES_USER: ${EOPDS_DB_USER:-eopds}
-      POSTGRES_PASSWORD: ${EOPDS_DB_PASSWORD:-eopds123}
+      POSTGRES_PASSWORD: ${EOPDS_DB_PASSWORD:?EOPDS_DB_PASSWORD не задан: заполните .env (см. .env.example)}
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:

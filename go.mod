@@ -1,6 +1,6 @@
 module github.com/iAHTOH/eopds
 
-go 1.26.10
+go 1.27
 
 require (
 	github.com/iAHTOH/go-selfupdater v0.1.0
