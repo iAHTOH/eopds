@@ -29,18 +29,30 @@ eopds обслуживает вашу коллекцию электронных 
   (`admin` / `moderator` / `reader`), очистка библиотеки.
 - **Самообновление**: проверка релизов, подмена бинарника и Docker OTA.
 
-## Быстрый старт
+## Быстрый старт (Docker Compose)
 
-> Нужны Go и Docker. Первая сборка компилирует всё из исходников.
+> Нужен только Docker с плагином Compose. Готовый образ тянется из GHCR,
+> сборка из исходников не требуется.
 
 ```bash
 git clone https://github.com/iAHTOH/eopds.git
 cd eopds
-docker build -t eopds .
-docker run -d --name eopds -p 8080:8080 -v eopds-data:/config -v /path/to/books:/books:ro eopds
+
+# 1) Задать пароль БД (дефолта нет — compose не запустится без него).
+cp .env.example .env
+sed -i "s/CHANGE_ME_USE_STRONG_PASSWORD/$(openssl rand -base64 24)/" .env
+# при необходимости укажите каталог книг: EOPDS_BOOKS_DIR в .env
+
+# 2) Поднять стек (сервер + PostgreSQL).
+docker compose up -d
 ```
 
-Откройте `http://localhost:8080/install` и пройдите мастер.
+Откройте `http://localhost:8080/install` и пройдите мастер: он создаст схему БД
+и root-администратора. При подключении к БД укажите те же `host/port/name/user/
+password`, что в `.env` (для сервиса `db`: `db:5432`, имя — `EOPDS_DB_NAME`).
+
+Чтобы собирать из исходников вместо готового образа — используйте
+`docker compose up -d --build`.
 
 ## Конфигурация
 

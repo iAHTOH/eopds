@@ -28,18 +28,29 @@ e-readers (Moon+, FBReader, KOReader, PocketBook, Aldiko …).
   (`admin` / `moderator` / `reader`), library cleanup.
 - **Self-update**: release check, binary replacement and Docker OTA.
 
-## Quick start
+## Quick start (Docker Compose)
 
-> Requires Go and Docker. The first build compiles everything from sources.
+> Only Docker with the Compose plugin is required. The ready image is pulled
+> from GHCR — no build from sources needed.
 
 ```bash
 git clone https://github.com/iAHTOH/eopds.git
 cd eopds
-docker build -t eopds .
-docker run -d --name eopds -p 8080:8080 -v eopds-data:/config -v /path/to/books:/books:ro eopds
+
+# 1) Set the DB password (there is no default — compose won't start without it).
+cp .env.example .env
+sed -i "s/CHANGE_ME_USE_STRONG_PASSWORD/$(openssl rand -base64 24)/" .env
+# optionally set the books directory: EOPDS_BOOKS_DIR in .env
+
+# 2) Bring up the stack (server + PostgreSQL).
+docker compose up -d
 ```
 
-Open `http://localhost:8080/install` and follow the wizard.
+Open `http://localhost:8080/install` and follow the wizard: it creates the DB
+schema and the root admin. In the DB step use the same `host/port/name/user/
+password` as in `.env` (for the `db` service: `db:5432`, name — `EOPDS_DB_NAME`).
+
+To build from sources instead of the ready image use `docker compose up -d --build`.
 
 ## Configuration
 

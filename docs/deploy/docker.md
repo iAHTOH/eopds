@@ -9,6 +9,11 @@
 
 ## Вариант 1: PostgreSQL (рекомендуется)
 
+> Пароль БД **не имеет дефолта** и не должен храниться в git. Задайте его
+> через переменную окружения / `.env` (`EOPDS_DB_PASSWORD`) и используйте
+> то же значение при создании роли в PostgreSQL. Сгенерировать надёжный
+> пароль: `openssl rand -base64 24`.
+
 ```yaml
 services:
   eopds:
@@ -24,16 +29,16 @@ services:
       EOPDS_DB_PORT: 5432
       EOPDS_DB_NAME: eopds
       EOPDS_DB_USER: eopds
-      EOPDS_DB_PASSWORD: StrongPasswordHere
+      EOPDS_DB_PASSWORD: ${EOPDS_DB_PASSWORD:?set in .env}
     volumes:
       - ./config:/config
       - /srv/books:/books:ro
 ```
 
-Подготовка БД:
+Подготовка БД (пароль подставьте свой — тот же, что в `.env`):
 
 ```sql
-CREATE USER eopds WITH PASSWORD 'StrongPasswordHere';
+CREATE USER eopds WITH PASSWORD 'ЗАМЕНИТЕ_НА_СИЛЬНЫЙ_ПАРОЛЬ';
 CREATE DATABASE eopds OWNER eopds;
 GRANT ALL PRIVILEGES ON DATABASE eopds TO eopds;
 ```

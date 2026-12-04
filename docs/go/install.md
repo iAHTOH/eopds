@@ -7,8 +7,9 @@
 
 ```bash
 # PostgreSQL (обычный вариант для развёртывания)
+# Пароль задайте свой (дефолта нет), напр. openssl rand -base64 24:
 EOPDS_DB_TYPE=postgres EOPDS_DB_HOST=localhost EOPDS_DB_NAME=eopds \
-EOPDS_DB_USER=eopds EOPDS_DB_PASSWORD=secret \
+EOPDS_DB_USER=eopds EOPDS_DB_PASSWORD='<ваш-пароль>' \
 eopds serve
 
 # SQLite (простой режим, файл)

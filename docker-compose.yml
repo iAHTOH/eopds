@@ -8,9 +8,13 @@
 # Пароль ОБЯЗАТЕЛЕН и должен быть задан явно: дефолтного пароля нет
 # (${EOPDS_DB_PASSWORD:?...} завершит запуск, если .env не настроен).
 #
-# Запуск:   cp .env.example .env  (заполнить пароль)  &&  docker compose up --build -d
+# Запуск:   cp .env.example .env  (заполнить пароль)  &&  docker compose up -d
 # Открыть:  http://localhost:8080/   (мастер установки)
 # Логи:     docker compose logs -f eopds
+#
+# Образ: по умолчанию тянется готовый образ из GHCR (image:). Для сборки
+# из исходников раскомментируйте блок build: и выполните
+#   docker compose up -d --build
 services:
   db:
     image: postgres:16-alpine
@@ -18,7 +22,7 @@ services:
     environment:
       POSTGRES_DB: ${EOPDS_DB_NAME:-eopds}
       POSTGRES_USER: ${EOPDS_DB_USER:-eopds}
-      POSTGRES_PASSWORD: ${EOPDS_DB_PASSWORD:?EOPDS_DB_PASSWORD не задан: заполните .env (см. .env.example)}
+      POSTGRES_PASSWORD: ${EOPDS_DB_PASSWORD:?EOPDS_DB_PASSWORD not set - fill .env (see .env.example)}
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -29,9 +33,11 @@ services:
     restart: unless-stopped
 
   eopds:
-    build:
-      context: .
-      dockerfile: Dockerfile
+    image: ${EOPDS_IMAGE:-ghcr.io/iahtoh/eopds:latest}
+    # Сборка из исходников (вместо готового образа выше):
+    # build:
+    #   context: .
+    #   dockerfile: Dockerfile
     container_name: eopds
     depends_on:
       db:
