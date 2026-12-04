@@ -629,20 +629,35 @@
 <script>
 (function(){
   // Опрос /api/health до подъёма сервиса после перезапуска.
+  //
+  // Важно: пока helper делает pull, *старый* процесс ещё отвечает с прежней
+  // версией. Поэтому ждём не «любой не-dev версии» (это вызывало бесконечный
+  // цикл перезагрузок), а смены версии относительно исходной. Перед reload
+  // убираем ?upd=applied из URL, чтобы плашка и опрос не запустились снова.
   var box = document.getElementById('upd-restart');
+  var before = {{printf "%q" $st.CurrentVersion}};
   var tries = 0;
+  function finished(){
+    try {
+      var u = new URL(window.location.href);
+      u.searchParams.delete('upd');
+      history.replaceState(null, '', u.pathname + u.search + '#version');
+    } catch (e) {}
+    location.reload();
+  }
   function poll(){
     tries++;
     fetch('/api/health', {credentials: 'same-origin', headers: {'Accept': 'application/json'}})
       .then(function(r){ return r.ok ? r.json() : null; })
       .then(function(st){
-        if (st && st.version && st.version !== 'dev') { location.reload(); return; }
-        if (tries > 75) { if (box) box.textContent = 'Timeout.'; return; }
-        setTimeout(poll, 1000);
+        // Дождались нового процесса: версия отличается от исходной.
+        if (st && st.version && st.version !== 'dev' && st.version !== before) { finished(); return; }
+        if (tries > 90) { if (box) box.textContent = 'Timeout.'; return; }
+        setTimeout(poll, 2000);
       })
-      .catch(function(){ if (tries <= 75) setTimeout(poll, 1000); });
+      .catch(function(){ if (tries <= 90) setTimeout(poll, 2000); });
   }
-  setTimeout(poll, 1500);
+  setTimeout(poll, 2000);
 })();
 </script>
 {{end}}

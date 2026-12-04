@@ -206,3 +206,32 @@ func newUpdateTestServer(t *testing.T, interval time.Duration) *Server {
 func discardLogger() *slog.Logger {
 	return slog.New(slog.NewTextHandler(io.Discard, nil))
 }
+
+// TestUpdateRestartPollScript: страница после применения (?upd=applied)
+// содержит скрипт, который ждёт СМЕНЫ версии (а не «любой не-dev», что
+// вызывало бесконечную перезагрузку) и убирает ?upd=applied из URL перед
+// перезагрузкой, чтобы плашка не залипала.
+func TestUpdateRestartPollScript(t *testing.T) {
+	srv := newUpdateTestServer(t, config.DefaultUpdateCheckInterval)
+	hdr := map[string]string{"Authorization": "Basic " + basicAuth("root", "password")}
+	w := do(t, srv, http.MethodGet, "/settings?sec=updates&upd=applied", nil, hdr)
+	if w.Code != http.StatusOK {
+		t.Fatalf("ожидался 200, получен %d", w.Code)
+	}
+	body := w.Body.String()
+	for _, want := range []string{
+		"var before = ",
+		"st.version !== before", // ждём смены версии
+		"history.replaceState",  // убираем ?upd=applied
+		"searchParams.delete('upd')",
+		"id=\"upd-restart\"",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("скрипт перезапуска не содержит %q", want)
+		}
+	}
+	// Значение before не должно быть пустым (иначе сравнение всегда истинно).
+	if strings.Contains(body, "var before = \"\";") {
+		t.Errorf("before пустой — сравнение версий сломано")
+	}
+}
