@@ -134,14 +134,20 @@ func TestResetRateLimited(t *testing.T) {
 			t.Fatalf("запрос %d: ожидался sent=1, получено %q", i+1, loc)
 		}
 	}
+	// Дождёмся, пока все допустимые письма будут фактически доставлены
+	// (sendAsync → горутина deliver). Иначе «догоняющее» письмо от
+	// последнего допустимого запроса попадёт в замер после лимита — флак.
+	waitStable(t, 3*time.Second, rec.count, 30*time.Millisecond)
 	// Лимит исчерпан: ответ прежний, но письма нет и токена тоже.
 	before := rec.count()
 	if loc := send(); !strings.Contains(loc, "sent=1") {
 		t.Fatalf("ответ на превышение лимита не должен отличаться: %q", loc)
 	}
-	time.Sleep(50 * time.Millisecond)
-	if rec.count() != before {
-		t.Fatal("при превышении лимита письмо отправлено быть не должно")
+	// Небольшая пауза, чтобы возможная (ошибочная) фоновая отправка успела
+	// проявиться, затем проверяем, что писем не прибавилось.
+	time.Sleep(100 * time.Millisecond)
+	if got := rec.count(); got != before {
+		t.Fatalf("при превышении лимита письмо отправлено быть не должно: was=%d now=%d", before, got)
 	}
 	// Событие о срабатывании видно в «Сообщениях системы».
 	evts, err := st.SystemEvents(context.Background(), 20)
@@ -182,13 +188,14 @@ func TestResetRateLimitedByIP(t *testing.T) {
 	for i := 0; i < resetPerIPLimit; i++ {
 		send(fmt.Sprintf("user%d@example.com", i))
 	}
-	time.Sleep(50 * time.Millisecond)
+	// Дождёмся фактической доставки всех допустимых писем (см. выше).
+	waitStable(t, 3*time.Second, rec.count, 30*time.Millisecond)
 	before := rec.count()
 	// Новый адрес, но тот же IP — лимит исчерпан.
 	send("other@example.com")
-	time.Sleep(50 * time.Millisecond)
-	if rec.count() != before {
-		t.Fatal("при превышении лимита по IP письмо отправлено быть не должно")
+	time.Sleep(100 * time.Millisecond)
+	if got := rec.count(); got != before {
+		t.Fatalf("при превышении лимита по IP письмо отправлено быть не должно: was=%d now=%d", before, got)
 	}
 }
 

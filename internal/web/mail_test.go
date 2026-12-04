@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -22,48 +23,39 @@ import (
 )
 
 // recordingSender — подменный отправитель почты: запоминает письма.
+// Используется sync.Mutex (не select/default): фоновые отправки идут
+// параллельно, а потеря письма из учёта ломала бы проверки (флак).
 type recordingSender struct {
-	mu  chan struct{}
+	mu  sync.Mutex
 	got []mail.Message
 	err error
 }
 
 func newRecordingSender() *recordingSender {
-	return &recordingSender{mu: make(chan struct{}, 1)}
+	return &recordingSender{}
 }
 
 func (r *recordingSender) Send(_ context.Context, _ mail.Settings, m mail.Message) mail.Result {
-	select {
-	case r.mu <- struct{}{}:
-		r.got = append(r.got, m)
-		<-r.mu
-	default:
-	}
+	r.mu.Lock()
+	r.got = append(r.got, m)
+	r.mu.Unlock()
 	return mail.Result{MessageID: "test-id", Err: r.err}
 }
 
 func (r *recordingSender) last() (mail.Message, bool) {
-	select {
-	case r.mu <- struct{}{}:
-		defer func() { <-r.mu }()
-		if len(r.got) == 0 {
-			return mail.Message{}, false
-		}
-		return r.got[len(r.got)-1], true
-	default:
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(r.got) == 0 {
 		return mail.Message{}, false
 	}
+	return r.got[len(r.got)-1], true
 }
 
 // count возвращает число отправленных писем.
 func (r *recordingSender) count() int {
-	select {
-	case r.mu <- struct{}{}:
-		defer func() { <-r.mu }()
-		return len(r.got)
-	default:
-		return -1
-	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.got)
 }
 
 // waitFor ждёт выполнения условия (фоновые отправки асинхронны).
@@ -77,6 +69,24 @@ func waitFor(t *testing.T, d time.Duration, cond func() bool) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	t.Fatalf("условие не выполнено за %s", d)
+}
+
+// waitStable ждёт, пока значение val не перестанет меняться (две выборки
+// подряд совпали с паузой между ними). Нужно для проверок «письмо не
+// отправлено»: к моменту замера все фоновые отправки уже завершились.
+func waitStable(t *testing.T, d time.Duration, val func() int, quiet time.Duration) {
+	t.Helper()
+	deadline := time.Now().Add(d)
+	last := val()
+	for time.Now().Before(deadline) {
+		time.Sleep(quiet)
+		cur := val()
+		if cur == last {
+			return
+		}
+		last = cur
+	}
+	return
 }
 
 // newTestServer поднимает сервер админки на SQLite в памяти с пройденным мастером
