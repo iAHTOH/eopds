@@ -1,0 +1,72 @@
+# goreleaser: бинарники linux amd64/arm64 + multi-arch образ в GHCR.
+# Публикация выполняется в GitHub Actions (.github/workflows/release.yml)
+# при пуше тега v*.*.*.
+version: 2
+
+project_name: eopds
+
+before:
+  hooks:
+    - go mod tidy
+
+builds:
+  - id: eopds
+    main: ./cmd/eopds
+    binary: eopds
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - linux
+    goarch:
+      - amd64
+      - arm64
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w
+      - -X github.com/iAHTOH/eopds/internal/platform/version.Version={{ .Version }}
+      - -X github.com/iAHTOH/eopds/internal/platform/version.Commit={{ .ShortCommit }}
+      - -X github.com/iAHTOH/eopds/internal/platform/version.BuildTime={{ .Date }}
+
+archives:
+  - id: eopds
+    formats: [tar.gz]
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+
+checksum:
+  name_template: "checksums.txt"
+
+changelog:
+  sort: asc
+  filters:
+    exclude:
+      - "^docs:"
+      - "^test:"
+      - "^ci:"
+      - "^chore:"
+
+release:
+  draft: false
+  prerelease: auto
+  name_template: "eopds {{ .Version }}"
+
+# Multi-arch образ в GHCR через dockers_v2: один manifest-список, платформы
+# amd64/arm64. Dockerfile.release берёт готовые бинарники из контекста.
+dockers_v2:
+  - id: eopds
+    dockerfile: Dockerfile.release
+    images:
+      - "ghcr.io/iahtoh/eopds"
+    tags:
+      - "{{ .Version }}"
+      - "{{ .Major }}.{{ .Minor }}"
+      - "latest"
+    platforms:
+      - linux/amd64
+      - linux/arm64
+    labels:
+      "org.opencontainers.image.title": "{{ .ProjectName }}"
+      "org.opencontainers.image.version": "{{ .Version }}"
+      "org.opencontainers.image.revision": "{{ .FullCommit }}"
+      "org.opencontainers.image.source": "https://github.com/iAHTOH/eopds"
+      "org.opencontainers.image.licenses": "MIT"

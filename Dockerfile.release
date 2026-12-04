@@ -1,0 +1,30 @@
+# Рантайм-образ для релиза через goreleaser (dockers_v2).
+# Бинарник eopds уже собран goreleaser и лежит в контексте сборки в
+# подкаталоге платформы: $TARGETPLATFORM/eopds (например linux/amd64/eopds).
+FROM alpine:3.24
+
+# TARGETPLATFORM прокидывается BuildKit (linux/amd64, linux/arm64).
+# Бинарник лежит в контексте как $TARGETPLATFORM/eopds.
+ARG TARGETPLATFORM
+
+RUN apk add --no-cache ca-certificates tzdata wget \
+    && adduser -D -u 1000 eopds \
+    && mkdir -p /config /books \
+    && chown -R eopds:eopds /config /books
+
+COPY $TARGETPLATFORM/eopds /usr/local/bin/eopds
+
+ENV EOPDS_CONFIG_DIR=/config \
+    EOPDS_ROOT_LIB=/books \
+    EOPDS_SERVER_ADDR=:8080 \
+    TZ=UTC
+
+USER eopds
+WORKDIR /config
+EXPOSE 8080
+
+HEALTHCHECK --interval=10s --timeout=3s --start-period=5s \
+    CMD wget -qO- http://127.0.0.1:8080/healthz >/dev/null 2>&1 || exit 1
+
+ENTRYPOINT ["/usr/local/bin/eopds"]
+CMD ["serve"]
