@@ -423,7 +423,6 @@ func (e *dockerEnv) helperScript(composeFile, statusPath, logPath string, pull b
 	b.WriteString("#!/bin/sh\n")
 	b.WriteString("set -u\n")
 	b.WriteString("cd " + shellQuote(e.WorkingDir) + "\n")
-	b.WriteString("echo prepared > " + shellQuote(statusPath) + "\n")
 	b.WriteString("{\n")
 	if pull {
 		b.WriteString("  docker compose -f " + shellQuote(composeFile) + " pull " + shellQuote(e.Service) + "\n")
@@ -431,6 +430,11 @@ func (e *dockerEnv) helperScript(composeFile, statusPath, logPath string, pull b
 		b.WriteString("  if [ $rc -ne 0 ]; then echo \"compose pull failed (rc=$rc)\"; echo failed > " +
 			shellQuote(statusPath) + "; exit 0; fi\n")
 	}
+	// prepared пишем непосредственно перед up -d: только тогда основной
+	// процесс закрывает БД и готовится к остановке. Писать его раньше
+	// нельзя — watcher воспримет это как «сейчас пересоздадут» и оборвёт
+	// helper прямо во время pull.
+	b.WriteString("  echo prepared > " + shellQuote(statusPath) + "\n")
 	b.WriteString("  docker compose -f " + shellQuote(composeFile) + " up -d --no-deps " + shellQuote(e.Service) + "\n")
 	b.WriteString("  rc=$?\n")
 	b.WriteString("  if [ $rc -ne 0 ]; then echo \"compose up failed (rc=$rc)\"; echo failed > " +
@@ -614,27 +618,31 @@ func (s *Server) startDockerOTA(ctx context.Context, pull bool) (*dockerEnv, err
 }
 
 // watchOTA опрашивает статус-файл операции.
-//   - prepared — обновление применено, контейнер скоро будет пересоздан:
-//     готовим процесс к остановке.
-//   - done — контейнер не пересоздавался: операция завершена.
+//   - prepared — helper вот-вот выполнит up -d: нас пересоздадут, процесс
+//     завершится по SIGTERM от Docker. Сами ничего не закрываем и helper не
+//     трогаем: если пересоздание по какой-то причине не случится, процесс
+//     должен продолжить работать с живой БД (иначе уйдём в /install).
+//   - done — helper завершился (контейнер, возможно, не пересоздавался):
+//     операция окончена.
 //   - failed — ошибка, показываем журнал helper'а.
 func (s *Server) watchOTA(c *dockerClient, helperID string) {
 	defer s.otaMu.Unlock()
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
 	deadline := time.Now().Add(10 * time.Minute)
+	preparedLogged := false
 	for time.Now().Before(deadline) {
 		<-ticker.C
 		st := readOTAStatus()
 		switch st.Phase {
 		case "prepared":
-			s.log.Info("OTA: пересоздание контейнера, подготовка к остановке")
-			s.StopMaintenance()
-			if store := s.getStore(); store != nil {
-				_ = store.Close()
+			// Пересоздание выполняет helper через `up -d`; нас остановит
+			// Docker. Только логируем переход.
+			if !preparedLogged {
+				s.log.Info("OTA: helper готов пересоздать контейнер, ждём остановки процесса")
+				preparedLogged = true
 			}
-			c.removeBestEffort(context.Background(), helperID)
-			return
+			continue
 		case "done", "failed":
 			s.log.Info("OTA: helper завершён", "phase", st.Phase)
 			c.removeBestEffort(context.Background(), helperID)

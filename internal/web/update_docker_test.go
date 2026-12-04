@@ -6,8 +6,8 @@ import (
 	"testing"
 )
 
-// TestHelperScript проверяет, что скрипт helper'а: пишет prepared до
-// обновления, делает pull (если задан) и up -d --no-deps, пишет результат.
+// TestHelperScript проверяет, что скрипт helper'а: делает pull (если задан),
+// затем пишет prepared непосредственно перед up -d --no-deps и пишет результат.
 func TestHelperScript(t *testing.T) {
 	env := &dockerEnv{
 		Service:     "eopds-go",
@@ -26,9 +26,14 @@ func TestHelperScript(t *testing.T) {
 			t.Errorf("скрипт не содержит %q:\n%s", want, script)
 		}
 	}
-	// Порядок: prepared идёт до pull.
-	if strings.Index(script, "echo prepared") > strings.Index(script, "pull") {
-		t.Errorf("prepared должен писаться до pull")
+	// Порядок: prepared пишется ПОСЛЕ pull и ДО up -d. Если писать prepared
+	// раньше pull, watcher оборвёт helper во время скачивания образа.
+	pullAt := strings.Index(script, " pull ")
+	prepAt := strings.Index(script, "echo prepared")
+	upAt := strings.Index(script, " up -d --no-deps ")
+	if !(pullAt < prepAt && prepAt < upAt) {
+		t.Errorf("порядок должен быть pull < prepared < up, получено pull=%d prepared=%d up=%d:\n%s",
+			pullAt, prepAt, upAt, script)
 	}
 }
 

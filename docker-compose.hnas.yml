@@ -8,7 +8,9 @@
 #
 # Отличия от прежней локальной сборки:
 #   - больше не build из Dockerfile.go; используется ghcr.io/iahtoh/eopds;
-#   - версия зафиксирована тегом EOPDS_IMAGE_TAG (по умолчанию 0.1.0);
+#   - версия тянется по EOPDS_IMAGE_TAG (по умолчанию latest — так работает
+#     штатное обновление `compose pull && up -d` и OTA из веб-интерфейса);
+#     зафиксировать версию можно, задав EOPDS_IMAGE_TAG=0.1.1 в окружении;
 #   - внешняя БД, конфиги и библиотека — как прежде.
 #
 # Параметры БД — в форме мастера установки (/config/config.json).
@@ -21,7 +23,7 @@ name: eopds-test
 
 services:
   eopds-go:
-    image: ${EOPDS_IMAGE:-ghcr.io/iahtoh/eopds}:${EOPDS_IMAGE_TAG:-0.1.0}
+    image: ${EOPDS_IMAGE:-ghcr.io/iahtoh/eopds}:${EOPDS_IMAGE_TAG:-latest}
     container_name: eopds-go
     # Доступ к Docker-сокету: контейнер работает от UID 1000, а сокет
     # принадлежит группе docker (GID 982 на hnas). group_add даёт процессу
