@@ -142,6 +142,18 @@ type Store interface {
 	// GetSetting читает настройку; ErrNotFound, если нет.
 	GetSetting(ctx context.Context, key string) (string, error)
 
+	// GetBranding читает брендирование сайта (пустые значения, если не задано).
+	GetBranding(ctx context.Context) (Branding, error)
+	// BrandingLogo возвращает загруженный логотип и его MIME-тип (ErrNotFound,
+	// если свой логотип не задан).
+	BrandingLogo(ctx context.Context) ([]byte, string, error)
+	// SaveBrandingTexts сохраняет название, подпись и текст главной страницы.
+	SaveBrandingTexts(ctx context.Context, b Branding, updatedBy int64) error
+	// SetBrandingLogo сохраняет логотип (пустые data/etag удаляют его).
+	SetBrandingLogo(ctx context.Context, data []byte, typ, etag string, updatedBy int64) error
+	// SetBrandingHero фиксирует метаданные картинки главной (0 — удалена).
+	SetBrandingHero(ctx context.Context, updatedAt int64, w, h int, updatedBy int64) error
+
 	// GetMailSettings возвращает настройки SMTP (пустые, если не заданы).
 	GetMailSettings(ctx context.Context) (MailSettings, error)
 	// SaveMailSettings сохраняет настройки SMTP (одна строка id=1).

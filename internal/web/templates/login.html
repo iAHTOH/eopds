@@ -2,7 +2,7 @@
 <div class="card card-narrow">
   <header class="card-head">
     <h1>{{T "login.title"}}</h1>
-    <p class="muted">{{T "app.name"}}</p>
+    <p class="muted">{{if .Branding}}{{.Branding.Title}}{{else}}{{T "app.name"}}{{end}}</p>
   </header>
   {{if .Error}}<div class="alert" role="alert">{{.Error}}</div>{{end}}
   {{if .Info}}<div class="alert alert-ok" role="status">{{.Info}}</div>{{end}}

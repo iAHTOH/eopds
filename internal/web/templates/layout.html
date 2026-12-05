@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <link rel="icon" href="/static/img/favicon.ico" sizes="any">
   <link rel="shortcut icon" href="/static/img/favicon.ico">
-  <title>{{T "app.name"}}</title>
+  <title>{{if .Branding}}{{.Branding.Title}}{{else}}{{T "app.name"}}{{end}}</title>
   <link rel="stylesheet" href="/static/css/base.css">
   <link rel="stylesheet" href="/static/css/theme-{{.Theme}}.css">
   <link rel="stylesheet" href="/static/css/library.css">

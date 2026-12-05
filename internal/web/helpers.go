@@ -175,6 +175,32 @@ func kb(n int64) int64 {
 	return n / 1024
 }
 
+// splitParas разбивает пользовательский текст на абзацы по пустым строкам
+// (для текста главной страницы: HTML не разрешён, строки экранируются).
+func splitParas(s string) []string {
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	var out []string
+	var cur []string
+	flush := func() {
+		if len(cur) > 0 {
+			out = append(out, strings.Join(cur, "\n"))
+			cur = cur[:0]
+		}
+	}
+	for _, line := range strings.Split(s, "\n") {
+		if strings.TrimSpace(line) == "" {
+			flush()
+			continue
+		}
+		cur = append(cur, line)
+	}
+	flush()
+	if len(out) == 0 && strings.TrimSpace(s) != "" {
+		return []string{strings.TrimSpace(s)}
+	}
+	return out
+}
+
 // trimText обрезает строку до max рун, добавляя многоточие.
 func trimText(s string, max int) string {
 	r := []rune(s)

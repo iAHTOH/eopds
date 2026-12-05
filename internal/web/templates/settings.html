@@ -390,11 +390,90 @@
 {{end}}
 
 {{define "settings_general"}}
+{{$b := .Brand}}
 <header class="card-head">
   <h1>{{T "settings.nav_general"}}</h1>
-  <p class="muted">{{T "settings.subtitle"}}</p>
+  <p class="muted">{{T "brand.subtitle"}}</p>
 </header>
-<p class="muted">{{T "settings.stub"}}</p>
+
+{{if .BrandFlash}}
+<div class="alert alert-ok" role="status">{{T (printf "brand.%s" .BrandFlash)}}</div>
+{{else if .BrandError}}<div class="alert" role="alert">{{T (printf "brand.%s" .BrandError)}}</div>{{end}}
+
+{{/* Название, подпись и текст главной. Пользовательский контент:
+     показывается как введён, без переводов. */}}
+<h2 class="section-title" id="brand">{{T "brand.group_texts"}}</h2>
+<section class="form-section">
+<form method="post" action="/settings/general">
+  {{csrfField}}
+  <label class="row"><span>{{T "brand.title"}}</span>
+    <input name="title" value="{{$b.Title}}" maxlength="{{$b.TextMax}}"
+           placeholder="{{$b.DefTitle}}" spellcheck="false"></label>
+  <label class="row"><span>{{T "brand.tagline"}}</span>
+    <input name="tagline" value="{{$b.Tagline}}" maxlength="{{$b.TextMax}}"
+           placeholder="{{$b.DefTagline}}"></label>
+  <label class="row row-top"><span>{{T "brand.about"}}</span>
+    <textarea name="about" rows="6" maxlength="{{$b.AboutMax}}"
+              placeholder="{{$b.DefAbout}}">{{$b.About}}</textarea></label>
+  <p class="hint">{{T "brand.lang_hint"}}</p>
+  <div class="form-actions">
+    <button type="submit" class="btn">{{T "brand.save"}}</button>
+    {{if or $b.Title $b.Tagline $b.About}}
+    <span class="muted small">{{T "brand.reset_hint"}}</span>
+    {{end}}
+  </div>
+</form>
+</section>
+
+{{/* Логотип: свой (PNG/JPEG/GIF) или встроенный. */}}
+<h2 class="section-title" id="logo">{{T "brand.group_logo"}}</h2>
+<section class="form-section">
+  <div class="brand-preview">
+    <img class="brand-logo" src="{{$b.LogoURL}}" alt="" style="height:{{$b.LogoH}}px">
+    <span class="brand-text">
+      <span class="brand-name">{{$b.EffTitle}}</span>
+      <span class="brand-sub">{{$b.EffTagline}}</span>
+    </span>
+  </div>
+  <form method="post" action="/settings/general/logo" enctype="multipart/form-data">
+    {{csrfField}}
+    <label class="row"><span>{{T "brand.logo_file"}}</span>
+      <input type="file" name="logo" accept="image/png,image/jpeg,image/gif" required></label>
+    <p class="hint">{{T "brand.logo_hint"}} {{$b.LogoMaxKB}} {{T "brand.kb"}}.</p>
+    <div class="form-actions">
+      <button type="submit" class="btn">{{T "brand.upload"}}</button>
+      {{if $b.LogoSet}}
+      <button type="submit" class="btn btn-ghost" name="delete" value="1">{{T "brand.logo_reset"}}</button>
+      {{end}}
+    </div>
+  </form>
+  {{if not $b.LogoSet}}<p class="muted small">{{T "brand.logo_builtin"}}</p>{{end}}
+</section>
+
+{{/* Основная картинка сайта (на главной странице). */}}
+<h2 class="section-title" id="hero">{{T "brand.group_hero"}}</h2>
+<section class="form-section">
+  {{if $b.HeroSet}}
+  <p class="brand-hero-preview"><img src="{{$b.HeroURL}}" alt="" width="{{$b.HeroW}}" height="{{$b.HeroH}}"></p>
+  {{else}}
+  <p class="muted small">{{T "brand.hero_builtin"}}</p>
+  {{end}}
+  <form method="post" action="/settings/general/hero" enctype="multipart/form-data">
+    {{csrfField}}
+    <label class="row"><span>{{T "brand.hero_file"}}</span>
+      <input type="file" name="hero" accept="image/png,image/jpeg,image/gif" required></label>
+    <p class="hint">{{T "brand.hero_hint"}} {{$b.HeroMaxKB}} {{T "brand.kb"}},
+      {{T "brand.hero_hint_px"}} {{$b.HeroMaxPx}} px.</p>
+    <div class="form-actions">
+      <button type="submit" class="btn">{{T "brand.upload"}}</button>
+      {{if $b.HeroSet}}
+      <button type="submit" class="btn btn-ghost" name="delete" value="1">{{T "brand.hero_reset"}}</button>
+      {{end}}
+    </div>
+  </form>
+</section>
+
+{{if $b.UpdatedAt}}<p class="muted small">{{T "brand.updated"}} {{$b.UpdatedAt}}</p>{{end}}
 {{end}}
 
 {{define "settings_mail"}}

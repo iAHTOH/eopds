@@ -229,6 +229,10 @@ func (s *Server) settingsData(r *http.Request, data map[string]any) {
 			data["Elapsed"] = formatDuration(time.Duration(sum.ElapsedMS) * time.Millisecond)
 		}
 
+	case "general":
+		// Брендирование: название, подпись, текст главной, логотип и картинка.
+		s.brandingData(r, data)
+
 	case "mail":
 		s.mailData(r, data, st)
 

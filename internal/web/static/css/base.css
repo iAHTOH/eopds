@@ -1532,3 +1532,45 @@ select:focus {
   display: inline-block; padding: 4px 10px; border-radius: 6px;
   background: var(--hover-bg, rgba(0,0,0,.05)); user-select: all;
 }
+
+/* ===== Брендирование (Настройки → Общие) ===== */
+
+/* Превью шапки в форме: как логотип и название выглядят на сайте. */
+.brand-preview {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  margin: 0 0 14px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+/* Превью основной картинки: не выше 260px, пропорции сохраняются. */
+.brand-hero-preview {
+  margin: 0 0 14px;
+}
+
+.brand-hero-preview img {
+  display: block;
+  max-width: 100%;
+  max-height: 260px;
+  width: auto;
+  height: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+/* Текст главной страницы из настроек: абзацы как есть, без HTML. */
+.home-about p {
+  white-space: pre-line;
+  margin: 0 0 12px;
+}
+
+.home-about p:last-child { margin-bottom: 0; }
+
+/* Длинное название сайта в шапке не должно ломать вёрстку. */
+.brand-name { max-width: 42ch; overflow-wrap: anywhere; }

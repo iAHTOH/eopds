@@ -55,6 +55,8 @@ func TestApplySQLite(t *testing.T) {
 		// Миграция 11: личные сообщения и подписки.
 		"dm_conversations", "dm_participants", "dm_messages",
 		"dm_notifications", "user_subscriptions",
+		// Миграция 2: брендирование сайта.
+		"branding",
 	} {
 		ok, err := tableExists(ctx, db, DialectSQLite, tbl)
 		if err != nil {
@@ -70,8 +72,8 @@ func TestApplySQLite(t *testing.T) {
 	if err != nil {
 		t.Fatalf("current version: %v", err)
 	}
-	if v != 1 {
-		t.Errorf("schema_version = %d, want 1", v)
+	if v != 2 {
+		t.Errorf("schema_version = %d, want 2", v)
 	}
 
 	// Колонка подтверждения адреса появилась в миграции 9.

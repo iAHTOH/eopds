@@ -110,18 +110,19 @@ func New(cfg config.Config, log *slog.Logger) (*Server, error) {
 	}
 	for name, file := range pageFiles {
 		base := template.New("layout").Funcs(template.FuncMap{
-			"T":         func(k string) string { return k },
-			"langName":  langName,
-			"langCode":  langCode,
-			"roleName":  roleName,
-			"kb":        kb,
-			"trim":      trimText,
-			"initial":   greetingInitial,
-			"div2":      div2,
-			"seq":       seq,
-			"mul2":      mul2,
-			"csrfField": csrfFuncs["csrfField"],
-			"csrfToken": csrfFuncs["csrfToken"],
+			"T":          func(k string) string { return k },
+			"langName":   langName,
+			"langCode":   langCode,
+			"roleName":   roleName,
+			"kb":         kb,
+			"trim":       trimText,
+			"initial":    greetingInitial,
+			"div2":       div2,
+			"seq":        seq,
+			"mul2":       mul2,
+			"splitParas": splitParas,
+			"csrfField":  csrfFuncs["csrfField"],
+			"csrfToken":  csrfFuncs["csrfToken"],
 		})
 		if _, err := base.ParseFS(templatesFS, "templates/layout.html", "templates/chrome.html", "templates/lib_parts.html", "templates/library_entities.html", "templates/settings_parts.html", file); err != nil {
 			return nil, err
@@ -223,6 +224,13 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /settings/mail/verify", s.requireAuth(s.requireRole("admin", s.handleVerifyMail)))
 	mux.HandleFunc("POST /settings/mail/test", s.requireAuth(s.requireRole("admin", s.handleTestMail)))
 	mux.HandleFunc("POST /settings/mail/clear", s.requireAuth(s.requireRole("admin", s.handleClearMailLog)))
+	// Брендирование сайта (Настройки → Общие): только admin.
+	mux.HandleFunc("POST /settings/general", s.requireAuth(s.requireRole("admin", s.handleBrandingAbout)))
+	mux.HandleFunc("POST /settings/general/logo", s.requireAuth(s.requireRole("admin", s.handleBrandingLogo)))
+	mux.HandleFunc("POST /settings/general/hero", s.requireAuth(s.requireRole("admin", s.handleBrandingHero)))
+	// Картинки брендирования — публичные (видны на главной и в шапке).
+	mux.HandleFunc("GET /branding/logo", s.handleBrandingLogoServe)
+	mux.HandleFunc("GET /branding/hero", s.handleBrandingHeroServe)
 	// Обновления (самообновление): проверка и применение — только admin.
 	mux.HandleFunc("GET /settings/update", s.requireAuth(s.requireRole("admin", s.handleUpdatePage)))
 	mux.HandleFunc("POST /settings/update/check", s.requireAuth(s.requireRole("admin", s.handleUpdatePageCheck)))
@@ -332,7 +340,8 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, page string, dat
 		token = s.setCSRFCookie(w, r)
 	}
 	cloned = cloned.Funcs(template.FuncMap{"T": tr, "langName": langName, "langCode": langCode, "roleName": roleName, "kb": kb, "trim": trimText, "initial": greetingInitial, "div2": div2, "seq": seq, "mul2": mul2,
-		"csrfToken": func() string { return token },
+		"splitParas": splitParas,
+		"csrfToken":  func() string { return token },
 		"csrfField": func() template.HTML {
 			return template.HTML(`<input type="hidden" name="` + csrfFormField + `" value="` + template.HTMLEscapeString(token) + `">`)
 		}})
@@ -373,6 +382,9 @@ func (s *Server) baseData(r *http.Request) map[string]any {
 			}
 		}
 	}
+	// Брендирование (название, логотип, картинка главной) — часть каркаса,
+	// поэтому подставляется на каждой странице.
+	s.applyBranding(r, data)
 	// Данные футера/статистики (только если БД доступна).
 	if st := s.getStore(); st != nil {
 		if stats, err := st.Stats(r.Context()); err == nil {
@@ -431,6 +443,7 @@ func (s *Server) handlePortal(w http.ResponseWriter, r *http.Request) {
 	}
 	data := s.libData(r, "")
 	data["Nav"] = ""
+	s.applyBranding(r, data)
 	s.render(w, r, "library_home", data)
 }
 

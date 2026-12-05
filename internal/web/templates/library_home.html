@@ -1,13 +1,26 @@
 {{define "content"}}
+{{$b := .Branding}}
 <div class="card">
   <h3 style="text-align:center;">
     {{T "home.greeting"}} {{if .User}}{{.User.NameForGreeting}}{{else}}{{T "home.guest"}}{{end}} !
   </h3>
   <p style="text-align:center;">
-    <span class="img-frame"><img src="/static/img/eopds_homelib.webp" alt=""></span>
+    <span class="img-frame">
+      <img src="{{if $b.HeroURL}}{{$b.HeroURL}}{{else}}/static/img/eopds_homelib.webp{{end}}"
+           alt="{{$b.Title}}"{{if and $b.HeroURL $b.HeroW}} width="{{$b.HeroW}}" height="{{$b.HeroH}}"{{end}}>
+    </span>
   </p>
+  {{/* Текст главной страницы задаёт администратор (Настройки → Общие);
+       абзацы разделяются пустой строкой. Без него — встроенный текст. */}}
+  {{if .HomeAbout}}
+  <div class="home-about">
+    {{range splitParas .HomeAbout}}<p>{{.}}</p>
+    {{end}}
+  </div>
+  {{else}}
   <p>
     {{T "home.intro1"}} <a href="https://ru.wikipedia.org/wiki/OPDS" target="_blank" rel="noopener">OPDS</a>{{T "home.intro2"}}
   </p>
+  {{end}}
 </div>
 {{end}}
