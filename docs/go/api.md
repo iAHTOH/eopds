@@ -50,7 +50,7 @@ read-only эндпоинты доступны без неё.
 | POST | `/settings/mail/clear` | очистить журнал отправок → `flash=log_cleared` |
 | GET | `/settings?sec=users` | раздел «Пользователи»: список, создание, приглашение — moderator+ ([users.md](users.md)) |
 | POST | `/settings/users/create` | создать пользователя (`username`, `email`, `role`); пароль генерируется и показывается один раз |
-| POST | `/settings/users/{id}/role` | сменить роль (`role`) — только admin |
+| POST | `/settings/users/{id}/role` | сменить роль (`role` = `reader`/`moderator`) — только admin; `role=admin` отклоняется |
 | POST | `/settings/users/{id}/active` | вкл/выкл (`active=1\|0`) — moderator+ (только читателей для модератора) |
 | POST | `/settings/users/{id}/password` | сгенерировать новый пароль; отзывает сессии пользователя — moderator+ |
 | POST | `/settings/users/{id}/delete` | удалить (`confirm=yes`) — только admin |

@@ -67,12 +67,17 @@ func canDelete(actor, target *store.User) bool {
 }
 
 // assignableRole проверяет, может ли actor выдать роль role новому пользователю
-// (или сменить на неё). Модератор — только reader; admin — любую, кроме
-// повышения других до admin? Нет: admin может назначать любую роль.
+// (или сменить на неё).
+//
+// Администратор в системе ровно один — единственный root, созданный при
+// инсталляции. Поэтому роль admin через интерфейс не выдаётся никому:
+//   - moderator — только reader;
+//   - admin/root  — reader и moderator (но не admin).
 func assignableRole(actor *store.User, role string) bool {
 	switch role {
-	case "admin", "moderator", "reader":
+	case "moderator", "reader":
 	default:
+		// "admin" и любые неизвестные значения — запрещены.
 		return false
 	}
 	if actor == nil {

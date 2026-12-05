@@ -62,8 +62,12 @@ func TestAssignableRole(t *testing.T) {
 	mod := &store.User{Role: "moderator"}
 	reader := &store.User{Role: "reader"}
 
-	if !assignableRole(admin, "admin") || !assignableRole(admin, "moderator") || !assignableRole(admin, "reader") {
-		t.Errorf("admin вправе выдавать любую роль")
+	if !assignableRole(admin, "moderator") || !assignableRole(admin, "reader") {
+		t.Errorf("admin вправе выдавать moderator/reader")
+	}
+	// Администратор в системе ровно один (root) — роль admin не выдаётся.
+	if assignableRole(admin, "admin") {
+		t.Errorf("роль admin не должна быть назначаемой: админ может быть только один")
 	}
 	if assignableRole(mod, "admin") || assignableRole(mod, "moderator") {
 		t.Errorf("модератор не вправе выдавать admin/moderator")
