@@ -78,3 +78,26 @@ func TestUpdatesPageRendersChangelog(t *testing.T) {
 		t.Fatalf("неожиданный changelog: %+v", got)
 	}
 }
+
+// TestChangelogEntriesClean проверяет, что в панель «Что нового» попадает
+// только текст, несущий информацию: без шапки «## Changelog», хешей,
+// merge-коммитов и технического шума (это делает go-selfupdater).
+func TestChangelogEntriesClean(t *testing.T) {
+	body := "## Changelog\n" +
+		"* 9fad0bec38dedbc462baf4e32b90fce5de0d5d7e Merge branch 'dev': «Что нового»\n" +
+		"* 8e294604a8d7c235e0c2c555c53727d098fe78ab chore(release): 0.1.7\n" +
+		"* 234cde0e92496346526e05458f9661e6ef8d342f feat(ui): обычная кнопка\n" +
+		"\n────────────\n\n### Как обновиться\n"
+	entries := changelogEntries(selfupdater.Status{
+		RecentReleases: []selfupdater.ReleaseInfo{
+			{Version: "0.1.7", Notes: selfupdater.Changelog(body)},
+		},
+	})
+	if len(entries) != 1 {
+		t.Fatalf("entries = %d", len(entries))
+	}
+	want := "* feat(ui): обычная кнопка"
+	if entries[0].Notes != want {
+		t.Fatalf("Notes = %q, want %q", entries[0].Notes, want)
+	}
+}
