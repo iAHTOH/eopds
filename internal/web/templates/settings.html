@@ -527,9 +527,10 @@
 </header>
 
 {{/* Плашка результата действия (?upd=…). */}}
-{{if .UpdFlash}}
-<div class="alert {{if or (eq .UpdFlash "applied") (eq .UpdFlash "latest")}}alert-ok{{else if eq .UpdFlash "found"}}alert-info{{end}}" role="status">
-  {{T (printf "upd.flash.%s" .UpdFlash)}}
+{{$flash := .UpdFlash}}
+{{if $flash}}
+<div class="alert {{if or (eq $flash "applied") (eq $flash "latest")}}alert-ok{{else if eq $flash "found"}}alert-info{{end}}" role="status">
+  {{T (printf "upd.flash.%s" $flash)}}
 </div>
 {{end}}
 
@@ -600,28 +601,57 @@
       <button type="submit" class="btn btn-accent" id="upd-apply-btn">{{T "upd.apply"}}</button>
     </form>
     {{end}}
+    {{/* «Что нового» — обычная кнопка-переключатель (как «Проверить
+         обновления»), а не summary у details: у него курсор текстовый и
+         другая геометрия. Панель раскрывается по aria-expanded. */}}
+    {{if .UpdChangelog}}
+    <button type="button" class="btn" id="upd-notes-toggle"
+            aria-controls="upd-notes" aria-expanded="false">{{T "upd.notes"}}</button>
+    {{end}}
   </div>
-  {{if $st.ReleaseNotes}}
-  <details class="upd-notes">
-    <summary>{{T "upd.notes"}}</summary>
-    <pre class="upd-notes-body">{{$st.ReleaseNotes}}</pre>
-  </details>
+
+  {{if .UpdChangelog}}
+  <div class="upd-notes" id="upd-notes">
+    <div class="upd-notes-list">
+      {{range .UpdChangelog}}
+      <article class="upd-notes-item">
+        <header class="upd-notes-head">
+          <span class="upd-notes-ver">{{if .URL}}<a href="{{.URL}}" target="_blank" rel="noopener">v{{.Version}}</a>{{else}}v{{.Version}}{{end}}</span>
+          {{if .Prerelease}}<span class="badge badge-moderator">pre-release</span>{{end}}
+          {{if .Date}}<span class="muted small">{{.Date}}</span>{{end}}
+        </header>
+        {{if .Notes}}<pre class="upd-notes-body">{{.Notes}}</pre>{{else}}<p class="muted small">{{T "upd.notes_empty"}}</p>{{end}}
+      </article>
+      {{end}}
+    </div>
+    {{if $st.ReleaseURL}}<p class="small" style="margin:.5rem 0 0"><a href="{{$st.ReleaseURL}}" target="_blank" rel="noopener">{{T "upd.release_page"}}</a></p>{{end}}
+  </div>
   {{end}}
 </section>
 
-{{/* После применения бинарник подменён, процесс перезапустится через ~0.5 с.
-     Страница опрашивает /api/health и перезагружается, когда сервис поднялся. */}}
 <script>
 (function(){
+  // Раскрытие панели «Что нового» обычной кнопкой.
+  var toggle = document.getElementById('upd-notes-toggle');
+  var panel = document.getElementById('upd-notes');
+  if (toggle && panel) {
+    toggle.addEventListener('click', function(){
+      var open = panel.classList.toggle('is-open');
+      toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+      if (open) panel.scrollIntoView({block: 'nearest', behavior: 'smooth'});
+    });
+  }
+  // После запроса обновления кнопка блокируется, чтобы не нажать дважды.
   var form = document.getElementById('upd-apply-form');
-  if (!form) return;
-  var btn = document.getElementById('upd-apply-btn');
-  form.addEventListener('submit', function(){
-    if (btn) { btn.disabled = true; btn.classList.add('is-busy'); }
-  });
+  if (form) {
+    var btn = document.getElementById('upd-apply-btn');
+    form.addEventListener('submit', function(){
+      if (btn) { btn.disabled = true; btn.classList.add('is-busy'); }
+    });
+  }
 })();
 </script>
-{{if eq .UpdFlash "applied"}}
+{{if eq $flash "applied"}}
 <div class="alert alert-info" id="upd-restart" role="status"
      data-updated="{{T "upd.updated"}}" data-timeout="{{T "upd.timeout"}}">{{T "upd.restarting"}}</div>
 <script>

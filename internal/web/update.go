@@ -169,6 +169,8 @@ func updateStatusWithOTA(st selfupdater.Status, ota bool) map[string]any {
 		"can_self_update":  st.CanSelfUpdate || ota,
 		"release_url":      st.ReleaseURL,
 		"release_notes":    st.ReleaseNotes,
+		"changelog":        st.Changelog,
+		"recent_releases":  st.RecentReleases,
 		"last_checked_at":  st.LastCheckedAt,
 		"last_error":       st.LastError,
 	}
