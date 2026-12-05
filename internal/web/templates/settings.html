@@ -63,7 +63,6 @@
       <option value="reader">{{roleName "reader"}}</option>
       {{if .IsRealAdmin}}
       <option value="moderator">{{roleName "moderator"}}</option>
-      <option value="admin">{{roleName "admin"}}</option>
       {{end}}
     </select></label>
   <p class="muted small">{{T "users.pw_auto_hint"}}</p>
@@ -85,7 +84,6 @@
       <option value="reader">{{roleName "reader"}}</option>
       {{if .IsRealAdmin}}
       <option value="moderator">{{roleName "moderator"}}</option>
-      <option value="admin">{{roleName "admin"}}</option>
       {{end}}
     </select></label>
   <div class="form-actions">
@@ -127,7 +125,6 @@
           <select name="role" onchange="this.form.submit()" title="{{T "users.change_role"}}">
             <option value="reader" {{if eq $u.Role "reader"}}selected{{end}}>{{roleName "reader"}}</option>
             <option value="moderator" {{if eq $u.Role "moderator"}}selected{{end}}>{{roleName "moderator"}}</option>
-            <option value="admin" {{if eq $u.Role "admin"}}selected{{end}}>{{roleName "admin"}}</option>
           </select>
         </form>
         {{end}}
