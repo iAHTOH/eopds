@@ -739,12 +739,18 @@
   // перезагрузки страницы (она каждый раз заново грузит превью/обложки и
   // даёт лишнюю нагрузку).
   //
-  // Маркер «нового процесса» — короткий git-хеш (commit) из /api/health:
-  // он меняется при любом обновлении, даже если версия не изменилась.
-  // Пока helper делает pull, старый процесс ещё отвечает прежним commit —
+  // Маркер «нового процесса» — instance из /api/health: случайный id,
+  // который генерируется при старте процесса и меняется при любом
+  // пересоздании/перезапуске. Раньше маркером был commit, но у образов,
+  // собранных через Dockerfile, он равен «unknown» — условие не срабатывало,
+  // опрос дожидался таймаута, и плашка/строка версии оставались от старого
+  // процесса (например «Обновлено до 0.1.8» после установки 0.1.9).
+  //
+  // Пока helper делает pull, старый процесс ещё отвечает прежним instance —
   // это нормально, ждём дальше. Когда Docker пересоздал контейнер, старый
-  // процесс умирает (fetch падает), затем поднимается новый с другим commit.
+  // процесс умирает (fetch падает), затем поднимается новый с другим instance.
   var box = document.getElementById('upd-restart');
+  var beforeInstance = {{printf "%q" .CurrentInstance}};
   var beforeCommit = {{printf "%q" .CurrentCommit}};
   var beforeVersion = {{printf "%q" $st.CurrentVersion}};
   var tries = 0;
@@ -758,18 +764,28 @@
     } catch (e) {}
   }
 
+  // isNew — ответил уже новый процесс (а не тот, что отрисовал страницу).
+  function isNew(st){
+    if (!st) return false;
+    if (beforeInstance && st.instance && st.instance !== beforeInstance) return true;
+    // Запасной путь для сборок без instance (старые версии): смена commit.
+    return !!(st.commit && st.commit !== 'unknown' && st.commit !== beforeCommit);
+  }
+
   function done(st){
     cleanURL();
+    // Версия только из ответа НОВОГО процесса: подставить что-то из старых
+    // данных (до его подъёма) нельзя — покажем как есть, если версии нет.
+    var v = (st && st.version) ? st.version : '';
     if (box) {
-      var v = (st && st.version) ? st.version : 'OK';
       box.className = 'alert alert-ok';
-      box.textContent = box.dataset.updated.replace('%s', v);
+      box.textContent = v ? box.dataset.updated.replace('%s', v) : 'OK';
     }
     // Обновим показанную версию в строке статуса (если элемент есть).
     try {
       var el = document.querySelector('[data-current-version]');
-      if (el && st && st.version && st.version !== beforeVersion) {
-        el.textContent = el.textContent.replace(beforeVersion, st.version);
+      if (el && v && v !== beforeVersion) {
+        el.textContent = v;
       }
     } catch (e) {}
   }
@@ -783,13 +799,11 @@
 
   function poll(){
     tries++;
-    fetch('/api/health', {credentials: 'same-origin', headers: {'Accept': 'application/json'}})
+    fetch('/api/health', {credentials: 'same-origin', cache: 'no-store',
+                          headers: {'Accept': 'application/json'}})
       .then(function(r){ return r.ok ? r.json() : null; })
       .then(function(st){
-        // Новый процесс поднялся: commit отличается от исходного.
-        if (st && st.commit && st.commit !== 'unknown' && st.commit !== beforeCommit) {
-          done(st); return;
-        }
+        if (isNew(st)) { done(st); return; }
         if (tries > MAX) { failed(); cleanURL(); return; }
         setTimeout(poll, 2000);
       })

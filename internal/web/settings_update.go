@@ -28,9 +28,12 @@ func (s *Server) updateData(r *http.Request, data map[string]any) {
 	data["UpdEnabled"] = enabled
 	data["UpdStatus"] = st
 	data["CurrentVersion"] = version.String()
-	// Короткий git-хеш — маркер «свежести» процесса для страницы обновления
-	// (меняется при любом обновлении, даже без смены версии).
+	// Короткий git-хеш — сведения о сборке (у образов из Dockerfile может
+	// быть «unknown», поэтому маркером свежести процесса служит instance).
 	data["CurrentCommit"] = version.Commit
+	// Уникальный id текущего процесса: страница обновления ждёт его смены
+	// после пересоздания контейнера (см. settings.html, блок «upd-restart»).
+	data["CurrentInstance"] = instanceID
 	data["UpdInterval"] = s.cfg.UpdateCheckInterval.String()
 	data["UpdPrerelease"] = s.cfg.UpdatePrerelease
 	// Обновление контейнера через Docker (helper пересоздаёт контейнер).

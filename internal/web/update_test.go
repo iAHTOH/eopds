@@ -209,8 +209,8 @@ func discardLogger() *slog.Logger {
 
 // TestUpdateRestartPollScript: страница после применения (?upd=applied)
 // содержит скрипт-наблюдатель, который ждёт подъёма НОВОГО процесса по
-// смене commit из /api/health и НЕ перезагружает страницу (reload давал
-// лишнюю нагрузку/генерацию обложек). По завершении убирает ?upd=applied.
+// смене instance/commit из /api/health и НЕ перезагружает страницу (reload
+// давал лишнюю нагрузку/генерацию обложек). По завершении убирает ?upd=applied.
 func TestUpdateRestartPollScript(t *testing.T) {
 	srv := newUpdateTestServer(t, config.DefaultUpdateCheckInterval)
 	hdr := map[string]string{"Authorization": "Basic " + basicAuth("root", "password")}
@@ -220,13 +220,16 @@ func TestUpdateRestartPollScript(t *testing.T) {
 	}
 	body := w.Body.String()
 	for _, want := range []string{
+		"var beforeInstance = ",
+		"st.instance !== beforeInstance", // ждём смены процесса (instance)
 		"var beforeCommit = ",
-		"st.commit !== beforeCommit", // ждём смены commit (новый процесс)
+		"st.commit !== beforeCommit", // запасной маркер — commit
 		"history.replaceState",       // убираем ?upd=applied
 		"searchParams.delete('upd')",
 		"id=\"upd-restart\"",
-		"data-updated=", // текст «Обновлено до %s»
-		"data-timeout=", // текст таймаута
+		"data-updated=",     // текст «Обновлено до %s»
+		"data-timeout=",     // текст таймаута
+		"cache: 'no-store'", // ответ /api/health не должен кэшироваться
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("скрипт наблюдателя не содержит %q", want)
@@ -236,8 +239,16 @@ func TestUpdateRestartPollScript(t *testing.T) {
 	if strings.Contains(body, "location.reload()") {
 		t.Errorf("не должно быть location.reload() — обновляем без перезагрузки")
 	}
-	// Значение beforeCommit не должно быть пустым (иначе сравнение ломается).
-	if strings.Contains(body, "var beforeCommit = \"\";") {
-		t.Errorf("beforeCommit пустой — сравнение commit сломано")
+	// Значение beforeInstance не должно быть пустым (иначе сравнение ломается).
+	if strings.Contains(body, "var beforeInstance = \"\";") {
+		t.Errorf("beforeInstance пустой — сравнение процесса сломано")
+	}
+	// /api/health отдаёт instance и запрещает кэш.
+	h := do(t, srv, http.MethodGet, "/api/health", nil, nil)
+	if h.Code != http.StatusOK || !strings.Contains(h.Body.String(), `"instance":"`) {
+		t.Fatalf("/api/health: %d %s", h.Code, h.Body.String())
+	}
+	if cc := h.Header().Get("Cache-Control"); cc != "no-store" {
+		t.Errorf("/api/health: Cache-Control = %q, ожидался no-store", cc)
 	}
 }

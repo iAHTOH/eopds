@@ -10,6 +10,8 @@ package web
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"html/template"
 	"log/slog"
@@ -26,6 +28,21 @@ import (
 	"github.com/iAHTOH/eopds/internal/platform/version"
 	"github.com/iAHTOH/eopds/internal/store"
 )
+
+// instanceID — уникальный идентификатор текущего процесса (генерируется при
+// старте). Страница «Обновления» ждёт его смены после пересоздания
+// контейнера: commit и версия могут совпасть (перезапуск того же образа),
+// а instanceID меняется при каждом запуске.
+var instanceID = newInstanceID()
+
+// newInstanceID — случайный 8-байтовый идентификатор в hex.
+func newInstanceID() string {
+	var b [8]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return strconv.FormatInt(time.Now().UnixNano(), 16)
+	}
+	return hex.EncodeToString(b[:])
+}
 
 // Server — HTTP-сервер админки/установщика.
 type Server struct {
@@ -490,6 +507,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"version":        version.Version,
 		"commit":         version.Commit,
 		"built_at":       version.BuildTime,
+		"instance":       instanceID,
 		"schema_version": schemaVersion,
 		"db":             db,
 	})
@@ -530,9 +548,12 @@ func (s *Server) handleSection(nav string) http.HandlerFunc {
 	}
 }
 
-// writeJSON пишет JSON-ответ.
+// writeJSON пишет JSON-ответ. Кэш запрещён: версия/состояние должны быть
+// свежими (страница обновления опрашивает /api/health и ждёт смены процесса —
+// закешированный ответ «застрял» бы на старом instance/version).
 func writeJSON(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(code)
 	_ = json.NewEncoder(w).Encode(v)
 }
