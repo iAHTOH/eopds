@@ -3,7 +3,7 @@ module github.com/iAHTOH/eopds
 go 1.27
 
 require (
-	github.com/iAHTOH/go-selfupdater v0.1.1
+	github.com/iAHTOH/go-selfupdater v0.1.2
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/wneessen/go-mail v0.8.2
 	modernc.org/sqlite v1.62.0

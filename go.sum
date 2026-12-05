@@ -46,6 +46,8 @@ github.com/iAHTOH/go-selfupdater v0.1.0 h1:vMqGt5GKe8MiYENeiuPq+O7uwfbsF1zyFTMgW
 github.com/iAHTOH/go-selfupdater v0.1.0/go.mod h1:+O3YBf/vpoxLXmDILEnOQ51MFZ8MhKJOhZDoZNs0Ihg=
 github.com/iAHTOH/go-selfupdater v0.1.1 h1:fmZgaQrxVU95v8qyyq83b1MKrV3GBNU5FwAUipwbOD8=
 github.com/iAHTOH/go-selfupdater v0.1.1/go.mod h1:+O3YBf/vpoxLXmDILEnOQ51MFZ8MhKJOhZDoZNs0Ihg=
+github.com/iAHTOH/go-selfupdater v0.1.2 h1:F89UkObCGeDQEklO4eEPXZTej84lZsDVqVSaM7ixzdA=
+github.com/iAHTOH/go-selfupdater v0.1.2/go.mod h1:+O3YBf/vpoxLXmDILEnOQ51MFZ8MhKJOhZDoZNs0Ihg=
 github.com/jackc/pgpassfile v1.0.0 h1:/6Hmqy13Ss2zCq62VdNG8tM1wchn8zjSGOBJ6icpsIM=
 github.com/jackc/pgpassfile v1.0.0/go.mod h1:CEx0iS5ambNFdcRtxPj5JhEz+xB6uRky5eyVu/W2HEg=
 github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761 h1:iCEnooe7UlwOQYpKFhBabPMi4aNAfoODPEFNiAnClxo=
