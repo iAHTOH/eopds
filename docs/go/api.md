@@ -203,10 +203,15 @@ read-only эндпоинты доступны без неё.
   "in_container": false,
   "can_self_update": true,
   "release_url": "https://github.com/iAHTOH/eopds/releases/tag/v0.69.0",
-  "release_notes": "…",
+  "release_notes": "… (тело релиза вместе с футером GoReleaser)",
+  "changelog": "… (то же без футера)",
+  "recent_releases": [{ "version": "0.69.0", "notes": "…", "published_at": "…" }],
   "last_checked_at": "2026-02-01T10:00:00Z"
 }
 ```
+
+`recent_releases` — до 8 последних релизов (для панели «Что нового»), кэш
+обновляется при каждой успешной проверке. Подробнее — [self-update.md](self-update.md).
 
 При `EOPDS_UPDATE_CHECK_INTERVAL=0` — `{"current_version": "…", "enabled": false, "can_self_update": false, "in_container": false}`.
 

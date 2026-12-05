@@ -69,6 +69,11 @@ func TestAssignableRole(t *testing.T) {
 	if assignableRole(admin, "admin") {
 		t.Errorf("роль admin не должна быть назначаемой: админ может быть только один")
 	}
+	// root (is_root=true) — тот же запрет: второго админа не появляется.
+	rootUser := &store.User{Role: "admin", IsRoot: true}
+	if assignableRole(rootUser, "admin") {
+		t.Errorf("даже root не может назначить роль admin другому пользователю")
+	}
 	if assignableRole(mod, "admin") || assignableRole(mod, "moderator") {
 		t.Errorf("модератор не вправе выдавать admin/moderator")
 	}

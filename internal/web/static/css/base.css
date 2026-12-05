@@ -1460,6 +1460,68 @@ select:focus {
 }
 .nowrap { white-space: nowrap; }
 
+/* ==== Настройки → Обновления: «Что нового» ==== */
+/* Строки статуса и команда обновления. Команда не должна вылезать за
+   карточку: переносим длинную строку, при необходимости — скролл. */
+.upd-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 2px 0; }
+.upd-cmd {
+  max-width: 100%;
+  overflow-x: auto;
+  white-space: pre-wrap;
+  word-break: break-all;
+  margin: .4rem 0;
+  padding: 8px 10px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--hint-bg);
+}
+/* Панель «Что нового»: один список релизов, каждый — аккуратным блоком.
+   Контент всегда переносится по словам и не расширяет карточку (длинные
+   строки вроде URL/хешей переносятся принудительно). */
+.upd-notes {
+  display: none;
+  margin-top: 10px;
+  max-width: 100%;
+  min-width: 0;
+}
+.upd-notes.is-open { display: block; }
+.upd-notes-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 420px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+.upd-notes-item {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--input-bg);
+  padding: 10px 12px;
+  min-width: 0;
+}
+.upd-notes-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.upd-notes-ver { font-weight: 700; }
+.upd-notes-body {
+  margin: 0;
+  max-width: 100%;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text);
+}
+
 /* Управление пользователями (раздел Настройки → Пользователи):
    компактные кнопки действий в строке таблицы. */
 .btn-sm { padding: 3px 9px; font-size: .82rem; line-height: 1.3; }
