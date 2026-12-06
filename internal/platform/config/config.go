@@ -418,7 +418,11 @@ func (c Config) validate() error {
 // PostgresDSN строит DSN для jackc/pgx (URL-формат).
 func (c Config) PostgresDSN() string {
 	hostPort := net.JoinHostPort(c.DBHost, strconv.Itoa(c.DBPort))
-	return fmt.Sprintf("postgres://%s:%s@%s/%s?sslmode=disable",
+	// default_query_exec_mode=exec — pgx отправляет запросы без отдельного
+	// Parse-шага; при массовом импорте (миллионы коротких INSERT/SELECT)
+	// это заметно снижает накладные расходы. statement_cache_capacity=512
+	// покрывает запросы импорта и чтения.
+	return fmt.Sprintf("postgres://%s:%s@%s/%s?sslmode=disable&default_query_exec_mode=exec&statement_cache_capacity=512",
 		c.DBUser, c.DBPassword, hostPort, c.DBName)
 }
 

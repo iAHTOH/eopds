@@ -105,25 +105,29 @@ func (s *DBStore) ImportBooks(ctx context.Context, books []IngestBook) (BatchRes
 	return res, nil
 }
 
-// importOne импортирует одну книгу внутри переданной транзакции,
-// оборачивая её в SAVEPOINT для изоляции ошибок.
+// importOne импортирует одну книгу внутри переданной транзакции.
+//
+// SAVEPOINT ставится ЛЕНИВО: только если импорт книги упал, транзакция
+// уже «сломана» (PG: 25P02), и спасти пачку можно лишь откатом до точки
+// сохранения. Поэтому savepoint не нужен на успешном пути — а он у 99.9%
+// книг. Раньше на каждую книгу уходило 3 лишних round-trip
+// (SAVEPOINT/RELEASE + служебный), на 700k книг это 2+ млн запросов.
 func (s *DBStore) importOne(ctx context.Context, tx *sql.Tx, cache *ingestCache, b IngestBook, nextSavepoint func() string) (bool, error) {
-	sp := nextSavepoint()
-	if _, err := tx.ExecContext(ctx, "SAVEPOINT "+sp); err != nil {
-		return false, fmt.Errorf("store: savepoint: %w", err)
-	}
 	created, err := s.importBookCore(ctx, tx, cache, b)
-	if err != nil {
-		if _, rbErr := tx.ExecContext(ctx, "ROLLBACK TO SAVEPOINT "+sp); rbErr != nil {
-			return false, fmt.Errorf("store: rollback savepoint: %w (orig: %v)", rbErr, err)
-		}
-		_, _ = tx.ExecContext(ctx, "RELEASE SAVEPOINT "+sp)
-		return false, err
+	if err == nil {
+		return created, nil
 	}
-	if _, err := tx.ExecContext(ctx, "RELEASE SAVEPOINT "+sp); err != nil {
-		return false, fmt.Errorf("store: release savepoint: %w", err)
+	// Транзакция могла стать aborted — восстанавливаем её до точки сохранения,
+	// чтобы остальные книги пачки всё же записались.
+	sp := nextSavepoint()
+	if _, spErr := tx.ExecContext(ctx, "SAVEPOINT "+sp); spErr != nil {
+		return false, fmt.Errorf("store: savepoint: %w (orig: %v)", spErr, err)
 	}
-	return created, nil
+	if _, rbErr := tx.ExecContext(ctx, "ROLLBACK TO SAVEPOINT "+sp); rbErr != nil {
+		return false, fmt.Errorf("store: rollback savepoint: %w (orig: %v)", rbErr, err)
+	}
+	_, _ = tx.ExecContext(ctx, "RELEASE SAVEPOINT "+sp)
+	return false, err
 }
 
 // importBookCore — тело вставки одной книги в уже открытой транзакции.
@@ -151,7 +155,9 @@ func (s *DBStore) importBookCore(ctx context.Context, tx *sql.Tx, cache *ingestC
 		return false, err
 	}
 
-	// Авторы (кэш full_name -> id).
+	// Авторы (кэш full_name -> id). Сами авторы создаются по одному (нужен id),
+	// а связи пишутся одним запросом на книгу.
+	authorLinks := make([]any, 0, 8)
 	for _, name := range b.Authors {
 		name = strings.TrimSpace(name)
 		if name == "" {
@@ -164,11 +170,10 @@ func (s *DBStore) importBookCore(ctx context.Context, tx *sql.Tx, cache *ingestC
 		if err != nil {
 			return false, fmt.Errorf("store: upsert author: %w", err)
 		}
-		if err := s.link(ctx, tx,
-			"INSERT INTO book_authors (book_id, author_id) VALUES (%s, %s)",
-			bookID, authorID); err != nil {
-			return false, err
-		}
+		authorLinks = append(authorLinks, bookID, authorID)
+	}
+	if err := s.linkMany(ctx, tx, "INSERT INTO book_authors (book_id, author_id)", 2, authorLinks); err != nil {
+		return false, err
 	}
 
 	// Серия (кэш title -> id).
@@ -187,7 +192,8 @@ func (s *DBStore) importBookCore(ctx context.Context, tx *sql.Tx, cache *ingestC
 		}
 	}
 
-	// Жанры (кэш code -> id).
+	// Жанры (кэш code -> id). Связи — одним запросом на книгу.
+	genreLinks := make([]any, 0, 12)
 	for _, code := range b.Genres {
 		code = strings.TrimSpace(code)
 		if code == "" {
@@ -200,23 +206,26 @@ func (s *DBStore) importBookCore(ctx context.Context, tx *sql.Tx, cache *ingestC
 		if err != nil {
 			return false, fmt.Errorf("store: upsert genre: %w", err)
 		}
-		if err := s.link(ctx, tx,
-			"INSERT INTO book_genres (book_id, genre_id) VALUES (%s, %s)",
-			bookID, genreID); err != nil {
-			return false, err
-		}
+		genreLinks = append(genreLinks, bookID, genreID)
+	}
+	if err := s.linkMany(ctx, tx, "INSERT INTO book_genres (book_id, genre_id)", 2, genreLinks); err != nil {
+		return false, err
 	}
 
-	// Оценка библиотеки из INPX: >0 — записать/обновить, 0 — удалить прежнюю.
-	if cache.libraryID < 0 {
-		// Пользователь уже создан до транзакции — берём id из кэша.
-		libraryIDMu.Lock()
-		cache.libraryID = libraryIDValue
-		libraryIDMu.Unlock()
-	}
-	if cache.libraryID > 0 {
-		if err := s.setLibraryRating(ctx, tx, cache.libraryID, bookID, b.LibRate); err != nil {
-			return false, err
+	// Оценка библиотеки из INPX. При LibRate>0 пишем; при 0 удаляем прежнюю,
+	// но только у УЖЕ существующей книги (при создании удалять нечего —
+	// экономим один round-trip на каждую новую книгу).
+	if b.LibRate > 0 || !created {
+		if cache.libraryID < 0 {
+			// Пользователь уже создан до транзакции — берём id из кэша.
+			libraryIDMu.Lock()
+			cache.libraryID = libraryIDValue
+			libraryIDMu.Unlock()
+		}
+		if cache.libraryID > 0 {
+			if err := s.setLibraryRating(ctx, tx, cache.libraryID, bookID, b.LibRate); err != nil {
+				return false, err
+			}
 		}
 	}
 

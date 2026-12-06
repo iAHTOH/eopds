@@ -215,6 +215,42 @@ func (s *DBStore) link(ctx context.Context, tx *sql.Tx, q string, args ...any) e
 	return nil
 }
 
+// linkMany вставляет несколько связей одним запросом (VALUES (...), (...)).
+// cols — число колонок в строке, rows — значения подряд.
+// Один round-trip вместо N: у книги обычно 2-4 автора и 2-5 жанров, и на
+// 700k книг построчные вставки давали миллионы лишних обращений к БД.
+func (s *DBStore) linkMany(ctx context.Context, tx *sql.Tx, head string, cols int, rows []any) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	if cols <= 0 || len(rows)%cols != 0 {
+		return fmt.Errorf("store: linkMany: %d значений на %d колонок", len(rows), cols)
+	}
+	n := len(rows) / cols
+
+	var q strings.Builder
+	q.WriteString(head)
+	q.WriteString(" VALUES ")
+	for i := 0; i < n; i++ {
+		if i > 0 {
+			q.WriteString(", ")
+		}
+		q.WriteByte('(')
+		for j := 0; j < cols; j++ {
+			if j > 0 {
+				q.WriteString(", ")
+			}
+			q.WriteString(s.ph(i*cols + j + 1))
+		}
+		q.WriteByte(')')
+	}
+	q.WriteString(" ON CONFLICT DO NOTHING")
+	if _, err := tx.ExecContext(ctx, q.String(), rows...); err != nil {
+		return fmt.Errorf("store: link many: %w", err)
+	}
+	return nil
+}
+
 // bind заменяет %s на плейсхолдеры по порядку (PG: $1.., SQLite: ?).
 // n — число аргументов в запросе.
 func (s *DBStore) bind(query string, n int) string {
