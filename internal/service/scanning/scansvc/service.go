@@ -102,6 +102,17 @@ func Run(ctx context.Context, st store.Store, opts Options) (Result, error) {
 	// закэшированные id станут недействительными. Сбрасываем в начале —
 	// это покрывает и случай внешейшего изменения БД (psql, другой инстанс).
 	st.ResetIngestCaches()
+	// Предзагрузка справочников: один SELECT на таблицу вместо десятков
+	// тысяч SELECT-ов на каждую первую встречу автора/жанра (авторов ~15k).
+	// Ошибка не критична: импорт пойдёт через обычный SELECT ... ON CONFLICT.
+	if opts.Logger != nil {
+		t0 := time.Now()
+		if err := st.PreloadIngestCaches(ctx); err != nil {
+			opts.Logger.Warnf("scansvc", "предзагрузка справочников: %v", err)
+		} else {
+			opts.Logger.Infof("scansvc", "справочники предзагружены за %s", time.Since(t0).Round(time.Millisecond))
+		}
+	}
 
 	batchSize := opts.BatchSize
 	if batchSize <= 0 {

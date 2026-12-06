@@ -220,3 +220,53 @@ func TestSharedAuthorCacheAcrossBatches(t *testing.T) {
 		t.Fatalf("связей книги-автор = %d, want 5", n)
 	}
 }
+
+// TestPreloadIngestCaches — предзагрузка читает существующие справочники
+// в кэш и последующий импорт не создаёт дубликатов.
+func TestPreloadIngestCaches(t *testing.T) {
+	plain := newTestStore(t)
+	st := plain.(*DBStore)
+	ctx := context.Background()
+	st.ResetIngestCaches()
+	t.Cleanup(st.ResetIngestCaches)
+
+	// Создаём автора и жанр без кэша (как если бы они были в БД с прошлого скана).
+	if _, err := st.ImportBooks(ctx, []IngestBook{{
+		RelPath: "lib", Filename: "a.fb2", Title: "A", Format: "fb2",
+		Authors: []string{"Пушкин Александр"}, Genres: []string{"prose_classic"},
+	}}); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+
+	// Сброс + предзагрузка: справочники должны попасть в кэш.
+	st.ResetIngestCaches()
+	if err := st.PreloadIngestCaches(ctx); err != nil {
+		t.Fatalf("preload: %v", err)
+	}
+	st.cacheMu.RLock()
+	_, hasAuthor := st.authors["Пушкин Александр"]
+	_, hasGenre := st.genres["prose_classic"]
+	st.cacheMu.RUnlock()
+	if !hasAuthor {
+		t.Fatalf("автор не предзагружен в кэш")
+	}
+	if !hasGenre {
+		t.Fatalf("жанр не предзагружен в кэш")
+	}
+
+	// Импорт второй книги с тем же автором не создаёт второго автора.
+	if _, err := st.ImportBooks(ctx, []IngestBook{{
+		RelPath: "lib", Filename: "b.fb2", Title: "B", Format: "fb2",
+		Authors: []string{"Пушкин Александр"}, Genres: []string{"prose_classic"},
+	}}); err != nil {
+		t.Fatalf("import2: %v", err)
+	}
+	var n int
+	if err := st.db.QueryRowContext(ctx,
+		"SELECT COUNT(*) FROM authors WHERE full_name = 'Пушкин Александр'").Scan(&n); err != nil {
+		t.Fatalf("count: %v", err)
+	}
+	if n != 1 {
+		t.Fatalf("авторов = %d, want 1", n)
+	}
+}

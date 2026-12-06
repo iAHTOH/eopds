@@ -115,6 +115,11 @@ type Store interface {
 	// Вызывается в начале скана и после очистки библиотеки: закэшированные
 	// id после таких операций могут стать недействительными.
 	ResetIngestCaches()
+
+	// PreloadIngestCaches заранее читает справочники в кэш импорта, чтобы
+	// не делать SELECT на каждую первую встречу автора/жанра во время скана.
+	// Это оптимизация: при ошибке импорт продолжит работать без неё.
+	PreloadIngestCaches(ctx context.Context) error
 	// PruneCatalogs удаляет пустые каталоги (без книг и детей); возвращает число.
 	PruneCatalogs(ctx context.Context) (int64, error)
 
@@ -388,6 +393,57 @@ func (s *DBStore) initIngestCaches() {
 // ResetIngestCaches очищает кэши импорта (начало скана, очистка библиотеки).
 func (s *DBStore) ResetIngestCaches() {
 	s.initIngestCaches()
+}
+
+// PreloadIngestCaches заранее читает справочники (authors, genres, series)
+// и каталоги в кэш импорта. Один запрос на справочник вместо десятков
+// тысяч SELECT-ов по ходу скана: авторов ~15k, и без предзагрузки каждый
+// первый встреченный автор стоил round-trip в БД.
+//
+// Ошибки только логируются вызывающей стороной: предзагрузка — оптимизация,
+// при сбое импорт продолжит работать через обычный SELECT ... ON CONFLICT.
+func (s *DBStore) PreloadIngestCaches(ctx context.Context) error {
+	type ent struct{ q, kind string }
+	for _, e := range []ent{
+		{"SELECT full_name, id FROM authors", "authors"},
+		{"SELECT code, id FROM genres", "genres"},
+		{"SELECT title, id FROM series", "series"},
+		{"SELECT path, id FROM catalogs", "catalogs"},
+	} {
+		rows, err := s.db.QueryContext(ctx, e.q)
+		if err != nil {
+			return fmt.Errorf("store: preload %s: %w", e.kind, err)
+		}
+		dict := make(map[string]int64, 16*1024)
+		for rows.Next() {
+			var k string
+			var id int64
+			if err := rows.Scan(&k, &id); err != nil {
+				_ = rows.Close()
+				return fmt.Errorf("store: preload %s: scan: %w", e.kind, err)
+			}
+			dict[k] = id
+		}
+		if err := rows.Err(); err != nil {
+			_ = rows.Close()
+			return fmt.Errorf("store: preload %s: rows: %w", e.kind, err)
+		}
+		_ = rows.Close()
+
+		s.cacheMu.Lock()
+		switch e.kind {
+		case "authors":
+			s.authors = dict
+		case "genres":
+			s.genres = dict
+		case "series":
+			s.series = dict
+		default:
+			s.catalogs = dict
+		}
+		s.cacheMu.Unlock()
+	}
+	return nil
 }
 
 // openDB открывает database/sql для указанной конфигурации.
