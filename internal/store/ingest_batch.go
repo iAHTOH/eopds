@@ -22,14 +22,19 @@ type ingestCache struct {
 	series   map[string]int64 // title -> id
 	genres   map[string]int64 // code -> id
 	catalogs map[string]int64 // path -> id
+	// libraryID — id служебного пользователя «library» (для оценки из INPX).
+	// -1 — значение ещё не подставлено (берётся из кэша пакета ПОСЛЕ того,
+	// как EnsureLibraryUser отработал до транзакции).
+	libraryID int64
 }
 
 func newIngestCache() *ingestCache {
 	return &ingestCache{
-		authors:  make(map[string]int64),
-		series:   make(map[string]int64),
-		genres:   make(map[string]int64),
-		catalogs: make(map[string]int64),
+		authors:   make(map[string]int64),
+		series:    make(map[string]int64),
+		genres:    make(map[string]int64),
+		catalogs:  make(map[string]int64),
+		libraryID: -1,
 	}
 }
 
@@ -47,6 +52,22 @@ func (s *DBStore) ImportBooks(ctx context.Context, books []IngestBook) (BatchRes
 	var res BatchResult
 	if len(books) == 0 {
 		return res, nil
+	}
+
+	// Служебный пользователь «library» (владелец рейтинга из INPX) должен
+	// существовать ДО открытия транзакции: его создание — отдельный запрос,
+	// а внутри транзакции это привело бы к дедлоку на одном соединении.
+	needLibrary := false
+	for _, b := range books {
+		if b.LibRate > 0 {
+			needLibrary = true
+			break
+		}
+	}
+	if needLibrary {
+		if _, err := s.EnsureLibraryUser(ctx); err != nil {
+			return res, err
+		}
 	}
 
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -182,6 +203,19 @@ func (s *DBStore) importBookCore(ctx context.Context, tx *sql.Tx, cache *ingestC
 		if err := s.link(ctx, tx,
 			"INSERT INTO book_genres (book_id, genre_id) VALUES (%s, %s)",
 			bookID, genreID); err != nil {
+			return false, err
+		}
+	}
+
+	// Оценка библиотеки из INPX: >0 — записать/обновить, 0 — удалить прежнюю.
+	if cache.libraryID < 0 {
+		// Пользователь уже создан до транзакции — берём id из кэша.
+		libraryIDMu.Lock()
+		cache.libraryID = libraryIDValue
+		libraryIDMu.Unlock()
+	}
+	if cache.libraryID > 0 {
+		if err := s.setLibraryRating(ctx, tx, cache.libraryID, bookID, b.LibRate); err != nil {
 			return false, err
 		}
 	}

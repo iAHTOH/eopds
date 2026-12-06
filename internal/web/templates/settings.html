@@ -270,6 +270,12 @@
     </button>
     <button type="submit" class="btn btn-accent">{{T "settings.save"}}</button>
   </div>
+  <label class="switch" title="{{T "scan.use_inpx_hint"}}">
+    <input type="checkbox" name="use_inpx" value="1"{{if .ScanUseINPX}} checked{{end}}>
+    <span class="switch-slider" aria-hidden="true"></span>
+    <span class="switch-label">{{T "scan.use_inpx"}}</span>
+  </label>
+  <p class="small muted" style="margin:.4rem 0 0">{{T "scan.use_inpx_hint"}}</p>
 </form>
 </section>
 

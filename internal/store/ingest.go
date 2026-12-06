@@ -24,6 +24,9 @@ type IngestBook struct {
 	Genres      []string
 	SeriesTitle string
 	SeriesIndex int
+	// LibRate — рейтинг библиотеки из INPX в шкале 0..10 (0 — нет оценки).
+	// Сохраняется системной оценкой в book_ratings, отдельно от пользователей.
+	LibRate int
 }
 
 // IngestResult — что произошло при импорте книги.
@@ -39,6 +42,12 @@ type IngestResult struct {
 func (s *DBStore) ImportBook(ctx context.Context, b IngestBook) (IngestResult, error) {
 	// Для одиночной книги вам нужен её BookID — поэтому выполняем в своей
 	// транзакции и достаём id. ImportBooks возвращает только агрегаты.
+	// Служебный пользователь «library» создаётся до транзакции (см. ImportBooks).
+	if b.LibRate > 0 {
+		if _, err := s.EnsureLibraryUser(ctx); err != nil {
+			return IngestResult{}, err
+		}
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return IngestResult{}, fmt.Errorf("store: import tx: %w", err)
@@ -46,6 +55,11 @@ func (s *DBStore) ImportBook(ctx context.Context, b IngestBook) (IngestResult, e
 	defer func() { _ = tx.Rollback() }()
 
 	cache := newIngestCache()
+	if b.LibRate > 0 {
+		libraryIDMu.Lock()
+		cache.libraryID = libraryIDValue
+		libraryIDMu.Unlock()
+	}
 	created, err := s.importBookCore(ctx, tx, cache, b)
 	if err != nil {
 		return IngestResult{}, err

@@ -16,8 +16,9 @@ import (
 	"time"
 
 	"github.com/iAHTOH/eopds/internal/events/emit"
-	"github.com/iAHTOH/eopds/internal/media/metadata"
+	meta "github.com/iAHTOH/eopds/internal/media/metadata"
 	"github.com/iAHTOH/eopds/internal/platform/logx"
+	"github.com/iAHTOH/eopds/internal/service/scanning/inpxadapter"
 	"github.com/iAHTOH/eopds/internal/service/scanning/walk"
 	"github.com/iAHTOH/eopds/internal/store"
 )
@@ -42,6 +43,11 @@ type Options struct {
 
 	// FullRescan — игнорировать отпечатки и перечитать всё (принудит. скан).
 	FullRescan bool
+
+	// UseINPX — читать метаданные из INPX-индексов вместо обхода ZIP/FB2.
+	// Если под Root не найдено .inpx, автоматически выполняется обычный обход
+	// файловой системы (scan не завершается пустым результатом).
+	UseINPX bool
 }
 
 // Progress — снимок прогресса сканирования (для отображения в UI).
@@ -245,27 +251,55 @@ func Run(ctx context.Context, st store.Store, opts Options) (Result, error) {
 			break
 		}
 		em := emit.New(pw)
-		rootOpts := walk.Options{
-			Root:       root,
-			Workers:    opts.Workers,
-			Zip:        opts.Zip,
-			Exts:       opts.Exts,
-			Logger:     opts.Logger,
-			Emitter:    em,
-			Known:      known,
-			FullRescan: opts.FullRescan,
-		}
 		func() {
 			defer func() { _ = em.Flush() }()
 			defer func() {
 				// не даём панике воркеров уронить процесс
 				if rec := recover(); rec != nil {
 					mu.Lock()
-					importErr = fmt.Errorf("scansvc: panic in walk: %v", rec)
+					importErr = fmt.Errorf("scansvc: panic in scan: %v", rec)
 					mu.Unlock()
 				}
 			}()
-			walk.Run(rootOpts)
+			var inpxRes inpxadapter.Result
+			if opts.UseINPX {
+				// Режим «INPX, если он есть»: индексы ищутся под корнем.
+				inpxRes, _ = inpxadapter.Run(ctx, inpxadapter.Options{
+					Root:   root,
+					Logger: opts.Logger,
+					Emit: func(rec meta.Record) {
+						em.Write(rec)
+					},
+					OnArchive: func(archiveRel string, size, mtime int64) {
+						em.Write(meta.Record{
+							Kind:        meta.KindArchiveEnd,
+							ArchivePath: archiveRel,
+							Size:        size,
+							MTime:       mtime,
+						})
+					},
+				})
+				// Индекс нашёлся и дал книги — файловый обход не нужен.
+				// Иначе (INPX нет/они пусты) не бросаем скан: честно
+				// обходим файлы как обычно, чтобы коллекция не осталась пустой.
+				if inpxRes.BooksDone > 0 {
+					return
+				}
+				if opts.Logger != nil {
+					opts.Logger.Warnf("scansvc",
+						"INPX включён, но индекс не найден или пуст в %s — выполняю обычный обход файлов", root)
+				}
+			}
+			walk.Run(walk.Options{
+				Root:       root,
+				Workers:    opts.Workers,
+				Zip:        opts.Zip,
+				Exts:       opts.Exts,
+				Logger:     opts.Logger,
+				Emitter:    em,
+				Known:      known,
+				FullRescan: opts.FullRescan,
+			})
 		}()
 	}
 	_ = pw.Close()
@@ -309,6 +343,7 @@ func ingestFromRecord(rec meta.Record) store.IngestBook {
 		Genres:      rec.Genres,
 		SeriesTitle: seriesTitle,
 		SeriesIndex: seriesIndex,
+		LibRate:     rec.LibRate,
 	}
 }
 

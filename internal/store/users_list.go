@@ -6,9 +6,10 @@ import (
 )
 
 // ListUsers возвращает всех пользователей (для настроек админки).
+// Служебная учётка «library» (владелец оценки из INPX) скрыта.
 func (s *DBStore) ListUsers(ctx context.Context) ([]User, error) {
-	q := fmt.Sprintf("SELECT %s FROM users ORDER BY id", s.userSelectCols())
-	rows, err := s.db.QueryContext(ctx, q)
+	q := fmt.Sprintf("SELECT %s FROM users WHERE username <> %s ORDER BY id", s.userSelectCols(), s.ph(1))
+	rows, err := s.db.QueryContext(ctx, q, libraryUsername)
 	if err != nil {
 		return nil, fmt.Errorf("store: list users: %w", err)
 	}

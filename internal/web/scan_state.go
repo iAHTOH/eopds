@@ -107,7 +107,7 @@ func (s *Server) handleScanStatus(w http.ResponseWriter, r *http.Request) {
 
 // runScanBg выполняет сканирование в фоне. Контекст — фоновый (не запроса),
 // чтобы скан не обрывался при закрытии браузера.
-func (s *Server) runScanBg(roots []string, uid int64, fullRescan bool) {
+func (s *Server) runScanBg(roots []string, uid int64, fullRescan, useINPX bool) {
 	// scan.begin уже вызван в handleScanRun
 	st := s.getStore()
 	if st == nil {
@@ -128,6 +128,7 @@ func (s *Server) runScanBg(roots []string, uid int64, fullRescan bool) {
 		Exts:       defaultScanExts,
 		Logger:     logx.New(logx.LevelInfo),
 		FullRescan: fullRescan,
+		UseINPX:    useINPX,
 		OnProgress: func(p scansvc.Progress) {
 			s.scan.setProgress(p)
 		},

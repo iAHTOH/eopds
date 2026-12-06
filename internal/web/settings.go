@@ -19,6 +19,19 @@ const scanPathsKey = "scan.paths"
 // scanLastKey — ключ настройки с итогом последнего сканирования (JSON ScanSummary).
 const scanLastKey = "scan.last"
 
+// scanUseINPXKey — ключ настройки «читать метаданные из INPX-индекса»
+// (значение "1" — включено).
+const scanUseINPXKey = "scan.use_inpx"
+
+// loadScanUseINPX возвращает настройку «использовать INPX» (по умолчанию выкл).
+func loadScanUseINPX(ctx context.Context, st store.Store) bool {
+	raw, err := st.GetSetting(ctx, scanUseINPXKey)
+	if err != nil {
+		return false
+	}
+	return strings.TrimSpace(raw) == "1"
+}
+
 // ScanSummary — сохранённый итог последнего сканирования (для дашборда).
 type ScanSummary struct {
 	StartedAt    string `json:"started_at"`    // RFC3339
@@ -115,6 +128,15 @@ func (s *Server) handleSaveScanPaths(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Переключатель «использовать INPX» (чекбокс: отсутствие = выключено).
+	useINPX := "0"
+	if r.PostFormValue("use_inpx") == "1" {
+		useINPX = "1"
+	}
+	if err := st.SetSetting(r.Context(), scanUseINPXKey, useINPX, uid); err != nil {
+		s.log.Warn("settings: save scan use_inpx", "err", err)
+	}
+
 	// Дублируем в config.json — единый источник настроек для перезапуска.
 	s.mu.Lock()
 	s.cfg.ScanPaths = paths
@@ -208,6 +230,7 @@ func (s *Server) settingsData(r *http.Request, data map[string]any) {
 			s.log.Warn("settings: scan paths", "err", err)
 		}
 		data["ScanPaths"] = paths
+		data["ScanUseINPX"] = loadScanUseINPX(ctx, st)
 		// Код ошибки действия со сканированием (?scan_err=) — для плашки.
 		if e := r.URL.Query().Get("scan_err"); e != "" {
 			data["ScanErr"] = e

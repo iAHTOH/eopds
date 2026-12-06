@@ -56,8 +56,13 @@ func (s *DBStore) PopularBooks(ctx context.Context, kind string, page, size int,
 	switch kind {
 	case PopularByRating:
 		// Только книги с оценками; сортировка по среднему, затем числу оценок.
+		// Голос библиотеки (оценка из INPX, служебный пользователь) участвует
+		// в среднем, но НЕ прибавляется к числу голосов пользователей.
+		libID := s.libraryUserIDOrZero(ctx)
+		sub := "SELECT book_id, AVG(score) AS avg_score, " +
+			"COUNT(CASE WHEN user_id <> " + fmt.Sprint(libID) + " THEN 1 END) AS cnt " +
+			"FROM book_ratings GROUP BY book_id"
 		countQ = "SELECT COUNT(*) FROM (SELECT book_id FROM book_ratings GROUP BY book_id) r"
-		sub := "SELECT book_id, AVG(score) AS avg_score, COUNT(*) AS cnt FROM book_ratings GROUP BY book_id"
 		listQ = "SELECT " + bookCols + " FROM books b JOIN (" + sub + ") r ON r.book_id = b.id " +
 			" ORDER BY r.avg_score " + dir + ", r.cnt " + dir + ", b.search_title, b.id" +
 			" LIMIT " + s.ph(1) + " OFFSET " + s.ph(2)
@@ -100,4 +105,23 @@ func (s *DBStore) PopularBooks(ctx context.Context, kind string, page, size int,
 	}
 	pages := int((total + int64(size) - 1) / int64(size))
 	return LibraryPage{Items: items, Total: total, Page: page, Size: size, Pages: pages}, nil
+}
+
+// libraryUserIDOrZero возвращает id служебного пользователя «library»
+// или 0, если он ещё не создан. Используется для исключения его голоса
+// из подсчёта числа оценок (сама оценка в среднем участвует).
+func (s *DBStore) libraryUserIDOrZero(ctx context.Context) int64 {
+	libraryIDMu.Lock()
+	cached := libraryIDValue
+	libraryIDMu.Unlock()
+	if cached > 0 {
+		return cached
+	}
+	if raw, err := s.GetSetting(ctx, libraryUserSettingKey); err == nil && raw != "" {
+		var id int64
+		if _, perr := fmt.Sscan(raw, &id); perr == nil && id > 0 {
+			return id
+		}
+	}
+	return 0
 }

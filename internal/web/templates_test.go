@@ -180,4 +180,48 @@ func TestScanSettingsHasRowTemplate(t *testing.T) {
     <div class="scan-dir-row">`) {
 		t.Fatalf("при пустых ScanPaths список не должен содержать строк")
 	}
+	// Переключатель «использовать INPX, если он есть» присутствует и выключен.
+	if !strings.Contains(html, `name="use_inpx"`) {
+		t.Fatalf("нет переключателя use_inpx в форме каталогов")
+	}
+	if strings.Contains(html, `name="use_inpx" value="1" checked`) {
+		t.Fatalf("use_inpx должен быть выключен при пустой настройке")
+	}
+}
+
+// TestScanSettingsINPXChecked — включённая настройка отмечает переключатель.
+func TestScanSettingsINPXChecked(t *testing.T) {
+	tmpl := template.New("layout").Funcs(addCSRF(template.FuncMap{
+		"T":        func(k string) string { return k },
+		"langName": func(int) string { return "" },
+		"langCode": func(string) int { return 9 },
+		"roleName": roleName,
+		"kb":       func(int64) string { return "0" },
+		"trim":     func(s string, n int) string { return s },
+		"initial":  func(s string) string { return s },
+		"div2":     div2,
+		"seq":      seq,
+		"mul2":     mul2,
+	}))
+	if _, err := tmpl.ParseFS(templatesFS,
+		"templates/layout.html", "templates/chrome.html",
+		"templates/lib_parts.html", "templates/library_entities.html",
+		"templates/settings_parts.html", "templates/settings.html"); err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	data := map[string]any{
+		"User":        &store.User{ID: 1, Username: "admin", Role: "admin", IsRoot: true},
+		"IsAdmin":     true,
+		"Sec":         "scan",
+		"NavGroups":   []any{},
+		"ScanPaths":   []string{"/books"},
+		"ScanUseINPX": true,
+	}
+	var buf bytes.Buffer
+	if err := tmpl.ExecuteTemplate(&buf, "layout", data); err != nil {
+		t.Fatalf("execute: %v", err)
+	}
+	if !strings.Contains(buf.String(), `name="use_inpx" value="1" checked`) {
+		t.Fatalf("переключатель use_inpx не отмечен при включённой настройке")
+	}
 }

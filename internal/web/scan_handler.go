@@ -67,8 +67,13 @@ func (s *Server) handleScanRun(w http.ResponseWriter, r *http.Request) {
 	if u := currentUser(r); u != nil {
 		uid = u.ID
 	}
-	s.log.Info("сканирование запущено (фон)", "roots", roots, "user", uid, "full_rescan", fullRescan)
-	go s.runScanBg(roots, uid, fullRescan)
+	// Режим «INPX, если он есть»: индексы читаются вместо обхода ZIP.
+	// Отсутствие .inpx не ошибка — скан автоматически пойдёт по файлам.
+	useINPX := loadScanUseINPX(r.Context(), st)
+
+	s.log.Info("сканирование запущено (фон)", "roots", roots, "user", uid,
+		"full_rescan", fullRescan, "use_inpx", useINPX)
+	go s.runScanBg(roots, uid, fullRescan, useINPX)
 
 	http.Redirect(w, r, back, http.StatusSeeOther)
 }

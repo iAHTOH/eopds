@@ -85,6 +85,11 @@ type Record struct {
 	// (как в текущем Python-сканере: book.path = путь к .zip).
 	BookPath string `json:"book_path,omitempty"`
 
+	// LibRate — рейтинг книги из INPX (LIBRATE 0..5), переведённый в шкалу
+	// 0..10 (LIBRATE*2). 0 — нет оценки. Хранится отдельно от оценок
+	// пользователей (системная оценка библиотеки).
+	LibRate int `json:"lib_rate,omitempty"`
+
 	// --- Поля для KindArchiveStart/End ---
 	ArchivePath string `json:"archive_path,omitempty"`
 
