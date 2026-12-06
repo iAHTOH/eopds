@@ -134,6 +134,10 @@ func newDockerClient() (*dockerClient, error) {
 		base = host
 		transport = http.DefaultTransport
 	}
+	// Таймаут — «короткий» по умолчанию (обычные запросы); скачивание
+	// образа (pullImage) и его прогресс занимают минуты и идут с
+	// собственным клиентом без общего таймаута — иначе Docker обрывает
+	// передачу и слой не загружается («No such image» после «успешного» pull).
 	c := &dockerClient{
 		client: &http.Client{Transport: transport, Timeout: 15 * time.Second},
 		host:   base,
@@ -221,7 +225,7 @@ type dockerHostConfig struct {
 // «404 No such image: docker:cli». Если загрузка не удалась, не считаем это
 // фатальным — образ мог уже быть локально, и create всё равно сработает.
 func (c *dockerClient) pullImage(ctx context.Context, ref string) error {
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
 	defer cancel()
 	q := url.Values{}
 	q.Set("fromImage", ref)
@@ -230,7 +234,10 @@ func (c *dockerClient) pullImage(ctx context.Context, ref string) error {
 	if err != nil {
 		return err
 	}
-	resp, err := c.client.Do(req)
+	// Клиент без общего Timeout: передача слоёв длится минуты (единственный
+	// ограничитель — контекст операции).
+	pullClient := &http.Client{Transport: c.client.Transport}
+	resp, err := pullClient.Do(req)
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrDockerUnavailable, err)
 	}
@@ -245,6 +252,10 @@ func (c *dockerClient) pullImage(ctx context.Context, ref string) error {
 
 // createAndStart запускает helper-контейнер и возвращает его id.
 func (c *dockerClient) createAndStart(ctx context.Context, req *dockerCreateRequest) (string, error) {
+	// Клиент без общего таймаута: на свежем образе create/start включают
+	// создание RW-слоя и распаковку (может занять минуты).
+	client := &http.Client{Transport: c.client.Transport}
+	defer client.CloseIdleConnections()
 	body, err := json.Marshal(req)
 	if err != nil {
 		return "", err
@@ -255,7 +266,7 @@ func (c *dockerClient) createAndStart(ctx context.Context, req *dockerCreateRequ
 		return "", err
 	}
 	hreq.Header.Set("Content-Type", "application/json")
-	resp, err := c.client.Do(hreq)
+	resp, err := client.Do(hreq)
 	if err != nil {
 		return "", err
 	}
@@ -281,7 +292,7 @@ func (c *dockerClient) createAndStart(ctx context.Context, req *dockerCreateRequ
 	if err != nil {
 		return "", err
 	}
-	resp2, err := c.client.Do(sreq)
+	resp2, err := client.Do(sreq)
 	if err != nil {
 		return "", err
 	}
@@ -638,14 +649,21 @@ func (s *Server) startDockerOTA(ctx context.Context, pull bool) (*dockerEnv, err
 	}
 	// Engine API не скачивает образ при create — тянем helper заранее.
 	// Иначе на хосте без образа получаем «404 No such image: docker:cli».
-	if err := c.pullImage(ctx, helperImage); err != nil {
-		s.log.Warn("OTA: загрузка образа helper", "image", helperImage, "err", err)
+	pullErr := c.pullImage(ctx, helperImage)
+	if pullErr != nil {
+		s.log.Warn("OTA: загрузка образа helper", "image", helperImage, "err", pullErr)
 	}
 	helperID, err := c.createAndStart(ctx, req)
 	if err != nil {
-		writeOTAStatus("failed", err.Error())
+		// Если образ так и не появился локально — причина именно в pull:
+		// отдаём её, иначе пользователь видит только «No such image».
+		reason := err.Error()
+		if pullErr != nil && strings.Contains(err.Error(), "No such image") {
+			reason += " (скачать образ helper не удалось: " + pullErr.Error() + ")"
+		}
+		writeOTAStatus("failed", reason)
 		s.otaMu.Unlock()
-		return nil, err
+		return nil, errors.New(reason)
 	}
 	s.log.Info("запущен helper обновления", "helper", shortID(helperID), "service", env.Service)
 	go s.watchOTA(c, helperID)
