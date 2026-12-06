@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"strings"
+	"sync"
 )
 
 // BatchResult — агрегированный итог пакетного импорта.
@@ -26,6 +27,26 @@ type ingestCache struct {
 	// -1 — значение ещё не подставлено (берётся из кэша пакета ПОСЛЕ того,
 	// как EnsureLibraryUser отработал до транзакции).
 	libraryID int64
+}
+
+// sharedIngestMu защищает общий кэш каталогов и справочников.
+var sharedIngestMu sync.Mutex
+
+// sharedCatalogs — общий кэш path -> id каталогов на время одного скана.
+//
+// Зачем: кэш внутри пачки живёт 500 книг. Коллекция Flibusta — тысячи ZIP,
+// у каждого свой каталог-архив, а родитель (fb2.Flibusta.Net) общий. При
+// кэше на пачку родитель запрашивался заново по 10-16 раз на каталог
+// (наблюдалось 1.4 млн idx_scan при 89k каталогов). Общий кэш убирает
+// эти SELECT почти полностью.
+var sharedCatalogs map[string]int64 = make(map[string]int64)
+
+// ResetIngestCaches очищает общие кэши импорта (начало нового скана
+// или очистка библиотеки: id в кэше становятся недействительными).
+func ResetIngestCaches() {
+	sharedIngestMu.Lock()
+	sharedCatalogs = make(map[string]int64)
+	sharedIngestMu.Unlock()
 }
 
 func newIngestCache() *ingestCache {
@@ -256,6 +277,14 @@ func (s *DBStore) ensureCatalogTreeCached(ctx context.Context, tx *sql.Tx, cache
 	if id, ok := cache.catalogs[norm]; ok {
 		return id, nil
 	}
+	// Общий кэш на весь скан (см. sharedCatalogs).
+	sharedIngestMu.Lock()
+	if id, ok := sharedCatalogs[norm]; ok {
+		sharedIngestMu.Unlock()
+		cache.catalogs[norm] = id
+		return id, nil
+	}
+	sharedIngestMu.Unlock()
 
 	parts := strings.Split(norm, "/")
 	var parentID any // nil для корня
@@ -271,9 +300,19 @@ func (s *DBStore) ensureCatalogTreeCached(ctx context.Context, tx *sql.Tx, cache
 		if i == len(parts)-1 {
 			kind = leafKind
 		}
-		// Промежуточный узел уже создан ранее — берём id из кэша.
+		// Промежуточный узел уже создан ранее — берём id из кэша пачки
+		// или из общего кэша скана (sharedCatalogs).
 		if i < len(parts)-1 {
 			if id, ok := cache.catalogs[acc]; ok {
+				parentID = id
+				lastID = id
+				continue
+			}
+			sharedIngestMu.Lock()
+			id, ok := sharedCatalogs[acc]
+			sharedIngestMu.Unlock()
+			if ok {
+				cache.catalogs[acc] = id
 				parentID = id
 				lastID = id
 				continue
@@ -289,9 +328,16 @@ func (s *DBStore) ensureCatalogTreeCached(ctx context.Context, tx *sql.Tx, cache
 		if i < len(parts)-1 {
 			cache.catalogs[acc] = id
 		}
+		// Новый узел — в общий кэш скана, чтобы следующие ZIP не искали его в БД.
+		sharedIngestMu.Lock()
+		sharedCatalogs[acc] = id
+		sharedIngestMu.Unlock()
 		parentID = id
 		lastID = id
 	}
 	cache.catalogs[norm] = lastID
+	sharedIngestMu.Lock()
+	sharedCatalogs[norm] = lastID
+	sharedIngestMu.Unlock()
 	return lastID, nil
 }

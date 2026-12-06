@@ -97,6 +97,12 @@ func Run(ctx context.Context, st store.Store, opts Options) (Result, error) {
 		return res, nil
 	}
 
+	// Кэши импорта (каталоги/справочники) действительны только в пределах
+	// одного скана: между сканами базу могли очистить или пересоздать, и
+	// закэшированные id станут недействительными. Сбрасываем в начале —
+	// это покрывает и случай внешейшего изменения БД (psql, другой инстанс).
+	store.ResetIngestCaches()
+
 	batchSize := opts.BatchSize
 	if batchSize <= 0 {
 		batchSize = defaultBatchSize
