@@ -316,9 +316,23 @@
   {{csrfField}}
   <input type="hidden" name="confirm" value="yes">
   <div class="form-actions">
-    <button type="submit" class="btn btn-dark-danger">{{T "settings.clear_library"}}</button>
+    <button type="submit" class="btn btn-dark-danger" id="clear-lib-btn">{{T "settings.clear_library"}}</button>
   </div>
 </form>
+
+<!-- Плашка прогресса очистки: DELETE по 700k+ книг идёт минутами,
+     поэтому очистка выполняется в фоне, а страница опрашивает статус. -->
+<div id="clear-progress" class="scan-progress" hidden>
+  <div class="sp-row">
+    <span class="sp-dots">Очистка библиотеки</span>
+    <span id="cl-stage" class="muted"></span>
+  </div>
+  <div class="sp-row">
+    <span class="muted">⏱ <b id="cl-elapsed">0</b></span>
+    <span id="cl-books" class="muted"></span>
+  </div>
+  <div class="sp-row small muted" id="cl-hint">{{T "settings.clear_running_hint"}}</div>
+</div>
 </section>
 
 <script>
@@ -468,6 +482,65 @@
 
   pollTimer = setInterval(poll, 2000);
   poll();
+})();
+
+// Плашка прогресса очистки библиотеки.
+// Очистка идёт в фоне (DELETE по сотням тысяч строк), сервер отдаёт этапы
+// через /settings/clear-status, а по завершении — число удалённых книг.
+(function(){
+  var box = document.getElementById('clear-progress');
+  if (!box) return;
+  var btn = document.getElementById('clear-lib-btn');
+  var stageEl = document.getElementById('cl-stage');
+  var elapsedEl = document.getElementById('cl-elapsed');
+  var booksEl = document.getElementById('cl-books');
+  var hintEl = document.getElementById('cl-hint');
+  var startedAt = 0;
+  var timer = null;
+
+  function fmt(ms) {
+    var s = Math.max(0, Math.floor(ms / 1000));
+    var m = Math.floor(s / 60);
+    s = s % 60;
+    return (m > 0 ? m + 'м ' : '') + s + 'с';
+  }
+
+  function setBox(v) { box.hidden = !v; }
+  function lock(v) { if (btn) btn.disabled = v; }
+
+  function render(st) {
+    if (!st || !st.running) {
+      if (startedAt) {
+        // Только что закончилось — обновляем страницу, чтобы счётчики
+        // в «Последний скан» и пустая библиотека отобразились корректно.
+        startedAt = 0;
+        if (timer) { clearInterval(timer); timer = null; }
+        location.reload();
+      }
+      return;
+    }
+    setBox(true);
+    lock(true);
+    if (!startedAt) startedAt = Date.parse(st.started_at || '') || Date.now();
+    if (stageEl) stageEl.textContent = st.stage_name || st.stage || '';
+    if (elapsedEl) elapsedEl.textContent = fmt(Date.now() - startedAt);
+    if (booksEl) booksEl.textContent = (st.step && st.total_steps)
+      ? '  ' + st.step + '/' + st.total_steps : '';
+  }
+
+  function poll() {
+    fetch('/settings/clear-status', {
+      credentials: 'same-origin',
+      headers: {'Accept': 'application/json'}
+    }).then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (st) { if (st) render(st); })
+      .catch(function () {});
+  }
+
+  // Первый же опрос покажет, идёт ли очистка (например, после перезагрузки
+  // страницы) — плашка появляется сама, без нажатия кнопки.
+  poll();
+  timer = setInterval(poll, 2000);
 })();
 </script>
 {{end}}
