@@ -106,6 +106,9 @@ type Store interface {
 	// ClearLibrary полностью очищает каталог книг (книги, авторы, серии,
 	// жанры, каталоги + связи/производные). Пользователи и настройки — сохраняются.
 	ClearLibrary(ctx context.Context) (ClearResult, error)
+	// ClearLibraryProgress — как ClearLibrary, но сообщает об этапах очистки
+	// (для плашки прогресса в UI). onStage может быть nil.
+	ClearLibraryProgress(ctx context.Context, onStage func(stage string)) (ClearResult, error)
 	// PruneCatalogs удаляет пустые каталоги (без книг и детей); возвращает число.
 	PruneCatalogs(ctx context.Context) (int64, error)
 

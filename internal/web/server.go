@@ -55,7 +55,8 @@ type Server struct {
 	pages map[string]*template.Template
 	i18n  *i18n.Bundle
 
-	scan *scanState // состояние единственного фонового сканирования
+	scan  *scanState  // состояние единственного фонового сканирования
+	clear *clearState // состояние фоновой очистки библиотеки
 
 	// mail — отправка исходящих писем (SMTP).
 	mail *mailService
@@ -88,7 +89,7 @@ func New(cfg config.Config, log *slog.Logger) (*Server, error) {
 		return nil, err
 	}
 	s := &Server{cfg: cfg, log: log, pages: make(map[string]*template.Template), i18n: bundle,
-		scan: newScanState(), mailCheck: emailcheck.NewChecker(),
+		scan: newScanState(), clear: newClearState(), mailCheck: emailcheck.NewChecker(),
 		resetByEmail: newRateLimiter(resetPerEmailLimit, resetPerEmailWindow),
 		resetByIP:    newRateLimiter(resetPerIPLimit, resetPerIPWindow)}
 	s.mail = newMailService(s)
@@ -233,6 +234,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /library/shelf/{id}/remove", s.requireAuth(s.handleShelfRemove))
 	mux.HandleFunc("POST /scan/run", s.requireAuth(s.requireRole("admin", s.handleScanRun)))
 	mux.HandleFunc("GET /scan/status", s.requireAuth(s.handleScanStatus))
+	mux.HandleFunc("GET /settings/clear-status", s.requireAuth(s.requireRole("admin", s.handleClearStatus)))
 	mux.HandleFunc("POST /scan/cancel", s.requireAuth(s.requireRole("admin", s.handleScanCancel)))
 	mux.HandleFunc("GET /settings", s.requireAuth(s.requireMinRole("moderator", s.handleSection("settings"))))
 	mux.HandleFunc("POST /settings/scan-dirs", s.requireAuth(s.requireRole("admin", s.handleSaveScanPaths)))

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
@@ -267,7 +266,11 @@ func (s *Server) settingsData(r *http.Request, data map[string]any) {
 }
 
 // handleClearLibrary очищает каталог книг (опасная зона раздела «Сканирование»).
-// Требует подтверждения (confirm=yes); после очистки сбрасывает итог сканирования.
+// Требует подтверждения (confirm=yes).
+//
+// Очистка 700k+ книг идёт минутами, поэтому выполняется В ФОНЕ: запрос сразу
+// возвращает управление, страница показывает плашку прогресса, которую
+// опрашивают через GET /settings/clear-status.
 func (s *Server) handleClearLibrary(w http.ResponseWriter, r *http.Request) {
 	_ = r.ParseForm()
 	back := "/settings?sec=scan&lang=" + resolveLang(r) + "#danger"
@@ -281,12 +284,10 @@ func (s *Server) handleClearLibrary(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, back, http.StatusSeeOther)
 		return
 	}
-	ctx := r.Context()
 
-	res, err := st.ClearLibrary(ctx)
-	if err != nil {
-		s.log.Error("settings: clear library", "err", err)
-		http.Error(w, "clear failed", http.StatusInternalServerError)
+	// Уже идёт очистка — повторный запуск не нужен.
+	if !s.clear.begin(len(clearStageNames)) {
+		http.Redirect(w, r, back, http.StatusSeeOther)
 		return
 	}
 
@@ -294,12 +295,7 @@ func (s *Server) handleClearLibrary(w http.ResponseWriter, r *http.Request) {
 	if u := currentUser(r); u != nil {
 		uid = u.ID
 	}
-	if err := st.SetSetting(ctx, scanLastKey, "", uid); err != nil {
-		s.log.Warn("settings: reset scan summary", "err", err)
-	}
-	s.logEvent(ctx, store.EventWarn, "lib.clear", map[string]string{
-		"books": strconv.FormatInt(res.Books, 10),
-	})
-	s.log.Info("библиотека очищена", "books", res.Books, "authors", res.Authors)
+
+	go s.runClearBg(uid, resolveLang(r))
 	http.Redirect(w, r, back, http.StatusSeeOther)
 }
