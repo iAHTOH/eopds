@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"os"
+	"strings"
 	"time"
 
 	selfupdater "github.com/iAHTOH/go-selfupdater"
@@ -24,6 +26,24 @@ import (
 //   - иначе (не в контейнере, но бинарник недоступен для записи) — просим
 //     обновиться вручную (скачать релиз).
 func (s *Server) updateData(r *http.Request, data map[string]any) {
+	// Эта функция вызывается на каждый рендер раздела «Обновления» — здесь
+	// единственное место доступа к файлам OTA.
+	ota := readOTAStatus()
+	flash := r.URL.Query().Get("upd")
+
+	// «failed» от прошлого запуска процесса (попытка падала ДО пересоздания,
+	// страницу отдал тот же процесс) — переносим подробную ошибку в
+	// «прошлую попытку» и гасим файл статуса. Иначе после перезапуска с
+	// исправленным кодом висит старая ошибка, будто она случилась сейчас.
+	if ota.Phase == "failed" && flash == "" {
+		if msg := strings.TrimSpace(ota.Message); msg != "" {
+			_ = storeOTAAttemptDetail(msg)
+		}
+		// Файл статуса не перезаписываем (он может быть чужого владельца),
+		// а опираемся на оставшийся «failed» + текст причины: страница
+		// покажет «прошлую попытку» и без записи в файл.
+	}
+
 	st, enabled := s.UpdateStatus()
 	data["UpdEnabled"] = enabled
 	data["UpdStatus"] = st
@@ -38,7 +58,7 @@ func (s *Server) updateData(r *http.Request, data map[string]any) {
 	data["UpdPrerelease"] = s.cfg.UpdatePrerelease
 	// Обновление контейнера через Docker (helper пересоздаёт контейнер).
 	data["UpdDockerOTA"] = s.dockerOTAEnabled()
-	data["UpdOTA"] = readOTAStatus()
+	data["UpdOTA"] = ota
 	// Панель «Что нового»: несколько последних версий (кэш апдейтера).
 	data["UpdChangelog"] = changelogEntries(st)
 	if st.LastCheckedAt.IsZero() {
@@ -47,9 +67,74 @@ func (s *Server) updateData(r *http.Request, data map[string]any) {
 		data["UpdCheckedAt"] = st.LastCheckedAt.Local().Format("02.01.2006 15:04:05")
 	}
 	// Код результата предыдущего действия (?upd=…) — для плашки.
-	if f := r.URL.Query().Get("upd"); f != "" {
-		data["UpdFlash"] = f
+	if flash != "" {
+		data["UpdFlash"] = flash
 	}
+	// Успешное действие: прошлая неудача больше не актуальна.
+	if flash == "applied" || flash == "latest" || flash == "found" {
+		_ = storeOTAAttemptDetail("")
+	}
+	// Причина последней неудачи OTA (текст плашки для неуспешных кодов).
+	attempt := readOTAAttemptDetail()
+	// Незавершённая неудачная попытка (status=failed, но это НЕ результат
+	// текущего запроса) — показываем отдельной спокойной строкой «прошлая
+	// попытка». Иначе после перезапуска контейнера с исправленным кодом
+	// пользователь видит старую ошибку старого процесса, будто она только
+	// что произошла. Успешное действие сбрасывает пометку.
+	if flash == "" || flash == "applied" || flash == "latest" || flash == "found" {
+		data["UpdOTAAttempt"] = attempt
+	}
+	// Текст плашки для неуспешных кодов: подставляем подробную причину,
+	// а не общий «Не удалось проверить или применить обновление».
+	tr := s.i18n.Translator(resolveLang(r))
+	switch flash {
+	case "failed":
+		if attempt != "" {
+			data["UpdFlashDetail"] = printfMsg(tr("upd.ota_failed"), attempt)
+		}
+	case "no_socket":
+		if attempt != "" {
+			data["UpdFlashDetail"] = printfMsg(tr("upd.no_socket_detail"), attempt)
+		}
+	case "local_image":
+		data["UpdFlashDetail"] = tr("upd.flash.local_image")
+	}
+}
+
+// printfMsg подставляет один строковый аргумент в шаблон с «%s».
+func printfMsg(format, arg string) string {
+	if strings.Contains(format, "%s") {
+		return strings.Replace(format, "%s", arg, 1)
+	}
+	return format + ": " + arg
+}
+
+// otaAttemptDetailPath — файл с подробной причиной последней неудачи OTA
+// (рядом с файлами статуса в каталоге конфигурации).
+func otaAttemptDetailPath() string {
+	statusFile, _ := otaLocalPaths()
+	return strings.TrimSuffix(statusFile, "/.ota-status") + "/.ota-attempt"
+}
+
+// storeOTAAttemptDetail сохраняет причину неудачи (пустая строка — сброс).
+func storeOTAAttemptDetail(msg string) error {
+	p := otaAttemptDetailPath()
+	if strings.TrimSpace(msg) == "" {
+		if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		return nil
+	}
+	return os.WriteFile(p, []byte(msg+"\n"), 0o644)
+}
+
+// readOTAAttemptDetail читает причину неудачи; пусто, если её нет.
+func readOTAAttemptDetail() string {
+	b, err := os.ReadFile(otaAttemptDetailPath())
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(b))
 }
 
 // handleUpdatePageCheck — POST /settings/update/check: кнопка «Проверить»
@@ -89,9 +174,14 @@ func (s *Server) handleUpdatePageApply(w http.ResponseWriter, r *http.Request) {
 		// В контейнере подменить бинарник нельзя — пересоздаём контейнер.
 		if _, err := s.startDockerOTA(r.Context(), true); err != nil {
 			s.log.Warn("OTA: запуск", "err", err)
+			// Причина подробно (в т.ч. «No such image: …»), сама плашка
+			// покажет её вместо общего текста «Не удалось проверить…».
+			_ = storeOTAAttemptDetail(err.Error())
 			http.Redirect(w, r, back+otaErrorCode(err)+"#version", http.StatusSeeOther)
 			return
 		}
+		// Успешный запуск: прошлая неудача больше не актуальна.
+		_ = storeOTAAttemptDetail("")
 		// Helper запущен: страница опрашивает /api/admin/update и ждёт
 		// перезапуска сервиса (см. шаблон settings_updates).
 		http.Redirect(w, r, back+"applied#version", http.StatusSeeOther)

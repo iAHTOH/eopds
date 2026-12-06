@@ -370,6 +370,13 @@ input[type=file]:focus-visible::file-selector-button {
   border-color: rgba(89, 140, 184, .35);
 }
 
+/* «Прошлая неудача» — спокойная приглушённая плашка (не требует действий). */
+.alert-warn {
+  color: var(--muted);
+  background: var(--hover-bg, rgba(127, 127, 127, .08));
+  border-color: var(--border);
+}
+
 /* Статистика идущего сканирования (плашка прогресса). */
 .scan-stats {
   display: flex;

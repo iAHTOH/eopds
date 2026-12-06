@@ -609,7 +609,7 @@
 {{$flash := .UpdFlash}}
 {{if $flash}}
 <div class="alert {{if or (eq $flash "applied") (eq $flash "latest")}}alert-ok{{else if eq $flash "found"}}alert-info{{end}}" role="status">
-  {{T (printf "upd.flash.%s" $flash)}}
+  {{if and (or (eq $flash "failed") (eq $flash "no_socket") (eq $flash "local_image")) .UpdFlashDetail}}{{.UpdFlashDetail}}{{else}}{{T (printf "upd.flash.%s" $flash)}}{{end}}
 </div>
 {{end}}
 
@@ -640,13 +640,15 @@
   {{end}}
 </div>
 
-{{/* Ход операции обновления контейнера через Docker. */}}
-{{if .UpdOTA.Phase}}
-{{if or (eq .UpdOTA.Phase "starting") (eq .UpdOTA.Phase "prepared")}}
+{{/* Ход операции обновления контейнера через Docker.
+     «starting/prepared» — операция идёт. «failed» — незавершённая
+     неудачная попытка (процесс не пересоздался, страницу отдаёт он же):
+     показываем спокойной строкой «прошлая попытка», а не ошибкой, будто
+     действие произошло только что. */}}
+{{if eq .UpdOTA.Phase "starting"}}
 <div class="alert alert-info" role="status">{{T "upd.ota_progress"}}</div>
-{{else if eq .UpdOTA.Phase "failed"}}
-<div class="alert" role="alert">{{T "upd.ota_failed"}}{{if .UpdOTA.Message}}: {{.UpdOTA.Message}}{{end}}</div>
-{{end}}
+{{else if and (eq .UpdOTA.Phase "failed") .UpdOTAAttempt}}
+<div class="alert alert-warn" role="status">{{T "upd.ota_failed_old"}} {{.UpdOTAAttempt}}</div>
 {{end}}
 
 {{if $st.LastError}}
