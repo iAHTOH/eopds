@@ -31,8 +31,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 
 	"strings"
@@ -211,6 +213,34 @@ type dockerCreateRequest struct {
 type dockerHostConfig struct {
 	Binds      []string `json:"Binds"`
 	AutoRemove bool     `json:"AutoRemove"`
+}
+
+// pullImage скачивает образ helper'а (POST /images/create). Нужен, если
+// образа ещё нет локально: Docker Engine API не тянет образ при create
+// (это делает CLI), поэтому без явного pull контейнер создаётся с ошибкой
+// «404 No such image: docker:cli». Если загрузка не удалась, не считаем это
+// фатальным — образ мог уже быть локально, и create всё равно сработает.
+func (c *dockerClient) pullImage(ctx context.Context, ref string) error {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+	q := url.Values{}
+	q.Set("fromImage", ref)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
+		c.url("/images/create")+"?"+q.Encode(), nil)
+	if err != nil {
+		return err
+	}
+	resp, err := c.client.Do(req)
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrDockerUnavailable, err)
+	}
+	defer resp.Body.Close()
+	// Ответ — поток прогресса (JSON-кадры); дочитываем и выбрасываем.
+	_, _ = io.Copy(io.Discard, resp.Body)
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("docker pull %s: status %d", ref, resp.StatusCode)
+	}
+	return nil
 }
 
 // createAndStart запускает helper-контейнер и возвращает его id.
@@ -605,6 +635,11 @@ func (s *Server) startDockerOTA(ctx context.Context, pull bool) (*dockerEnv, err
 			},
 			AutoRemove: true,
 		},
+	}
+	// Engine API не скачивает образ при create — тянем helper заранее.
+	// Иначе на хосте без образа получаем «404 No such image: docker:cli».
+	if err := c.pullImage(ctx, helperImage); err != nil {
+		s.log.Warn("OTA: загрузка образа helper", "image", helperImage, "err", err)
 	}
 	helperID, err := c.createAndStart(ctx, req)
 	if err != nil {

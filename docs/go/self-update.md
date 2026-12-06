@@ -32,7 +32,10 @@
    `config_files`, `working_dir`) и метке `com.docker.compose.image`
    определяется проект, сервис и целевой образ.
 2. Запускается **helper-контейнер** из `docker:cli` (переопределяется
-   `EOPDS_UPDATE_DOCKER_IMAGE`). Ему монтируется Docker-сокет, каталог
+   `EOPDS_UPDATE_DOCKER_IMAGE`). Если образа нет локально, он сначала
+   скачивается через Docker API (`POST /images/create`) — Engine API при
+   `create` образ не тянет, иначе была бы ошибка «404 No such image».
+   Ему монтируется Docker-сокет, каталог
    проекта (`/workspace`) и каталог конфигурации.
 3. Helper выполняет `docker compose -f <file> pull <service>` и
    `docker compose -f <file> up -d --no-deps <service>`.
