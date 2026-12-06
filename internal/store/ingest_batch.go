@@ -164,8 +164,24 @@ func (s *DBStore) importBookCore(ctx context.Context, tx *sql.Tx, cache *ingestC
 	}
 	searchTitle := strings.ToLower(title)
 
-	// Каталог книги (с кэшем путей в пределах пачки).
-	catalogID, err := s.ensureCatalogTreeCached(ctx, tx, cache, path, b.CatalogType)
+	// Каталог-полка книги.
+	//
+	// BookPath — путь к ФАЙЛУ (для ZIP это архив, для файла на диске —
+	// полный путь с именем), поэтому полкой считается его директория.
+	// Item с пустым BookPath: RelPath уже означает каталог, берём как есть.
+	//
+	// ВАЖНО: раньше полкой делали полный путь, и у коллекции из ZIP каждый
+	// архив становился отдельным каталогом (на Flibusta 358k каталогов вида
+	// 110119.zip, 125+ МБ) — бесполезно для навигации и стоило INSERT+SELECT
+	// на каждый архив. Поле books.path при этом НЕ меняется.
+	catalogPath := b.RelPath
+	if b.BookPath != "" {
+		catalogPath = b.BookPath
+		if i := strings.LastIndex(catalogPath, "/"); i > 0 {
+			catalogPath = catalogPath[:i]
+		}
+	}
+	catalogID, err := s.ensureCatalogTreeCached(ctx, tx, cache, catalogPath, b.CatalogType)
 	if err != nil {
 		return false, err
 	}

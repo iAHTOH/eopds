@@ -105,3 +105,51 @@ func TestClearLibraryResetsCache(t *testing.T) {
 		t.Fatalf("после очистки в кэше осталось %d каталогов", after)
 	}
 }
+
+// TestZipBooksShareCatalog — книги из ZIP-архивов одного каталога лежат
+// в ОДНОМ каталоге-полке, а не по каталогу на архив.
+//
+// Регрессия: полкой считался полный путь (BookPath = .../110119.zip),
+// поэтому у Flibusta появилось 358k каталогов вида 110119.zip.
+func TestZipBooksShareCatalog(t *testing.T) {
+	plain := newTestStore(t)
+	st := plain.(*DBStore)
+	ctx := context.Background()
+	ResetIngestCaches()
+	t.Cleanup(ResetIngestCaches)
+
+	batch := []IngestBook{
+		{RelPath: "fb2.Net/110119.zip", BookPath: "fb2.Net/110119.zip", Filename: "a.fb2", Title: "A", Format: "fb2"},
+		{RelPath: "fb2.Net/110125.zip", BookPath: "fb2.Net/110125.zip", Filename: "b.fb2", Title: "B", Format: "fb2"},
+		{RelPath: "fb2.Net/110284.zip", BookPath: "fb2.Net/110284.zip", Filename: "c.fb2", Title: "C", Format: "fb2"},
+	}
+	if _, err := st.ImportBooks(ctx, batch); err != nil {
+		t.Fatalf("import: %v", err)
+	}
+
+	// Каталогов должно быть ровно 2: fb2.Net и корень.
+	var n int
+	if err := st.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM catalogs").Scan(&n); err != nil {
+		t.Fatalf("count catalogs: %v", err)
+	}
+	if n != 1 {
+		t.Fatalf("каталогов = %d, want 1 (только fb2.Net)", n)
+	}
+	// Ни одного каталога-архива.
+	if err := st.db.QueryRowContext(ctx,
+		"SELECT COUNT(*) FROM catalogs WHERE path LIKE '%.zip'").Scan(&n); err != nil {
+		t.Fatalf("count zip catalogs: %v", err)
+	}
+	if n != 0 {
+		t.Fatalf("каталогов-архивов = %d, want 0", n)
+	}
+	// При этом books.path сохранён как путь к архиву (нужен для скачивания).
+	var p string
+	if err := st.db.QueryRowContext(ctx,
+		"SELECT path FROM books WHERE filename = 'a.fb2'").Scan(&p); err != nil {
+		t.Fatalf("book path: %v", err)
+	}
+	if p != "fb2.Net/110119.zip" {
+		t.Fatalf("books.path = %q, want путь к архиву", p)
+	}
+}
