@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"fmt"
 	"strings"
-	"sync"
 )
 
 // BatchResult — агрегированный итог пакетного импорта.
@@ -27,26 +26,6 @@ type ingestCache struct {
 	// -1 — значение ещё не подставлено (берётся из кэша пакета ПОСЛЕ того,
 	// как EnsureLibraryUser отработал до транзакции).
 	libraryID int64
-}
-
-// sharedIngestMu защищает общий кэш каталогов и справочников.
-var sharedIngestMu sync.Mutex
-
-// sharedCatalogs — общий кэш path -> id каталогов на время одного скана.
-//
-// Зачем: кэш внутри пачки живёт 500 книг. Коллекция Flibusta — тысячи ZIP,
-// у каждого свой каталог-архив, а родитель (fb2.Flibusta.Net) общий. При
-// кэше на пачку родитель запрашивался заново по 10-16 раз на каталог
-// (наблюдалось 1.4 млн idx_scan при 89k каталогов). Общий кэш убирает
-// эти SELECT почти полностью.
-var sharedCatalogs map[string]int64 = make(map[string]int64)
-
-// ResetIngestCaches очищает общие кэши импорта (начало нового скана
-// или очистка библиотеки: id в кэше становятся недействительными).
-func ResetIngestCaches() {
-	sharedIngestMu.Lock()
-	sharedCatalogs = make(map[string]int64)
-	sharedIngestMu.Unlock()
 }
 
 func newIngestCache() *ingestCache {
@@ -200,7 +179,7 @@ func (s *DBStore) importBookCore(ctx context.Context, tx *sql.Tx, cache *ingestC
 		if name == "" {
 			continue
 		}
-		authorID, err := s.selectOrInsertCached(ctx, tx, cache.authors, name,
+		authorID, err := s.selectOrInsertCached(ctx, tx, "authors", name,
 			"INSERT INTO authors (full_name, search_full_name) VALUES (%s, %s) RETURNING id",
 			"SELECT id FROM authors WHERE full_name = %s",
 			name, name, strings.ToLower(name))
@@ -215,7 +194,7 @@ func (s *DBStore) importBookCore(ctx context.Context, tx *sql.Tx, cache *ingestC
 
 	// Серия (кэш title -> id).
 	if st := strings.TrimSpace(b.SeriesTitle); st != "" {
-		seriesID, err := s.selectOrInsertCached(ctx, tx, cache.series, st,
+		seriesID, err := s.selectOrInsertCached(ctx, tx, "series", st,
 			"INSERT INTO series (title, search_title) VALUES (%s, %s) RETURNING id",
 			"SELECT id FROM series WHERE title = %s",
 			st, st, strings.ToLower(st))
@@ -236,7 +215,7 @@ func (s *DBStore) importBookCore(ctx context.Context, tx *sql.Tx, cache *ingestC
 		if code == "" {
 			continue
 		}
-		genreID, err := s.selectOrInsertCached(ctx, tx, cache.genres, code,
+		genreID, err := s.selectOrInsertCached(ctx, tx, "genres", code,
 			"INSERT INTO genres (code) VALUES (%s) RETURNING id",
 			"SELECT id FROM genres WHERE code = %s",
 			code, code)
@@ -270,16 +249,37 @@ func (s *DBStore) importBookCore(ctx context.Context, tx *sql.Tx, cache *ingestC
 }
 
 // selectOrInsertCached — как selectOrInsert, но с кэшем id по ключу в пачке.
-func (s *DBStore) selectOrInsertCached(ctx context.Context, tx *sql.Tx, cache map[string]int64, key, insQ, selQ string, keyArg any, insArgs ...any) (int64, error) {
-	if id, ok := cache[key]; ok {
+func (s *DBStore) selectOrInsertCached(ctx context.Context, tx *sql.Tx, kind string, key, insQ, selQ string, keyArg any, insArgs ...any) (int64, error) {
+	// Общий кэш скана: справочники повторяются в тысячах книг, кэш пачки
+	// (500 книг) приводил к повторному поиску того же автора в каждой пачке.
+	s.cacheMu.RLock()
+	shared := s.dictCache(kind)
+	id, ok := shared[key]
+	s.cacheMu.RUnlock()
+	if ok {
 		return id, nil
 	}
 	id, err := s.selectOrInsert(ctx, tx, insQ, selQ, keyArg, insArgs...)
 	if err != nil {
 		return 0, err
 	}
-	cache[key] = id
+	s.cacheMu.Lock()
+	shared[key] = id
+	s.cacheMu.Unlock()
 	return id, nil
+}
+
+// dictCache возвращает кэш справочника по имени. Вызывается под cacheMu.
+func (s *DBStore) dictCache(kind string) map[string]int64 {
+	switch kind {
+	case "authors":
+		return s.authors
+	case "genres":
+		return s.genres
+	case "series":
+		return s.series
+	}
+	return s.catalogs
 }
 
 // ensureCatalogTreeCached — как ensureCatalogTree, но с кэшем path -> id в пачке.
@@ -293,14 +293,15 @@ func (s *DBStore) ensureCatalogTreeCached(ctx context.Context, tx *sql.Tx, cache
 	if id, ok := cache.catalogs[norm]; ok {
 		return id, nil
 	}
-	// Общий кэш на весь скан (см. sharedCatalogs).
-	sharedIngestMu.Lock()
-	if id, ok := sharedCatalogs[norm]; ok {
-		sharedIngestMu.Unlock()
+	// Общий кэш на весь скан (справочники и каталоги переиспользуются
+	// между пачками), см. DBStore.catalogs.
+	s.cacheMu.RLock()
+	id, ok := s.catalogs[norm]
+	s.cacheMu.RUnlock()
+	if ok {
 		cache.catalogs[norm] = id
 		return id, nil
 	}
-	sharedIngestMu.Unlock()
 
 	parts := strings.Split(norm, "/")
 	var parentID any // nil для корня
@@ -324,9 +325,9 @@ func (s *DBStore) ensureCatalogTreeCached(ctx context.Context, tx *sql.Tx, cache
 				lastID = id
 				continue
 			}
-			sharedIngestMu.Lock()
-			id, ok := sharedCatalogs[acc]
-			sharedIngestMu.Unlock()
+			s.cacheMu.RLock()
+			id, ok := s.catalogs[acc]
+			s.cacheMu.RUnlock()
 			if ok {
 				cache.catalogs[acc] = id
 				parentID = id
@@ -344,16 +345,16 @@ func (s *DBStore) ensureCatalogTreeCached(ctx context.Context, tx *sql.Tx, cache
 		if i < len(parts)-1 {
 			cache.catalogs[acc] = id
 		}
-		// Новый узел — в общий кэш скана, чтобы следующие ZIP не искали его в БД.
-		sharedIngestMu.Lock()
-		sharedCatalogs[acc] = id
-		sharedIngestMu.Unlock()
+		// Новый узел — в общий кэш скана, чтобы следующие книги не искали его в БД.
+		s.cacheMu.Lock()
+		s.catalogs[acc] = id
+		s.cacheMu.Unlock()
 		parentID = id
 		lastID = id
 	}
 	cache.catalogs[norm] = lastID
-	sharedIngestMu.Lock()
-	sharedCatalogs[norm] = lastID
-	sharedIngestMu.Unlock()
+	s.cacheMu.Lock()
+	s.catalogs[norm] = lastID
+	s.cacheMu.Unlock()
 	return lastID, nil
 }

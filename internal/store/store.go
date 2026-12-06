@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib" // postgres driver "pgx"
@@ -109,6 +110,11 @@ type Store interface {
 	// ClearLibraryProgress — как ClearLibrary, но сообщает об этапах очистки
 	// (для плашки прогресса в UI). onStage может быть nil.
 	ClearLibraryProgress(ctx context.Context, onStage func(stage string)) (ClearResult, error)
+
+	// ResetIngestCaches сбрасывает кэши импорта (каталоги и справочники).
+	// Вызывается в начале скана и после очистки библиотеки: закэшированные
+	// id после таких операций могут стать недействительными.
+	ResetIngestCaches()
 	// PruneCatalogs удаляет пустые каталоги (без книг и детей); возвращает число.
 	PruneCatalogs(ctx context.Context) (int64, error)
 
@@ -357,6 +363,31 @@ type DBStore struct {
 	kind     config.DBType
 	libRoot  string // корень коллекции для чтения файлов книг (напр. /books)
 	cacheDir string // каталог кэша обложек (напр. /config/covers)
+
+	// Кэши импорта на время скана: справочники и каталоги живут дольше
+	// пачки (500 книг) и должны переиспользоваться между пачками.
+	// Привязаны к соединению (а не глобальны), чтобы не протекать между
+	// разными базами и сбрасываться вместе с ними.
+	cacheMu  sync.RWMutex
+	catalogs map[string]int64 // path -> id
+	authors  map[string]int64 // full_name -> id
+	genres   map[string]int64 // code -> id
+	series   map[string]int64 // title -> id
+}
+
+// initIngestCaches готовит кэши импорта (вызывается при открытии).
+func (s *DBStore) initIngestCaches() {
+	s.cacheMu.Lock()
+	s.catalogs = make(map[string]int64)
+	s.authors = make(map[string]int64)
+	s.genres = make(map[string]int64)
+	s.series = make(map[string]int64)
+	s.cacheMu.Unlock()
+}
+
+// ResetIngestCaches очищает кэши импорта (начало скана, очистка библиотеки).
+func (s *DBStore) ResetIngestCaches() {
+	s.initIngestCaches()
 }
 
 // openDB открывает database/sql для указанной конфигурации.
@@ -409,12 +440,14 @@ func Open(ctx context.Context, cfg config.Config, log migrate.Logger) (Store, er
 		return nil, err
 	}
 
-	return &DBStore{
+	st := &DBStore{
 		db:       db,
 		kind:     cfg.DBType,
 		libRoot:  cfg.LibraryRoot(),
 		cacheDir: filepath.Join(cfg.ConfigDir, "covers"),
-	}, nil
+	}
+	st.initIngestCaches()
+	return st, nil
 }
 
 // applyMigrations применяет миграции под блокировкой.

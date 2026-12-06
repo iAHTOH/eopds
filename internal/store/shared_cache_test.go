@@ -16,8 +16,8 @@ func TestSharedCatalogCacheAcrossBatches(t *testing.T) {
 	plain := newTestStore(t)
 	st := plain.(*DBStore)
 	ctx := context.Background()
-	ResetIngestCaches()
-	t.Cleanup(ResetIngestCaches)
+	st.ResetIngestCaches()
+	t.Cleanup(st.ResetIngestCaches)
 
 	// Книги в разных ZIP-архивах одного родителя: каталог-родитель общий.
 	mk := func(i int) []IngestBook {
@@ -47,9 +47,9 @@ func TestSharedCatalogCacheAcrossBatches(t *testing.T) {
 	}
 
 	// Общий кэш должен содержать родителя после обеих пачек.
-	sharedIngestMu.Lock()
-	_, ok := sharedCatalogs["fb2.Net"]
-	sharedIngestMu.Unlock()
+	st.cacheMu.RLock()
+	_, ok := st.catalogs["fb2.Net"]
+	st.cacheMu.RUnlock()
 	if !ok {
 		t.Fatalf("родительский каталог не попал в общий кэш")
 	}
@@ -58,16 +58,18 @@ func TestSharedCatalogCacheAcrossBatches(t *testing.T) {
 // TestResetIngestCachesClears — сброс очищает общий кэш (нужен после
 // очистки библиотеки: id становятся недействительными).
 func TestResetIngestCachesClears(t *testing.T) {
-	ResetIngestCaches()
-	sharedIngestMu.Lock()
-	sharedCatalogs["x/y"] = 42
-	sharedIngestMu.Unlock()
+	plain := newTestStore(t)
+	st := plain.(*DBStore)
+	st.cacheMu.Lock()
+	st.catalogs["x/y"] = 42
+	st.authors["A"] = 7
+	st.cacheMu.Unlock()
 
-	ResetIngestCaches()
+	st.ResetIngestCaches()
 
-	sharedIngestMu.Lock()
-	n := len(sharedCatalogs)
-	sharedIngestMu.Unlock()
+	st.cacheMu.RLock()
+	n := len(st.catalogs) + len(st.authors)
+	st.cacheMu.RUnlock()
 	if n != 0 {
 		t.Fatalf("после сброса в кэше осталось %d записей", n)
 	}
@@ -79,17 +81,17 @@ func TestClearLibraryResetsCache(t *testing.T) {
 	plain := newTestStore(t)
 	st := plain.(*DBStore)
 	ctx := context.Background()
-	ResetIngestCaches()
-	t.Cleanup(ResetIngestCaches)
+	st.ResetIngestCaches()
+	t.Cleanup(st.ResetIngestCaches)
 
 	if _, err := st.ImportBooks(ctx, []IngestBook{{
 		RelPath: "a/b", Filename: "x.fb2", Title: "X", Format: "fb2",
 	}}); err != nil {
 		t.Fatalf("import: %v", err)
 	}
-	sharedIngestMu.Lock()
-	before := len(sharedCatalogs)
-	sharedIngestMu.Unlock()
+	st.cacheMu.RLock()
+	before := len(st.catalogs)
+	st.cacheMu.RUnlock()
 	if before == 0 {
 		t.Fatalf("кэш каталогов пуст после импорта")
 	}
@@ -98,9 +100,9 @@ func TestClearLibraryResetsCache(t *testing.T) {
 		t.Fatalf("clear: %v", err)
 	}
 
-	sharedIngestMu.Lock()
-	after := len(sharedCatalogs)
-	sharedIngestMu.Unlock()
+	st.cacheMu.RLock()
+	after := len(st.catalogs)
+	st.cacheMu.RUnlock()
 	if after != 0 {
 		t.Fatalf("после очистки в кэше осталось %d каталогов", after)
 	}
@@ -115,8 +117,8 @@ func TestZipBooksShareCatalog(t *testing.T) {
 	plain := newTestStore(t)
 	st := plain.(*DBStore)
 	ctx := context.Background()
-	ResetIngestCaches()
-	t.Cleanup(ResetIngestCaches)
+	st.ResetIngestCaches()
+	t.Cleanup(st.ResetIngestCaches)
 
 	batch := []IngestBook{
 		{RelPath: "fb2.Net/110119.zip", BookPath: "fb2.Net/110119.zip", Filename: "a.fb2", Title: "A", Format: "fb2"},
@@ -151,5 +153,70 @@ func TestZipBooksShareCatalog(t *testing.T) {
 	}
 	if p != "fb2.Net/110119.zip" {
 		t.Fatalf("books.path = %q, want путь к архиву", p)
+	}
+}
+
+// TestSharedAuthorCacheAcrossBatches — один и тот же автор во многих пачках
+// ищется в БД один раз (кэш скана), а не заново в каждой пачке.
+//
+// Регрессия: кэш авторов жил 500 книг. На Flibusta популярный автор есть в
+// тысячах книг, то есть его SELECT повторялся сотни раз.
+func TestSharedAuthorCacheAcrossBatches(t *testing.T) {
+	plain := newTestStore(t)
+	st := plain.(*DBStore)
+	ctx := context.Background()
+	st.ResetIngestCaches()
+	t.Cleanup(st.ResetIngestCaches)
+
+	same := []string{"Толстой Лев Николаевич"}
+	for i := 0; i < 5; i++ {
+		if _, err := st.ImportBooks(ctx, []IngestBook{{
+			RelPath:  "lib",
+			Filename: fmt.Sprintf("b%d.fb2", i),
+			Title:    fmt.Sprintf("Book %d", i),
+			Format:   "fb2",
+			Authors:  same,
+		}}); err != nil {
+			t.Fatalf("batch %d: %v", i, err)
+		}
+	}
+
+	// Автор создан ровно один раз.
+	var n int
+	if err := st.db.QueryRowContext(ctx,
+		"SELECT COUNT(*) FROM authors WHERE full_name = 'Толстой Лев Николаевич'").Scan(&n); err != nil {
+		t.Fatalf("count authors: %v", err)
+	}
+	if n != 1 {
+		t.Fatalf("автор создан %d раз, want 1", n)
+	}
+	// И попал в кэш скана.
+	st.cacheMu.RLock()
+	_, ok := st.authors["Толстой Лев Николаевич"]
+	st.cacheMu.RUnlock()
+	if !ok {
+		t.Fatalf("автор не попал в общий кэш")
+	}
+	// Главное: после первой пачки автор есть в кэше скана, поэтому
+	// последующие пачки не ходят в БД за его id. Проверяем напрямую:
+	// кэш непустой и содержит корректный id.
+	st.cacheMu.RLock()
+	cachedID := st.authors["Толстой Лев Николаевич"]
+	st.cacheMu.RUnlock()
+	var realID int64
+	if err := st.db.QueryRowContext(ctx,
+		"SELECT id FROM authors WHERE full_name = 'Толстой Лев Николаевич'").Scan(&realID); err != nil {
+		t.Fatalf("author id: %v", err)
+	}
+	if cachedID != realID {
+		t.Fatalf("в кэше id=%d, в БД id=%d", cachedID, realID)
+	}
+	// Все пять книг связаны с автором.
+	if err := st.db.QueryRowContext(ctx,
+		"SELECT COUNT(DISTINCT book_id) FROM book_authors").Scan(&n); err != nil {
+		t.Fatalf("count links: %v", err)
+	}
+	if n != 5 {
+		t.Fatalf("связей книги-автор = %d, want 5", n)
 	}
 }
