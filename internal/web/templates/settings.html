@@ -431,6 +431,9 @@
   }
 
   // Остановка сканирования: тот же CSRF-токен, что у форм на странице.
+  // ВАЖНО: имя поля ровно "_csrf" — именно его проверяет сервер
+  // (csrfFormField). Любое другое имя даёт «токен не совпал» и молчаливый
+  // отказ без внятной ошибки в интерфейсе.
   var stopBtn = document.getElementById('scan-stop');
   if (stopBtn) {
     stopBtn.addEventListener('click', function () {
@@ -439,7 +442,7 @@
       var form = document.getElementById('scan-form');
       var field = form ? form.querySelector('input[name="_csrf"]') : null;
       var body = new URLSearchParams();
-      if (field) body.set('csrf_token', field.value);
+      if (field) body.set('_csrf', field.value);
       fetch('/scan/cancel', {
         method: 'POST',
         credentials: 'same-origin',
@@ -447,10 +450,19 @@
         body: body.toString()
       }).then(function (r) { return r.ok ? r.json() : null; })
         .then(function (res) {
-          set('sp-title', 'Останавливаю…');
-          if (!res || !res.stopped) { stopBtn.disabled = false; }
+          if (res && res.stopped) {
+            set('sp-title', 'Останавливаю…');
+            return;
+          }
+          // Сервер не принял отмену — вернуть кнопку и сообщить пользователю,
+          // а не оставлять её «залипшей» без объяснений.
+          stopBtn.disabled = false;
+          set('sp-title', 'Не удалось остановить, попробуйте ещё раз');
         })
-        .catch(function () { stopBtn.disabled = false; });
+        .catch(function () {
+          stopBtn.disabled = false;
+          set('sp-title', 'Не удалось остановить, попробуйте ещё раз');
+        });
     });
   }
 
