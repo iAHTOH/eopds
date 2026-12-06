@@ -219,6 +219,12 @@
     <span class="muted">⏱ <b id="sp-elapsed">0</b></span>
   </div>
   <p class="small muted" style="margin:.4rem 0 0">Процесс идёт в фоне — можно закрыть страницу, сканирование продолжится.</p>
+  <div class="form-actions" style="margin-top:.6rem">
+    <button type="button" class="btn btn-dark-danger" id="scan-stop">
+      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M7 7h10v10H7z"/></svg>
+      <span>{{T "scan.stop"}}</span>
+    </button>
+  </div>
 </div>
 
 {{if eq .ScanStatus "done"}}
@@ -270,12 +276,15 @@
     </button>
     <button type="submit" class="btn btn-accent">{{T "settings.save"}}</button>
   </div>
+  <!-- Переключатель сохраняется ТОЙ ЖЕ кнопкой «Сохранить», что и каталоги
+       (отдельного сабмита нет) — поэтому он живёт внутри формы. -->
   <label class="switch" title="{{T "scan.use_inpx_hint"}}">
     <input type="checkbox" name="use_inpx" value="1"{{if .ScanUseINPX}} checked{{end}}>
     <span class="switch-slider" aria-hidden="true"></span>
     <span class="switch-label">{{T "scan.use_inpx"}}</span>
   </label>
   <p class="small muted" style="margin:.4rem 0 0">{{T "scan.use_inpx_hint"}}</p>
+  <p class="small muted" style="margin:.2rem 0 0"><b>{{T "scan.use_inpx_save_hint"}}</b></p>
 </form>
 </section>
 
@@ -387,6 +396,30 @@
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (st) { if (st) render(st); })
       .catch(function () {});
+  }
+
+  // Остановка сканирования: тот же CSRF-токен, что у форм на странице.
+  var stopBtn = document.getElementById('scan-stop');
+  if (stopBtn) {
+    stopBtn.addEventListener('click', function () {
+      if (stopBtn.disabled) return;
+      stopBtn.disabled = true;
+      var form = document.getElementById('scan-form');
+      var field = form ? form.querySelector('input[name="_csrf"]') : null;
+      var body = new URLSearchParams();
+      if (field) body.set('csrf_token', field.value);
+      fetch('/scan/cancel', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: {'Accept': 'application/json', 'Content-Type': 'application/x-www-form-urlencoded'},
+        body: body.toString()
+      }).then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (res) {
+          set('sp-title', 'Останавливаю…');
+          if (!res || !res.stopped) { stopBtn.disabled = false; }
+        })
+        .catch(function () { stopBtn.disabled = false; });
+    });
   }
 
   pollTimer = setInterval(poll, 2000);

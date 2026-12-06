@@ -88,6 +88,11 @@ func Run(opts Options) {
 		opts.Workers = 1
 	}
 	log := opts.Logger
+	if log == nil {
+		// Защита от вызова без логгера (тесты/встраивание): walk.Run не должен
+		// падать из-за nil, скан важнее сообщений.
+		log = logx.New(logx.LevelInfo)
+	}
 	em := opts.Emitter
 
 	log.Infof("walk", "starting scan: root=%s workers=%d zip=%v exts=%v", opts.Root, opts.Workers, opts.Zip, opts.Exts)
