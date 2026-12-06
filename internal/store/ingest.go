@@ -258,10 +258,17 @@ func langCodeOf(title string) int {
 // может опустошить и их родителей. Возвращает число удалённых узлов.
 func (s *DBStore) PruneCatalogs(ctx context.Context) (int64, error) {
 	var total int64
+	// План: анти-джойны (NOT EXISTS) вместо NOT IN с DISTINCT-подзапросами.
+	// NOT IN по 700k+ строк заставляет СУБД строить полные множества и
+	// сканировать таблицу целиком (наблюдалось >4 минут на одной итерации),
+	// NOT EXISTS использует индексы books.catalog_id и catalogs.parent_id.
 	for {
 		// Удаляем листья: без книг и без детей.
-		q := s.bind("DELETE FROM catalogs WHERE id NOT IN (SELECT DISTINCT catalog_id FROM books) "+
-			"AND id NOT IN (SELECT DISTINCT parent_id FROM catalogs WHERE parent_id IS NOT NULL)", 0)
+		// SQLite не поддерживает алиас таблицы в DELETE FROM, поэтому
+		// ссылаемся на полное имя таблицы внутри подзапросов.
+		q := s.bind("DELETE FROM catalogs WHERE NOT EXISTS "+
+			"(SELECT 1 FROM books b WHERE b.catalog_id = catalogs.id) "+
+			"AND NOT EXISTS (SELECT 1 FROM catalogs ch WHERE ch.parent_id = catalogs.id)", 0)
 		res, err := s.db.ExecContext(ctx, q)
 		if err != nil {
 			return total, fmt.Errorf("store: prune catalogs: %w", err)
