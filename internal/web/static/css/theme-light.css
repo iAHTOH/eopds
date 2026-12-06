@@ -2,6 +2,9 @@
 :root {
   --font: "Helvetica Neue", Helvetica, Roboto, Arial, sans-serif;
 
+  /* Системные контролы (меню выбора файла, скроллбары) — в светлом виде. */
+  color-scheme: light;
+
   --bg: #f6f3ee;
   --header-bg: #fffaf5;
   --card: #ffffff;

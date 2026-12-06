@@ -2,6 +2,10 @@
 :root {
   --font: "Helvetica Neue", Helvetica, Roboto, Arial, sans-serif;
 
+  /* Нативный «тёмный» вид для системных контролов (скроллбары, меню
+     выбора файла, поля ввода): без этого браузер рисует их светлыми. */
+  color-scheme: dark;
+
   --bg: #0d0503;
   --header-bg: #120805;
   --card: #191b1c;
