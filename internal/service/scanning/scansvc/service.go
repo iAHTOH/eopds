@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/iAHTOH/eopds/internal/events/emit"
@@ -106,20 +107,66 @@ func Run(ctx context.Context, st store.Store, opts Options) (Result, error) {
 	var importErr error
 	var mu sync.Mutex
 
+	// Таймеры фаз: показывают, куда реально уходит время (импорт в БД,
+	// сохранение отпечатков, ожидание данных от сканера). Пишутся в лог
+	// по накоплению, чтобы узкое место было видно без профилировщика.
+	var tImport, tScanFiles, tWait atomic.Int64 // наносекунды
+	lastReport := time.Now()
+	reportPhases := func(force bool) {
+		if opts.Logger == nil {
+			return
+		}
+		mu.Lock()
+		elapsed := time.Since(res.StartedAt) // время с начала скана
+		mu.Unlock()
+		if !force && time.Since(lastReport) < 20*time.Second {
+			return
+		}
+		lastReport = time.Now()
+		imp := time.Duration(tImport.Load())
+		sf := time.Duration(tScanFiles.Load())
+		wa := time.Duration(tWait.Load())
+		busy := imp + sf + wa
+		pct := func(d time.Duration) float64 {
+			if busy <= 0 {
+				return 0
+			}
+			return float64(d) * 100 / float64(busy)
+		}
+		opts.Logger.Infof("scansvc",
+			"фазы за %s: импорт %s (%.0f%%), отпечатки %s (%.0f%%), ожидание сканера %s (%.0f%%)",
+			elapsed.Round(time.Second),
+			imp.Round(time.Millisecond), pct(imp),
+			sf.Round(time.Millisecond), pct(sf),
+			wa.Round(time.Millisecond), pct(wa))
+	}
+
 	// импортёр пишет накопленную пачку и обновляет статистику.
 	// Возвращает false, если импорт прерван отменой ctx.
 	flush := func(batch []store.IngestBook, fps map[string]store.FileFingerprint) bool {
 		if len(batch) == 0 {
 			return true
 		}
+		t0 := time.Now()
 		br, err := st.ImportBooks(ctx, batch)
+		d := time.Since(t0)
+		tImport.Add(int64(d))
+		// Подробность по пачке: сколько книг и мс на книгу. Видно, растёт ли
+		// время по мере наполнения базы (индексы/дедлоки) или стабильно.
+		if opts.Logger != nil && len(batch) > 0 {
+			opts.Logger.Infof("scansvc", "пачка: %d книг за %s (%.2f мс/книга)",
+				len(batch), d.Round(time.Millisecond),
+				float64(d.Microseconds())/float64(len(batch))/1000)
+		}
 
 		// Сохранить отпечатки успешно импортированных файлов, чтобы следующий
 		// скан их пропустил (вне блокировки UI-счётчиков).
 		if err == nil && len(fps) > 0 {
+			t1 := time.Now()
 			if serr := st.SaveScanFiles(ctx, fps); serr != nil && opts.Logger != nil {
 				opts.Logger.Warnf("scansvc", "save scan files: %v", serr)
 			}
+			tScanFiles.Add(int64(time.Since(t1)))
 		}
 
 		mu.Lock()
@@ -170,7 +217,11 @@ func Run(ctx context.Context, st store.Store, opts Options) (Result, error) {
 		batch := make([]store.IngestBook, 0, batchSize)
 		fps := make(map[string]store.FileFingerprint, batchSize)
 		for {
+			tw := time.Now()
 			line, err := r.ReadBytes('\n')
+			// Ожидание данных от сканера (чтение pipe) — отдельная фаза:
+			// если она доминирует, тормозит разбор/чтение индекса, а не БД.
+			tWait.Add(int64(time.Since(tw)))
 			if len(line) > 0 {
 				var rec meta.Record
 				if jerr := json.Unmarshal(bytes.TrimRight(line, "\r\n"), &rec); jerr == nil {
@@ -194,6 +245,7 @@ func Run(ctx context.Context, st store.Store, opts Options) (Result, error) {
 							batch = batch[:0]
 							fps = make(map[string]store.FileFingerprint, batchSize)
 							emitProgress()
+							reportPhases(false)
 						}
 					case meta.KindArchiveEnd:
 						// Отпечаток архива: если size+mtime не изменятся,
@@ -230,6 +282,7 @@ func Run(ctx context.Context, st store.Store, opts Options) (Result, error) {
 		// Остаток пачки.
 		flush(batch, fps)
 		emitProgress()
+		reportPhases(true)
 		_ = pr.Close()
 	}()
 
