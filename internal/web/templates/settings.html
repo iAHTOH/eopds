@@ -274,17 +274,16 @@
     <button type="button" class="icon-btn" id="add-scan-dir" title="{{T "settings.add_dir"}}" aria-label="{{T "settings.add_dir"}}">
       <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
     </button>
-    <button type="submit" class="btn btn-accent">{{T "settings.save"}}</button>
   </div>
-  <!-- Переключатель сохраняется ТОЙ ЖЕ кнопкой «Сохранить», что и каталоги
-       (отдельного сабмита нет) — поэтому он живёт внутри формы. -->
+  <!-- Каталоги и переключатель INPX применяются при нажатии
+       «Запустить сканирование» (отдельной кнопки сохранения нет). -->
   <label class="switch" title="{{T "scan.use_inpx_hint"}}">
     <input type="checkbox" name="use_inpx" value="1"{{if .ScanUseINPX}} checked{{end}}>
     <span class="switch-slider" aria-hidden="true"></span>
     <span class="switch-label">{{T "scan.use_inpx"}}</span>
   </label>
   <p class="small muted" style="margin:.4rem 0 0">{{T "scan.use_inpx_hint"}}</p>
-  <p class="small muted" style="margin:.2rem 0 0"><b>{{T "scan.use_inpx_save_hint"}}</b></p>
+  <p class="small muted" style="margin:.2rem 0 0">{{T "scan.use_inpx_save_hint"}}</p>
 </form>
 </section>
 
@@ -294,6 +293,9 @@
 <section class="form-section">
 <form method="post" action="/scan/run" class="scan-run" id="scan-form">
   {{csrfField}}
+  <!-- Каталоги и флаг INPX отправляются формой запуска: настройки
+       применяются и сохраняются в момент старта сканирования. -->
+  <div id="scan-run-hidden" hidden></div>
   <div class="form-actions">
     <button type="submit" class="btn btn-accent" id="scan-btn">{{T "scan.run"}}</button>
     <label class="switch" title="{{T "scan.full"}}">
@@ -351,6 +353,36 @@
       var rows = list.querySelectorAll('.scan-dir-row');
       if (rows.length > 1) { btn.closest('.scan-dir-row').remove(); }
       else { var i = btn.closest('.scan-dir-row').querySelector('input'); if (i) i.value = ''; }
+    });
+  }
+
+  // «Запустить сканирование» одновременно СОХРАНЯЕТ каталоги и переключатель
+  // INPX: отдельной кнопки сохранения нет. Перед отправкой копируем поля
+  // из формы каталогов в скрытые поля формы запуска.
+  var dirsForm = document.querySelector('form.scan-dirs');
+  var runForm = document.getElementById('scan-form');
+  var runHidden = document.getElementById('scan-run-hidden');
+  if (runForm && dirsForm && runHidden) {
+    runForm.addEventListener('submit', function(){
+      runHidden.innerHTML = '';
+      var rows = dirsForm.querySelectorAll('.scan-dir-row input[name="path"]');
+      for (var i = 0; i < rows.length; i++) {
+        var v = (rows[i].value || '').trim();
+        if (!v) continue;
+        var inp = document.createElement('input');
+        inp.type = 'hidden';
+        inp.name = 'path';
+        inp.value = v;
+        runHidden.appendChild(inp);
+      }
+      var cb = dirsForm.querySelector('input[name="use_inpx"]');
+      if (cb) {
+        var flag = document.createElement('input');
+        flag.type = 'hidden';
+        flag.name = 'use_inpx';
+        flag.value = cb.checked ? '1' : '0';
+        runHidden.appendChild(flag);
+      }
     });
   }
 

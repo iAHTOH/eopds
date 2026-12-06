@@ -27,9 +27,11 @@ func (s *Server) handleScanRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	paths, err := loadScanPaths(r.Context(), st)
+	// Каталоги и флаг INPX приходят вместе с запуском (отдельной кнопки
+	// сохранения нет): сохраняем их, если форма их прислала.
+	paths, err := s.saveScanInputsFromRun(w, r, st)
 	if err != nil {
-		s.log.Error("scan: load paths", "err", err)
+		s.log.Error("scan: save paths", "err", err)
 		http.Redirect(w, r, back, http.StatusSeeOther)
 		return
 	}
@@ -70,6 +72,8 @@ func (s *Server) handleScanRun(w http.ResponseWriter, r *http.Request) {
 	// Режим «INPX, если он есть»: индексы читаются вместо обхода ZIP.
 	// Отсутствие .inpx не ошибка — скан автоматически пойдёт по файлам.
 	useINPX := loadScanUseINPX(r.Context(), st)
+	// Сохранённые каталоги — источник истины для этого запуска.
+	paths, _ = loadScanPaths(r.Context(), st)
 
 	s.log.Info("сканирование запущено (фон)", "roots", roots, "user", uid,
 		"full_rescan", fullRescan, "use_inpx", useINPX)

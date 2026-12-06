@@ -72,6 +72,7 @@ type Result struct {
 	Skipped      int64         // файлов/архивов пропущено как неизменившиеся
 	StartedAt    time.Time     // когда началось сканирование
 	Elapsed      time.Duration // общая длительность
+	Cancelled    bool          // скан прерван пользователем (кнопка «Остановить»)
 }
 
 // maxLoggedImportErrors — сколько первых ошибок импорта писать в лог.
@@ -291,6 +292,7 @@ func Run(ctx context.Context, st store.Store, opts Options) (Result, error) {
 				}
 			}
 			walk.Run(walk.Options{
+				Ctx:        ctx,
 				Root:       root,
 				Workers:    opts.Workers,
 				Zip:        opts.Zip,
@@ -314,6 +316,9 @@ func Run(ctx context.Context, st store.Store, opts Options) (Result, error) {
 	}
 
 	res.Elapsed = time.Since(res.StartedAt)
+	// Отмена пользователем — не ошибка, но и не успешное завершение:
+	// вызывающая сторона должна знать, что скан прерван.
+	res.Cancelled = ctx.Err() != nil
 	if importErr != nil {
 		return res, importErr
 	}

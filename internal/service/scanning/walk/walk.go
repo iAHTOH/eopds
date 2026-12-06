@@ -15,6 +15,7 @@ package walk
 
 import (
 	"archive/zip"
+	"context"
 	"io"
 	"os"
 	"path/filepath"
@@ -51,6 +52,19 @@ type Options struct {
 	Known map[string]meta.Fingerprint
 	// FullRescan — игнорировать Known и перечитать всё (например, принудительно).
 	FullRescan bool
+
+	// Ctx — контекст отмены (кнопка «Остановить»). nil — без отмены.
+	// При отмене обход прекращается, воркеры дообрабатывают текущие задачи
+	// и завершаются; итоговая статистика содержит достигнутое.
+	Ctx context.Context
+}
+
+// ctxOf возвращает контекст опций или фоновый (если не задан).
+func ctxOf(opts Options) context.Context {
+	if opts.Ctx == nil {
+		return context.Background()
+	}
+	return opts.Ctx
 }
 
 // job — задача для воркера.
@@ -114,6 +128,9 @@ func Run(opts Options) {
 		go func(id int) {
 			defer wg.Done()
 			for j := range jobs {
+				if ctxOf(opts).Err() != nil {
+					continue // отмена: дорабатываем очередь вхолостую
+				}
 				processJob(j, opts, em, log, &stats, extSet)
 			}
 		}(i)
@@ -154,7 +171,12 @@ func Run(opts Options) {
 // produce обходит дерево каталогов и отправляет задачи в jobs.
 func produce(opts Options, jobs chan<- job, log *logx.Logger, stats *Stats, extSet map[string]struct{}) {
 	root := opts.Root
+	ctx := ctxOf(opts)
 	walkErr := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+		// Отмена: прекращаем обход (текущие задачи дообработают воркеры).
+		if ctx.Err() != nil {
+			return filepath.SkipAll
+		}
 		if err != nil {
 			log.Warnf("walk", "error accessing %s: %v", path, err)
 			return nil // не прерываем весь обход из-за одного элемента
@@ -183,7 +205,8 @@ func produce(opts Options, jobs chan<- job, log *logx.Logger, stats *Stats, extS
 				atomic.AddInt64(&stats.skipped, 1)
 				return nil
 			}
-			jobs <- job{
+			select {
+			case jobs <- job{
 				kind:    jobZip,
 				absPath: path,
 				relDir:  relDir,
@@ -191,6 +214,9 @@ func produce(opts Options, jobs chan<- job, log *logx.Logger, stats *Stats, extS
 				size:    info.Size(),
 				relPath: relPath,
 				mtime:   info.ModTime().UnixNano(),
+			}:
+			case <-ctx.Done():
+				return filepath.SkipAll
 			}
 			return nil
 		}
