@@ -735,33 +735,30 @@
      data-updated="{{T "upd.updated"}}" data-timeout="{{T "upd.timeout"}}">{{T "upd.restarting"}}</div>
 <script>
 (function(){
-  // Наблюдаем за подъёмом нового процесса ПОСЛЕ обновления — без
-  // перезагрузки страницы (она каждый раз заново грузит превью/обложки и
-  // даёт лишнюю нагрузку).
+  // После применения обновления ждём подъёма НОВОГО процесса и затем
+  // перезагружаем страницу ЦЕЛИКОМ. Переписать только текст плашки
+  // недостаточно: «Текущая версия», список релизов и прочие поля отрисованы
+  // на сервере СТАРЫМ процессом и меняются лишь при полной перезагрузке.
   //
   // Маркер «нового процесса» — instance из /api/health: случайный id,
-  // который генерируется при старте процесса и меняется при любом
-  // пересоздании/перезапуске. Раньше маркером был commit, но у образов,
-  // собранных через Dockerfile, он равен «unknown» — условие не срабатывало,
-  // опрос дожидался таймаута, и плашка/строка версии оставались от старого
-  // процесса (например «Обновлено до 0.1.8» после установки 0.1.9).
-  //
-  // Пока helper делает pull, старый процесс ещё отвечает прежним instance —
-  // это нормально, ждём дальше. Когда Docker пересоздал контейнер, старый
-  // процесс умирает (fetch падает), затем поднимается новый с другим instance.
+  // генерируется при старте и меняется при любом пересоздании контейнера.
+  // (Раньше маркером был commit, но у образов из Dockerfile он «unknown».)
   var box = document.getElementById('upd-restart');
   var beforeInstance = {{printf "%q" .CurrentInstance}};
   var beforeCommit = {{printf "%q" .CurrentCommit}};
-  var beforeVersion = {{printf "%q" $st.CurrentVersion}};
   var tries = 0;
   var MAX = 150; // ~5 минут при шаге 2с (pull может быть долгим)
 
-  function cleanURL(){
+  // reloadNow — полная перезагрузка с обходом кеша (?v=<время>).
+  function reloadNow(){
     try {
       var u = new URL(window.location.href);
       u.searchParams.delete('upd');
-      history.replaceState(null, '', u.pathname + u.search + '#version');
-    } catch (e) {}
+      u.searchParams.set('v', String(Date.now()));
+      window.location.replace(u.toString());
+    } catch (e) {
+      location.reload();
+    }
   }
 
   // isNew — ответил уже новый процесс (а не тот, что отрисовал страницу).
@@ -772,28 +769,10 @@
     return !!(st.commit && st.commit !== 'unknown' && st.commit !== beforeCommit);
   }
 
-  function done(st){
-    cleanURL();
-    // Версия только из ответа НОВОГО процесса: подставить что-то из старых
-    // данных (до его подъёма) нельзя — покажем как есть, если версии нет.
-    var v = (st && st.version) ? st.version : '';
-    if (box) {
-      box.className = 'alert alert-ok';
-      box.textContent = v ? box.dataset.updated.replace('%s', v) : 'OK';
-    }
-    // Обновим показанную версию в строке статуса (если элемент есть).
-    try {
-      var el = document.querySelector('[data-current-version]');
-      if (el && v && v !== beforeVersion) {
-        el.textContent = v;
-      }
-    } catch (e) {}
-  }
-
-  function failed(msg){
+  function timedOut(){
     if (box) {
       box.className = 'alert alert-warn';
-      box.textContent = msg || box.dataset.timeout;
+      box.textContent = box.dataset.timeout;
     }
   }
 
@@ -803,14 +782,14 @@
                           headers: {'Accept': 'application/json'}})
       .then(function(r){ return r.ok ? r.json() : null; })
       .then(function(st){
-        if (isNew(st)) { done(st); return; }
-        if (tries > MAX) { failed(); cleanURL(); return; }
+        if (isNew(st)) { reloadNow(); return; }
+        if (tries > MAX) { timedOut(); return; }
         setTimeout(poll, 2000);
       })
       .catch(function(){
         // Сервис недоступен — идёт пересоздание контейнера. Это ожидаемо,
         // просто ждём. По таймауту просим обновить страницу вручную.
-        if (tries > MAX) { failed(); cleanURL(); return; }
+        if (tries > MAX) { timedOut(); return; }
         setTimeout(poll, 2000);
       });
   }

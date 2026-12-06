@@ -208,9 +208,10 @@ func discardLogger() *slog.Logger {
 }
 
 // TestUpdateRestartPollScript: страница после применения (?upd=applied)
-// содержит скрипт-наблюдатель, который ждёт подъёма НОВОГО процесса по
-// смене instance/commit из /api/health и НЕ перезагружает страницу (reload
-// давал лишнюю нагрузку/генерацию обложек). По завершении убирает ?upd=applied.
+// содержит скрипт-наблюдатель: ждёт подъёма НОВОГО процесса по смене
+// instance/commit из /api/health и затем ПЕРЕЗАГРУЖАЕТ страницу целиком
+// (серверные поля — «Текущая версия», список релизов — иначе остаются
+// нарисованными старым процессом).
 func TestUpdateRestartPollScript(t *testing.T) {
 	srv := newUpdateTestServer(t, config.DefaultUpdateCheckInterval)
 	hdr := map[string]string{"Authorization": "Basic " + basicAuth("root", "password")}
@@ -224,7 +225,8 @@ func TestUpdateRestartPollScript(t *testing.T) {
 		"st.instance !== beforeInstance", // ждём смены процесса (instance)
 		"var beforeCommit = ",
 		"st.commit !== beforeCommit", // запасной маркер — commit
-		"history.replaceState",       // убираем ?upd=applied
+		"reloadNow()",                // полная перезагрузка после подъёма
+		"window.location.replace",    // с обходом кеша
 		"searchParams.delete('upd')",
 		"id=\"upd-restart\"",
 		"data-updated=",     // текст «Обновлено до %s»
@@ -234,10 +236,6 @@ func TestUpdateRestartPollScript(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Errorf("скрипт наблюдателя не содержит %q", want)
 		}
-	}
-	// Страница НЕ должна перезагружаться целиком.
-	if strings.Contains(body, "location.reload()") {
-		t.Errorf("не должно быть location.reload() — обновляем без перезагрузки")
 	}
 	// Значение beforeInstance не должно быть пустым (иначе сравнение ломается).
 	if strings.Contains(body, "var beforeInstance = \"\";") {
