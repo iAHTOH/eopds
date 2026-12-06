@@ -101,5 +101,7 @@ func (s *DBStore) ClearLibraryProgress(ctx context.Context, onStage func(stage s
 	if err := tx.Commit(); err != nil {
 		return ClearResult{}, fmt.Errorf("store: clear: commit: %w", err)
 	}
+	// Кэши импорта ссылаются на удалённые id — обязательно сбросить.
+	ResetIngestCaches()
 	return res, nil
 }
