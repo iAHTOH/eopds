@@ -49,6 +49,11 @@ type BookData struct {
 	Genres     []string
 	Authors    []string
 	Series     *Series
+	// Translator — имя переводчика из <document-info>/<translator>.
+	// Пусто у книг без перевода. Лежит в той же секции <description>,
+	// которую парсер читает до раннего выхода по её закрытии, поэтому
+	// получение переводчика не стоит ни одного лишнего чтения файла.
+	Translator string
 }
 
 // Record — одна строка потока JSON Lines.
@@ -89,6 +94,12 @@ type Record struct {
 	// 0..10 (LIBRATE*2). 0 — нет оценки. Хранится отдельно от оценок
 	// пользователей (системная оценка библиотеки).
 	LibRate int `json:"lib_rate,omitempty"`
+
+	// Restricted — книга с ограниченным доступом: карточка видна, но
+	// скачивание разрешено только пользователям с соответствующим правом.
+	// Заполняется для книг, изъятых из публичного каталога (DEL=1 в INPX),
+	// у которых нет живой копии в библиотеке.
+	Restricted bool `json:"restricted,omitempty"`
 
 	// --- Поля для KindArchiveStart/End ---
 	ArchivePath string `json:"archive_path,omitempty"`

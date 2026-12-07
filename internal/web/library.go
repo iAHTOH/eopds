@@ -462,6 +462,9 @@ func (s *Server) handleLibraryBook(w http.ResponseWriter, r *http.Request) {
 	}
 	data := s.libData(r, "books")
 	data["Book"] = book
+	// Можно ли получить файл: для ограниченных книг шаблон показывает
+	// плашку вместо кнопок скачивания (проверка в обработчике — mayDownloadBook).
+	data["CanDownloadBook"] = mayDownloadBook(currentUser(r), book)
 	// Одноразовые сообщения после оценки/отзыва.
 	if k := takeFlash(w, r, "book", "ok"); k != "" {
 		data["FlashOK"] = s.tr(r)(k)
@@ -564,6 +567,13 @@ func (s *Server) handleBookDownload(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	// Ограниченный доступ: книга изъята из публичного каталога, файл
+	// выдаётся только по праву (модератор/админ или users.allow_adult).
+	if !mayDownloadBook(currentUser(r), book) {
+		s.denyRestrictedBooks(w, r)
+		return
+	}
+
 	fmtParam := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("fmt")))
 
 	// Штатно: скачивание кладёт книгу на полку пользователя (для будущей

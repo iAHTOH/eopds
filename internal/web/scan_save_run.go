@@ -72,6 +72,18 @@ func (s *Server) saveScanInputsFromRun(w http.ResponseWriter, r *http.Request, s
 		}
 	}
 
+	// Импорт изъятых книг (DEL=1 без живой копии). Как и INPX: пришёл —
+	// сохраняем, не пришёл — не трогаем.
+	if v, ok := r.PostForm["import_restricted"]; ok {
+		flag := "0"
+		if len(v) > 0 && strings.TrimSpace(v[0]) == "1" {
+			flag = "1"
+		}
+		if err := st.SetSetting(ctx, scanImportRestrictedKey, flag, uid); err != nil {
+			s.log.Warn("scan: save import_restricted", "err", err)
+		}
+	}
+
 	// Дублируем каталоги в config.json (единый источник при перезапуске).
 	s.mu.Lock()
 	s.cfg.ScanPaths = paths

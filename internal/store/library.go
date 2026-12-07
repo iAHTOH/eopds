@@ -39,9 +39,18 @@ type LibraryBook struct {
 	Annotation string
 	Path       string
 	Filename   string
-	Authors    []AuthorRef
-	Genres     []GenreRef
-	Series     []SeriesRef
+	// Restricted — доступ к файлу ограничен (книга изъята из публичного
+	// каталога). Карточка видна всем, скачивание — по праву пользователя.
+	Restricted bool
+	// Translator — имя переводчика (из <document-info> файла FB2).
+	Translator string
+	// TranslatorLoaded — переводчик уже вычитан из файла (в т.ч. если его
+	// нет: тогда Translator пуст). false означает "ещё не смотрели", и
+	// вызывающая сторона может заполнить поле при первом открытии книги.
+	TranslatorLoaded bool
+	Authors          []AuthorRef
+	Genres           []GenreRef
+	Series           []SeriesRef
 }
 
 // AlphabetItem — элемент алфавитного указателя (первый символ + количество).
@@ -398,13 +407,23 @@ func (s *DBStore) ListGenres(ctx context.Context, page, size int) ([]NamedItem, 
 func (s *DBStore) GetBook(ctx context.Context, id int64) (LibraryBook, error) {
 	var b LibraryBook
 	row := s.db.QueryRowContext(ctx,
-		"SELECT id, title, format, size_bytes, lang, docdate, annotation, path, filename FROM books WHERE id="+s.ph(1), id)
+		"SELECT id, title, format, size_bytes, lang, docdate, annotation, path, filename, restricted, translator "+
+			"FROM books WHERE id="+s.ph(1), id)
+	var restricted int
+	var translator sql.NullString
 	if err := row.Scan(&b.ID, &b.Title, &b.Format, &b.SizeBytes, &b.Lang,
-		&b.DocDate, &b.Annotation, &b.Path, &b.Filename); err != nil {
+		&b.DocDate, &b.Annotation, &b.Path, &b.Filename, &restricted, &translator); err != nil {
 		if err == sql.ErrNoRows {
 			return LibraryBook{}, ErrNotFound
 		}
 		return LibraryBook{}, err
+	}
+	b.Restricted = restricted != 0
+	// NULL в колонке - "ещё не читали файл"; пустая строка - прочитали,
+	// переводчика нет.
+	if translator.Valid {
+		b.Translator = translator.String
+		b.TranslatorLoaded = true
 	}
 	items := []LibraryBook{b}
 	if err := s.fillBookRelations(ctx, items); err != nil {
@@ -632,4 +651,17 @@ func (s *DBStore) LatestBooks(ctx context.Context, page, size int) (LibraryPage,
 	}
 	pages := int((total + int64(size) - 1) / int64(size))
 	return LibraryPage{Items: items, Total: total, Page: page, Size: size, Pages: pages}, nil
+}
+
+// SaveBookTranslator сохраняет имя переводчика, вычитанное из файла книги.
+//
+// Пустая строка - это ЗНАЧИМОЕ значение ("посмотрели, переводчика нет"), а не
+// "не заполнено": NULL в колонке означает "ещё не смотрели". Благодаря этому
+// книгу без переводчика не перечитывают повторно при каждом открытии.
+func (s *DBStore) SaveBookTranslator(ctx context.Context, id int64, translator string) error {
+	q := "UPDATE books SET translator = " + s.ph(1) + " WHERE id = " + s.ph(2)
+	if _, err := s.db.ExecContext(ctx, q, strings.TrimSpace(translator), id); err != nil {
+		return fmt.Errorf("store: save translator: %w", err)
+	}
+	return nil
 }

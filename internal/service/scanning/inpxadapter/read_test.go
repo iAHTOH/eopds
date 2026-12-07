@@ -151,3 +151,77 @@ func TestRunSkipsDeleted(t *testing.T) {
 		t.Fatalf("импортировано %d книг, want 2", len(books))
 	}
 }
+
+// TestRunImportsRestrictedWithoutLiveCopy — двухпроходный режим.
+//
+// Запись DEL=1 без живой копии (название + автор + размер) считается
+// изъятой из публичного каталога книгой: импортируется с Restricted=true.
+// Запись DEL=1, у которой есть живая копия с тем же размером файла, —
+// дубль, и не импортируется.
+func TestRunImportsRestrictedWithoutLiveCopy(t *testing.T) {
+	dir := t.TempDir()
+	f, err := os.Create(filepath.Join(dir, "lib.inpx"))
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	zw := zip.NewWriter(f)
+	w, _ := zw.Create("x.inp")
+	sep := string(rune(0x04))
+	// title, size, del
+	mk := func(title, size, del string) string {
+		return strings.Join([]string{
+			"Автор,И:", "sf:", title, "", "2", "42", size, "42", del,
+			"fb2", "2020-01-01", "ru", "4", "",
+		}, sep) + "\r\n"
+	}
+	lines := mk("Живая", "500", "0") + // живая книга
+		mk("Живая", "500", "1") + // её точный дубль -> пропустить
+		mk("Изъятая", "900", "1") + // изъятая, копии нет -> импорт с пометкой
+		mk("Другой перевод", "700", "1") // тот же автор, другой размер -> импорт
+	if _, err := io.WriteString(w, lines); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	_ = zw.Close()
+	_ = f.Close()
+
+	var books []meta.Record
+	res, err := Run(context.Background(), Options{
+		Root:             dir,
+		ImportRestricted: true,
+		Emit: func(r meta.Record) {
+			if r.Kind == meta.KindBook {
+				books = append(books, r)
+			}
+		},
+	})
+	if err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if res.BooksRestricted != 2 {
+		t.Fatalf("BooksRestricted = %d, want 2", res.BooksRestricted)
+	}
+	if res.BooksDeleted != 1 {
+		t.Fatalf("BooksDeleted = %d, want 1 (только точный дубль)", res.BooksDeleted)
+	}
+	if len(books) != 3 {
+		t.Fatalf("импортировано %d книг, want 3", len(books))
+	}
+	// BooksTotal на первом проходе считается один раз, не удваивается.
+	if res.BooksTotal != 4 {
+		t.Fatalf("BooksTotal = %d, want 4", res.BooksTotal)
+	}
+
+	byTitle := map[string]meta.Record{}
+	for _, b := range books {
+		byTitle[b.Title] = b
+	}
+	if _, ok := byTitle["Живая"]; !ok {
+		t.Error("живая книга должна быть импортирована")
+	}
+	if b, ok := byTitle["Изъятая"]; !ok || !b.Restricted {
+		t.Errorf("изъятая книга должна быть импортирована с Restricted=true, got %+v", b)
+	}
+	if b, ok := byTitle["Другой перевод"]; !ok || !b.Restricted {
+		t.Errorf("другой перевод должен остаться, got %+v", b)
+	}
+}

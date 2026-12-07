@@ -32,11 +32,16 @@ func (s *DBStore) BookCover(ctx context.Context, id int64) (Cover, error) {
 		return c, nil
 	}
 
-	// 2) Метаданные книги (путь/имя/формат).
+	// 2) Метаданные книги (путь/имя/формат) и признак «переводчик ещё не
+	// вычитан». Обложку запрашивают при показе карточки, а первым её грузит
+	// открытая пользователем книга. Это удобный момент, чтобы один раз
+	// разобрать <description> и заполнить переводчика: отдельного прохода
+	// по 700k файлов не нужно.
 	var path, filename, format string
+	var translator sql.NullString
 	err := s.db.QueryRowContext(ctx,
-		"SELECT path, filename, format FROM books WHERE id="+s.ph(1), id).
-		Scan(&path, &filename, &format)
+		"SELECT path, filename, format, translator FROM books WHERE id="+s.ph(1), id).
+		Scan(&path, &filename, &format, &translator)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return Cover{}, ErrNotFound
@@ -45,6 +50,13 @@ func (s *DBStore) BookCover(ctx context.Context, id int64) (Cover, error) {
 	}
 	if !strings.EqualFold(format, "fb2") {
 		return Cover{}, fb2.ErrNoCover
+	}
+
+	// Переводчик дочитывается ДО обложки: файл читается один раз, а ошибки
+	// извлечения обложки (у многих книг её просто нет) не должны мешать
+	// заполнению метаданных.
+	if !translator.Valid {
+		s.fillTranslator(ctx, id, path, filename)
 	}
 
 	data, ctype, err := s.extractCoverFromFile(path, filename)
@@ -58,15 +70,17 @@ func (s *DBStore) BookCover(ctx context.Context, id int64) (Cover, error) {
 	return c, nil
 }
 
-// extractCoverFromFile открывает книгу (файл или элемент ZIP) и извлекает обложку.
-func (s *DBStore) extractCoverFromFile(path, filename string) ([]byte, string, error) {
+// withBookFile открывает файл книги (на диске или элемент ZIP) и передаёт
+// поток в fn. Операция read переиспользует открытие: и обложка, и
+// переводчик извлекаются из одного и того же файла.
+func (s *DBStore) withBookFile(path, filename string, fn func(io.Reader) error) error {
 	full := filepath.Join(s.libRoot, filepath.FromSlash(path))
 
 	// Книга внутри ZIP: path оканчивается на .zip (или filename внутри архива).
 	if strings.HasSuffix(strings.ToLower(path), ".zip") {
 		zr, err := zip.OpenReader(full)
 		if err != nil {
-			return nil, "", fmt.Errorf("store: cover: open zip: %w", err)
+			return fmt.Errorf("store: open zip: %w", err)
 		}
 		defer zr.Close()
 		for _, f := range zr.File {
@@ -75,21 +89,60 @@ func (s *DBStore) extractCoverFromFile(path, filename string) ([]byte, string, e
 			}
 			rc, err := f.Open()
 			if err != nil {
-				return nil, "", fmt.Errorf("store: cover: zip entry: %w", err)
+				return fmt.Errorf("store: zip entry: %w", err)
 			}
 			defer rc.Close()
-			return decodeCover(rc)
+			return fn(rc)
 		}
-		return nil, "", fb2.ErrNoCover
+		return ErrNotFound
 	}
 
 	// Обычный файл: <root>/<path>/<filename>.
 	f, err := os.Open(filepath.Join(full, filepath.FromSlash(filename)))
 	if err != nil {
-		return nil, "", fmt.Errorf("store: cover: open file: %w", err)
+		return fmt.Errorf("store: open file: %w", err)
 	}
 	defer f.Close()
-	return decodeCover(f)
+	return fn(f)
+}
+
+// fillTranslator один раз читает метаданные файла и сохраняет переводчика.
+//
+// Вызывается при первом открытии книги (когда файл всё равно читается ради
+// обложки). Пустой результат тоже записывается: так книга, у которой
+// переводчика нет, не перечитывается при каждом показе.
+//
+// Любая ошибка чтения означает «не удалось»: поле оставляем NULL, чтобы
+// попробовать снова при следующем открытии.
+func (s *DBStore) fillTranslator(ctx context.Context, id int64, path, filename string) {
+	var translator string
+	err := s.withBookFile(path, filename, func(r io.Reader) error {
+		d, perr := fb2.Parse(r)
+		if perr != nil {
+			return perr
+		}
+		translator = d.Translator
+		return nil
+	})
+	if err != nil {
+		return // не смогли прочитать - попробуем при следующем открытии
+	}
+	_ = s.SaveBookTranslator(ctx, id, translator) // best-effort
+}
+
+// extractCoverFromFile открывает книгу (файл или элемент ZIP) и извлекает обложку.
+func (s *DBStore) extractCoverFromFile(path, filename string) ([]byte, string, error) {
+	var data []byte
+	var ctype string
+	err := s.withBookFile(path, filename, func(r io.Reader) error {
+		var derr error
+		data, ctype, derr = decodeCover(r)
+		return derr
+	})
+	if err != nil {
+		return nil, "", err
+	}
+	return data, ctype, nil
 }
 
 // decodeCover извлекает обложку из потока FB2.

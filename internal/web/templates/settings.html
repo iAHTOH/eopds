@@ -278,12 +278,23 @@
   <!-- Каталоги и переключатель INPX применяются при нажатии
        «Запустить сканирование» (отдельной кнопки сохранения нет). -->
   <label class="switch" title="{{T "scan.use_inpx_hint"}}">
-    <input type="checkbox" name="use_inpx" value="1"{{if .ScanUseINPX}} checked{{end}}>
+    <input type="checkbox" name="use_inpx" value="1" id="scan-use-inpx"{{if .ScanUseINPX}} checked{{end}}>
     <span class="switch-slider" aria-hidden="true"></span>
     <span class="switch-label">{{T "scan.use_inpx"}}</span>
   </label>
   <p class="small muted" style="margin:.4rem 0 0">{{T "scan.use_inpx_hint"}}</p>
   <p class="small muted" style="margin:.2rem 0 0">{{T "scan.use_inpx_save_hint"}}</p>
+
+  <!-- Импорт изъятых книг: записи DEL=1 без живой копии попадают в каталог
+       с пометкой «ограничено». Признак DEL есть только в INPX-индексе,
+       поэтому без него переключатель неактивен. -->
+  <label class="switch" id="scan-restricted-switch" title="{{T "scan.import_restricted_hint"}}">
+    <input type="checkbox" name="import_restricted" value="1" id="scan-import-restricted"{{if .ScanImportRestricted}} checked{{end}}>
+    <span class="switch-slider" aria-hidden="true"></span>
+    <span class="switch-label">{{T "scan.import_restricted"}}</span>
+  </label>
+  <p class="small muted" style="margin:.4rem 0 0">{{T "scan.import_restricted_hint"}}</p>
+  <p class="small muted" style="margin:.2rem 0 0">{{T "scan.import_restricted_off"}}</p>
 </form>
 </section>
 
@@ -397,7 +408,30 @@
         flag.value = cb.checked ? '1' : '0';
         runHidden.appendChild(flag);
       }
+      var rcb = document.getElementById('scan-import-restricted');
+      if (rcb) {
+        var rflag = document.createElement('input');
+        rflag.type = 'hidden';
+        rflag.name = 'import_restricted';
+        rflag.value = rcb.checked ? '1' : '0';
+        runHidden.appendChild(rflag);
+      }
     });
+  }
+
+  // Импорт изъятых книг имеет смысл только в режиме INPX: в файловом
+  // обходе признака DEL нет. Галочка при выключенном INPX недоступна.
+  var inpxCb = document.getElementById('scan-use-inpx');
+  var resCb = document.getElementById('scan-import-restricted');
+  var resWrap = document.getElementById('scan-restricted-switch');
+  function syncRestricted() {
+    if (!inpxCb || !resCb) return;
+    resCb.disabled = !inpxCb.checked;
+    if (resWrap) resWrap.classList.toggle('is-disabled', !inpxCb.checked);
+  }
+  if (inpxCb) {
+    inpxCb.addEventListener('change', syncRestricted);
+    syncRestricted();
   }
 
   // Опрос статуса фонового сканирования.

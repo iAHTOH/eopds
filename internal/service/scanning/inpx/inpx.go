@@ -362,6 +362,20 @@ func (r *Reader) closeCur() {
 	}
 }
 
+// Rewind возвращает чтение к началу индекса, чтобы пройти его повторно.
+//
+// Нужен для двухпроходного чтения: первый проход собирает ключи живых
+// книг, второй решает судьбу записей DEL=1 (копия это или изъятая книга).
+func (r *Reader) Rewind() {
+	if r.cur != nil {
+		_ = r.cur.Close()
+		r.cur = nil
+	}
+	r.br = nil
+	r.idx = 0
+	r.curName = ""
+}
+
 // Close освобождает ресурсы архива.
 func (r *Reader) Close() error {
 	if r.closed {

@@ -221,7 +221,18 @@ func TestScanSettingsINPXChecked(t *testing.T) {
 	if err := tmpl.ExecuteTemplate(&buf, "layout", data); err != nil {
 		t.Fatalf("execute: %v", err)
 	}
-	if !strings.Contains(buf.String(), `name="use_inpx" value="1" checked`) {
-		t.Fatalf("переключатель use_inpx не отмечен при включённой настройке")
+	// Атрибуты у input могут идти в любом порядке (мы добавляем id), поэтому
+	// проверяем сам элемент, а не точную подстроку с пробелом.
+	html := buf.String()
+	i := strings.Index(html, `name="use_inpx"`)
+	if i < 0 {
+		t.Fatalf("переключатель use_inpx не найден")
+	}
+	tag := html[i:]
+	if j := strings.IndexByte(tag, '>'); j > 0 {
+		tag = tag[:j]
+	}
+	if !strings.Contains(tag, "checked") {
+		t.Fatalf("переключатель use_inpx не отмечен при включённой настройке: %q", tag)
 	}
 }

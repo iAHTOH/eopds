@@ -12,10 +12,12 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	meta "github.com/iAHTOH/eopds/internal/media/metadata"
 	"github.com/iAHTOH/eopds/internal/platform/logx"
+	"github.com/iAHTOH/eopds/internal/service/scanning/dedup"
 	"github.com/iAHTOH/eopds/internal/service/scanning/inpx"
 )
 
@@ -28,15 +30,23 @@ type Options struct {
 	// OnArchive вызывается после обработки каждого INPX-файла
 	// (можно использовать для сохранения отпечатка архива).
 	OnArchive func(archiveRel string, size, mtime int64)
+	// ImportRestricted — импортировать книги с DEL=1, у которых нет живой
+	// копии (изъятые из публичного каталога). Такие записи помечаются как
+	// ограниченные: карточка видна, скачивание - по праву пользователя.
+	//
+	// Точные копии (совпадают название, авторы и размер файла) не
+	// импортируются никогда, даже при включённом флаге.
+	ImportRestricted bool
 }
 
 // Result — итог чтения индексов.
 type Result struct {
-	Archives     int64
-	BooksTotal   int64
-	BooksDone    int64
-	BooksDeleted int64 // пропущено как удалённые в индексе (DEL=1)
-	Errors       int64
+	Archives        int64
+	BooksTotal      int64
+	BooksDone       int64
+	BooksDeleted    int64 // пропущено как удалённые в индексе (DEL=1)
+	BooksRestricted int64 // импортировано как ограниченные (DEL=1 без копии)
+	Errors          int64
 }
 
 // Run находит все .inpx-файлы под Root и читает их по очереди.
@@ -98,7 +108,33 @@ func readOne(ctx context.Context, abs string, opts Options, log *logx.Logger, re
 	// архивы ищутся рядом с INPX.
 	dataDir := detectDataDir(filepath.Dir(abs), relDir)
 
+	// Первый проход: собираем ключи живых книг, чтобы на втором понять,
+	// есть ли у записи DEL=1 живая копия в этом же индексе.
+	var live []string
+	if opts.ImportRestricted {
+		for {
+			if ctx.Err() != nil {
+				return nil
+			}
+			e, perr := r.Next()
+			if perr != nil {
+				if errors.Is(perr, io.EOF) {
+					break
+				}
+				res.Errors++
+				continue
+			}
+			res.BooksTotal++
+			if !e.Deleted {
+				live = append(live, dedup.Key(e.Title, e.Authors, e.Size))
+			}
+		}
+		sort.Strings(live)
+		r.Rewind()
+	}
+
 	res.Archives++
+	// Второй проход (или единственный, если ограниченные не импортируем).
 	for {
 		if ctx.Err() != nil {
 			return nil
@@ -112,15 +148,36 @@ func readOne(ctx context.Context, abs string, opts Options, log *logx.Logger, re
 			res.Errors++
 			continue
 		}
-		res.BooksTotal++
+		if !opts.ImportRestricted {
+			res.BooksTotal++
+		}
 		b := Adapt(e, relDir, relName, dataDir)
-		// Удалённые книги (DEL=1) пропускаем: в индексе Flibusta их ~16%
-		// (114k из 713k), импортировать их — значит наполнять каталог
-		// записями, которых нет в библиотеке.
+
+		// Удалённые книги (DEL=1). В индексе Flibusta их ~16% (114k из 713k).
+		//
+		// Почти все они - не дубли, а другие версии книг: по названию и
+		// автору с чем-то живым совпадают ~90 тысяч записей, но по размеру
+		// файла - лишь 157. Поэтому копию определяем по названию + авторам +
+		// размеру, а всё остальное (изъятое из публичного каталога, обычно
+		// по жалобам правообладателей) импортируем с пометкой "ограничено".
 		if b.Deleted {
-			res.BooksDeleted++
+			if !opts.ImportRestricted {
+				res.BooksDeleted++
+				continue
+			}
+			k := dedup.Key(e.Title, e.Authors, e.Size)
+			if hasKey(live, k) {
+				res.BooksDeleted++
+				continue
+			}
+			rec := b.Record()
+			rec.Restricted = true
+			opts.Emit(rec)
+			res.BooksDone++
+			res.BooksRestricted++
 			continue
 		}
+
 		if b.Filename == "" || b.Format == "" {
 			res.Errors++
 			continue
@@ -176,4 +233,10 @@ func HasINPX(root string) bool {
 		return nil
 	})
 	return found
+}
+
+// hasKey проверяет наличие ключа в отсортированном срезе.
+func hasKey(sorted []string, k string) bool {
+	i := sort.SearchStrings(sorted, k)
+	return i < len(sorted) && sorted[i] == k
 }

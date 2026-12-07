@@ -10,13 +10,20 @@
       </td>
       <td style="vertical-align:top;padding-left:20px;">
         {{if .Book.Authors}}<p><b>{{T "lib.field_authors"}}:</b> {{range $i, $a := .Book.Authors}}{{if $i}}, {{end}}<a href="/library/books?author={{$a.ID}}">{{$a.Name}}</a>{{end}}</p>{{end}}
+        {{if .Book.Translator}}<p><b>{{T "lib.field_translator"}}:</b> {{.Book.Translator}}</p>{{end}}
         {{if .Book.Genres}}<p><b>{{T "lib.field_genres"}}:</b> {{range $i, $g := .Book.Genres}}{{if $i}}, {{end}}<a href="/library/books?genre={{$g.ID}}">{{$g.Code}}</a>{{end}}</p>{{end}}
         {{if .Book.Series}}<p><b>{{T "lib.field_series"}}:</b> {{range $i, $s := .Book.Series}}{{if $i}}, {{end}}<a href="/library/books?series={{$s.ID}}">{{$s.Title}}</a>{{if $s.Seq}} #{{$s.Seq}}{{end}}{{end}}</p>{{end}}
         {{if .Book.DocDate}}<p><b>{{T "lib.field_date"}}:</b> {{.Book.DocDate}}</p>{{end}}
         {{if .Book.Lang}}<p><b>{{T "lib.field_lang"}}:</b> {{.Book.Lang}}</p>{{end}}
         <p><b>{{T "lib.field_size"}}:</b> {{kb .Book.SizeBytes}} {{T "lib.kb"}}</p>
-        {{/* Скачивание и чтение доступны только авторизованным пользователям. */}}
-        {{if .User}}
+        {{/* Скачивание и чтение доступны только авторизованным пользователям.
+             Ограниченные книги (изъятые из публичного каталога) видны всем,
+             но файл получают лишь те, кому разрешено: .CanDownloadBook
+             вычисляется сервером по тем же правилам, что и проверка в
+             обработчиках скачивания. */}}
+        {{if and .User (not .CanDownloadBook)}}
+        <p class="download-hint"><span class="badge badge-moderator">{{T "lib.restricted_badge"}}</span> {{T "lib.restricted_hint"}}</p>
+        {{else if .User}}
         <p class="download-row">
           <b>{{T "lib.download"}}:</b>
           <a class="dl-link" href="/library/book/{{.Book.ID}}/download?fmt={{.Book.Format}}">{{.Book.Format}}</a>

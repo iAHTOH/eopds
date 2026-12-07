@@ -32,6 +32,7 @@ type result struct {
 	genres     []string
 	authors    []string
 	series     *meta.Series
+	translator string
 }
 
 // Parse читает FB2 из r и возвращает метаданные.
@@ -56,6 +57,13 @@ func Parse(r io.Reader) (meta.BookData, error) {
 	// Промежуточные накопители для текущего автора.
 	var curAuthorFirst, curAuthorLast, curAuthorMiddle string
 	inAuthor := false
+
+	// Переводчик: <document-info><translator><first-name>…<last-name>.
+	// Стоит в <description> — его парсер проходит ДО раннего выхода по
+	// закрытии <description> (тело книги не читается), поэтому отдельного
+	// прохода по файлу не требуется.
+	var curTrFirst, curTrLast, curTrMiddle string
+	inTranslator := false
 
 	// Флаг: находимся внутри <annotation> (учитывая вложенные <p>/<emphasis>).
 	inAnnotation := false
@@ -97,6 +105,10 @@ func Parse(r io.Reader) (meta.BookData, error) {
 				if inAnnotation {
 					res.annotation = joinText(res.annotation, "")
 				}
+			case "translator":
+				// Переводчик бывает только в document-info (в title-info его нет).
+				inTranslator = true
+				curTrFirst, curTrLast, curTrMiddle = "", "", ""
 			case "author":
 				// Автор встречается и в title-info, и в document-info.
 				// Берём только из title-info, т.е. когда в стеке есть title-info.
@@ -173,15 +185,24 @@ func Parse(r io.Reader) (meta.BookData, error) {
 					res.genres = append(res.genres, text)
 				}
 			case "first-name":
-				if inAuthor {
+				switch {
+				case inTranslator:
+					curTrFirst = text
+				case inAuthor:
 					curAuthorFirst = text
 				}
 			case "last-name":
-				if inAuthor {
+				switch {
+				case inTranslator:
+					curTrLast = text
+				case inAuthor:
 					curAuthorLast = text
 				}
 			case "middle-name":
-				if inAuthor {
+				switch {
+				case inTranslator:
+					curTrMiddle = text
+				case inAuthor:
 					curAuthorMiddle = text
 				}
 			}
@@ -189,6 +210,13 @@ func Parse(r io.Reader) (meta.BookData, error) {
 			name := strings.ToLower(t.Name.Local)
 			if name == "annotation" && inAnnotation {
 				inAnnotation = false
+			}
+			if name == "translator" && inTranslator {
+				inTranslator = false
+				// «Имя Фамилия» — как принято для авторов (buildAuthorName).
+				if full := buildAuthorName(curTrFirst, curTrLast, curTrMiddle); full != "" {
+					res.translator = full
+				}
 			}
 			if name == "author" && inAuthor {
 				inAuthor = false
@@ -228,6 +256,7 @@ func Parse(r io.Reader) (meta.BookData, error) {
 		Genres:     dedup(res.genres),
 		Authors:    res.authors,
 		Series:     res.series,
+		Translator: res.translator,
 	}, nil
 }
 

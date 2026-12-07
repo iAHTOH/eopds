@@ -49,6 +49,11 @@ type Options struct {
 	// Если под Root не найдено .inpx, автоматически выполняется обычный обход
 	// файловой системы (scan не завершается пустым результатом).
 	UseINPX bool
+
+	// ImportRestricted — при чтении INPX импортировать изъятые из публичного
+	// каталога книги (DEL=1), у которых нет живой копии. Такие книги
+	// помечаются как ограниченные. Действует только вместе с UseINPX.
+	ImportRestricted bool
 }
 
 // Progress — снимок прогресса сканирования (для отображения в UI).
@@ -336,8 +341,9 @@ func Run(ctx context.Context, st store.Store, opts Options) (Result, error) {
 			if opts.UseINPX {
 				// Режим «INPX, если он есть»: индексы ищутся под корнем.
 				inpxRes, _ = inpxadapter.Run(ctx, inpxadapter.Options{
-					Root:   root,
-					Logger: opts.Logger,
+					Root:             root,
+					Logger:           opts.Logger,
+					ImportRestricted: opts.ImportRestricted,
 					Emit: func(rec meta.Record) {
 						em.Write(rec)
 					},
@@ -419,6 +425,9 @@ func ingestFromRecord(rec meta.Record) store.IngestBook {
 		SeriesTitle: seriesTitle,
 		SeriesIndex: seriesIndex,
 		LibRate:     rec.LibRate,
+		// Книги, изъятые из публичного каталога (DEL=1 в INPX без живой
+		// копии): карточка видна, скачивание - по праву пользователя.
+		Restricted: rec.Restricted,
 	}
 }
 

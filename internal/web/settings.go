@@ -22,6 +22,10 @@ const scanLastKey = "scan.last"
 // (значение "1" — включено).
 const scanUseINPXKey = "scan.use_inpx"
 
+// scanImportRestrictedKey — ключ настройки «импортировать изъятые книги»
+// (записи DEL=1 без живой копии). Значение "1" — включено.
+const scanImportRestrictedKey = "scan.import_restricted"
+
 // loadScanUseINPX возвращает настройку «использовать INPX» (по умолчанию выкл).
 func loadScanUseINPX(ctx context.Context, st store.Store) bool {
 	raw, err := st.GetSetting(ctx, scanUseINPXKey)
@@ -29,6 +33,20 @@ func loadScanUseINPX(ctx context.Context, st store.Store) bool {
 		return false
 	}
 	return strings.TrimSpace(raw) == "1"
+}
+
+// loadScanImportRestricted возвращает настройку «импортировать изъятые книги».
+//
+// По умолчанию включена (значение в миграции 0004): такие книги попадают в
+// каталог с пометкой «ограничено», файлы для них уже лежат в ZIP-архивах.
+// Настройка имеет смысл только при чтении INPX — в файловом обходе признака
+// DEL нет вовсе.
+func loadScanImportRestricted(ctx context.Context, st store.Store) bool {
+	raw, err := st.GetSetting(ctx, scanImportRestrictedKey)
+	if err != nil {
+		return true // настройка ещё не создана — действует значение по умолчанию
+	}
+	return strings.TrimSpace(raw) != "0"
 }
 
 // ScanSummary — сохранённый итог последнего сканирования (для дашборда).
@@ -136,6 +154,15 @@ func (s *Server) handleSaveScanPaths(w http.ResponseWriter, r *http.Request) {
 		s.log.Warn("settings: save scan use_inpx", "err", err)
 	}
 
+	// Переключатель «импортировать изъятые книги» (действует только при INPX).
+	importRestricted := "0"
+	if r.PostFormValue("import_restricted") == "1" {
+		importRestricted = "1"
+	}
+	if err := st.SetSetting(r.Context(), scanImportRestrictedKey, importRestricted, uid); err != nil {
+		s.log.Warn("settings: save scan import_restricted", "err", err)
+	}
+
 	// Дублируем в config.json — единый источник настроек для перезапуска.
 	s.mu.Lock()
 	s.cfg.ScanPaths = paths
@@ -230,6 +257,8 @@ func (s *Server) settingsData(r *http.Request, data map[string]any) {
 		}
 		data["ScanPaths"] = paths
 		data["ScanUseINPX"] = loadScanUseINPX(ctx, st)
+		// Импорт изъятых книг: галочка активна только при включённом INPX.
+		data["ScanImportRestricted"] = loadScanImportRestricted(ctx, st)
 		// Код ошибки действия со сканированием (?scan_err=) — для плашки.
 		if e := r.URL.Query().Get("scan_err"); e != "" {
 			data["ScanErr"] = e

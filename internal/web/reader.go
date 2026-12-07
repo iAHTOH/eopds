@@ -31,6 +31,13 @@ func (s *Server) handleBookRead(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	// Ограниченный доступ: онлайн-чтение — та же выдача файла, поэтому
+	// подчиняется тому же правилу, что и скачивание.
+	if !mayDownloadBook(currentUser(r), book) {
+		s.denyRestrictedBooks(w, r)
+		return
+	}
+
 	// Читалка поддерживает только FB2 (для прочих форматов — скачивание).
 	if !strings.EqualFold(book.Format, "fb2") {
 		http.Redirect(w, r, "/library/book/"+strconv.FormatInt(id, 10), http.StatusSeeOther)
@@ -70,6 +77,17 @@ func (s *Server) handleBookHTML(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := atoi64(r.PathValue("id"))
+	// HTML-фрагмент раскрывает текст книги целиком, поэтому правило доступа
+	// то же, что для скачивания и читалки.
+	book, err := st.GetBook(r.Context(), id)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	if !mayDownloadBook(currentUser(r), book) {
+		s.denyRestrictedBooks(w, r)
+		return
+	}
 	src, err := st.BookFile(r.Context(), id)
 	if err != nil {
 		http.NotFound(w, r)

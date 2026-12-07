@@ -187,6 +187,9 @@ func (s *Server) runScanBg(roots []string, uid int64, fullRescan, useINPX bool) 
 		Logger:     logx.New(logx.LevelInfo),
 		FullRescan: fullRescan,
 		UseINPX:    useINPX,
+		// Изъятые книги (DEL=1 без живой копии) импортируем только при INPX:
+		// в файловом обходе признак DEL отсутствует.
+		ImportRestricted: useINPX && loadScanImportRestricted(ctx, st),
 		OnProgress: func(p scansvc.Progress) {
 			s.scan.setProgress(p)
 		},

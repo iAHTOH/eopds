@@ -27,6 +27,9 @@ type IngestBook struct {
 	// LibRate — рейтинг библиотеки из INPX в шкале 0..10 (0 — нет оценки).
 	// Сохраняется системной оценкой в book_ratings, отдельно от пользователей.
 	LibRate int
+	// Restricted — книга с ограниченным доступом: карточка видна, скачивание
+	// только при праве пользователя (users.allow_adult, в UI - "Ограничено").
+	Restricted bool
 }
 
 // IngestResult — что произошло при импорте книги.
@@ -151,22 +154,25 @@ func (s *DBStore) upsertBook(ctx context.Context, tx *sql.Tx, catalogID int64, b
 	case err == nil:
 		updQ := fmt.Sprintf(
 			"UPDATE books SET title = %s, search_title = %s, format = %s, size_bytes = %s, "+
-				"annotation = %s, docdate = %s, lang = %s, lang_code = %s, updated_at = CURRENT_TIMESTAMP "+
+				"annotation = %s, docdate = %s, lang = %s, lang_code = %s, restricted = %s, "+
+				"updated_at = CURRENT_TIMESTAMP "+
 				"WHERE id = %s",
-			s.ph(1), s.ph(2), s.ph(3), s.ph(4), s.ph(5), s.ph(6), s.ph(7), s.ph(8), s.ph(9))
+			s.ph(1), s.ph(2), s.ph(3), s.ph(4), s.ph(5), s.ph(6), s.ph(7), s.ph(8), s.ph(9), s.ph(10))
 		if _, err := tx.ExecContext(ctx, updQ, title, searchTitle, b.Format, b.Size,
-			b.Annotation, b.DocDate, b.Lang, langCodeOf(searchTitle), existingID); err != nil {
+			b.Annotation, b.DocDate, b.Lang, langCodeOf(searchTitle), restrictedFlag(b.Restricted), existingID); err != nil {
 			return 0, false, fmt.Errorf("store: update book: %w", err)
 		}
 		return existingID, false, nil
 	case errors.Is(err, sql.ErrNoRows):
 		insQ := fmt.Sprintf(
 			"INSERT INTO books (catalog_id, filename, path, format, size_bytes, title, search_title, "+
-				"annotation, docdate, lang, lang_code) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
-			s.ph(1), s.ph(2), s.ph(3), s.ph(4), s.ph(5), s.ph(6), s.ph(7), s.ph(8), s.ph(9), s.ph(10), s.ph(11))
+				"annotation, docdate, lang, lang_code, restricted) "+
+				"VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
+			s.ph(1), s.ph(2), s.ph(3), s.ph(4), s.ph(5), s.ph(6), s.ph(7), s.ph(8), s.ph(9), s.ph(10), s.ph(11), s.ph(12))
 		var id int64
 		if err := tx.QueryRowContext(ctx, insQ, catalogID, b.Filename, path, b.Format, b.Size,
-			title, searchTitle, b.Annotation, b.DocDate, b.Lang, langCodeOf(searchTitle)).Scan(&id); err != nil {
+			title, searchTitle, b.Annotation, b.DocDate, b.Lang, langCodeOf(searchTitle),
+			restrictedFlag(b.Restricted)).Scan(&id); err != nil {
 			return 0, false, fmt.Errorf("store: insert book: %w", err)
 		}
 		return id, true, nil
@@ -316,4 +322,13 @@ func (s *DBStore) PruneCatalogs(ctx context.Context) (int64, error) {
 		}
 	}
 	return total, nil
+}
+
+// restrictedFlag переводит флаг ограниченного доступа в значение колонки
+// books.restricted (smallint: 0 - обычная книга, 1 - доступ ограничен).
+func restrictedFlag(v bool) int {
+	if v {
+		return 1
+	}
+	return 0
 }

@@ -3,6 +3,8 @@
 **Self-hosted OPDS book library, single Go binary.**
 _Русская версия: [README_RUS.md](README_RUS.md)._
 
+![eopds main page](docs/img/main-page.jpg)
+
 eopds serves your personal e-book collection: it scans the library, provides a
 web UI for browsing and reading, an admin panel, and an OPDS catalog for
 e-readers (Moon+, FBReader, KOReader, PocketBook, Aldiko …).
@@ -18,15 +20,51 @@ e-readers (Moon+, FBReader, KOReader, PocketBook, Aldiko …).
 ## Features
 
 - **Scanner**: parallel traversal, FB2 + ZIP archives, incremental scans.
+  Can also read an **INPX** index — see [the section below](#inpx-index-faster-but-different).
 - **Catalog**: catalogs/folders, authors, series, genres, search, new arrivals.
 - **Reader**: built-in FB2 reader with saved position; on-the-fly **FB2 → EPUB**
   (EPUB 2/3, kepub) for downloads.
+- **Translator**: shown on the book page when the FB2 file carries one.
+- **Restricted access**: books removed from the public catalogue stay visible,
+  but only users granted the right can download them.
 - **Community**: bookshelf, ratings & reviews, popular books, direct messages,
   system event log.
 - **Notifications**: SMTP setup & MX checks, unread-DM e-mail, new-arrivals digest.
 - **Admin**: dashboard & stats, scan control, user management, roles
   (`admin` / `moderator` / `reader`), library cleanup.
 - **Self-update**: release check, binary replacement and Docker OTA.
+
+## INPX index: faster, but different
+
+If your folders already contain an `.inpx` index (public collections such as
+Flibusta are shipped that way), the scanner can take metadata straight from it.
+That is orders of magnitude faster than unpacking every ZIP.
+
+But the difference is not only speed. **The set of books and how they look also
+differ**, and this is a deliberate trade-off rather than an omission:
+
+- **Number of books.** The index has rows flagged `DEL=1` — books removed from
+  the library catalogue (about 16%, roughly 114k out of 713k rows). When walking
+  files, such books are found and imported like any other: the files themselves
+  carry no deletion flag. With the index they are skipped by default. The
+  **"Import removed books"** switch brings them back with a *Restricted* badge;
+  exact duplicates of books already present are still not imported twice.
+- **How books look.** The index has neither annotations nor covers. Cards built
+  from an INPX scan look barer: the annotation and the cover appear once the
+  book is opened for the first time — at that point the file is read anyway.
+  Search suggestions carry no annotation either.
+
+In short: enable INPX for large collections where walking files takes hours.
+For a small library, regular file walking gives more complete book cards.
+
+## Restricted access
+
+Books marked *Restricted* are those removed from the public catalogue (in the
+index that is `DEL=1` without a live copy). Such a book is visible to everyone:
+title, authors, series, cover. But downloading and in-browser reading are
+allowed only to users granted the right in their profile (administrators and
+moderators always have it). With the import of removed books disabled, no such
+records appear in the catalogue at all.
 
 ## Quick start (Docker Compose)
 
