@@ -32,16 +32,17 @@ func (s *DBStore) BookCover(ctx context.Context, id int64) (Cover, error) {
 		return c, nil
 	}
 
-	// 2) Метаданные книги (путь/имя/формат) и признак «переводчик ещё не
-	// вычитан». Обложку запрашивают при показе карточки, а первым её грузит
-	// открытая пользователем книга. Это удобный момент, чтобы один раз
-	// разобрать <description> и заполнить переводчика: отдельного прохода
-	// по 700k файлов не нужно.
+	// 2) Метаданные книги (путь/имя/формат) и признаки «переводчик/аннотация
+	// ещё не вычитаны». Обложку запрашивают при показе карточки, а первым её
+	// грузит открытая пользователем книга. Это удобный момент, чтобы ОДИН раз
+	// разобрать <description> и заполнить и переводчика, и аннотацию:
+	// отдельного прохода по 700k файлов не нужно.
 	var path, filename, format string
 	var translator sql.NullString
+	var annLoaded sql.NullInt64
 	err := s.db.QueryRowContext(ctx,
-		"SELECT path, filename, format, translator FROM books WHERE id="+s.ph(1), id).
-		Scan(&path, &filename, &format, &translator)
+		"SELECT path, filename, format, translator, annotation_loaded FROM books WHERE id="+s.ph(1), id).
+		Scan(&path, &filename, &format, &translator, &annLoaded)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return Cover{}, ErrNotFound
@@ -52,14 +53,17 @@ func (s *DBStore) BookCover(ctx context.Context, id int64) (Cover, error) {
 		return Cover{}, fb2.ErrNoCover
 	}
 
-	// Переводчик дочитывается ДО обложки: файл читается один раз, а ошибки
+	// Метки дочитываются ДО обложки: файл читается один раз, а ошибки
 	// извлечения обложки (у многих книг её просто нет) не должны мешать
 	// заполнению метаданных.
-	if !translator.Valid {
-		s.fillTranslator(ctx, id, path, filename)
+	needTranslator := !translator.Valid
+	needAnnotation := !annLoaded.Valid || annLoaded.Int64 == 0
+	meta := bookMeta{loaded: true}
+	if needTranslator || needAnnotation {
+		meta = s.fillBookMeta(ctx, id, path, filename, needTranslator, needAnnotation)
 	}
 
-	data, ctype, err := s.extractCoverFromFile(path, filename)
+	data, ctype, err := s.extractCoverWith(path, filename, meta)
 	if err != nil {
 		return Cover{}, err
 	}
@@ -106,28 +110,72 @@ func (s *DBStore) withBookFile(path, filename string, fn func(io.Reader) error) 
 	return fn(f)
 }
 
-// fillTranslator один раз читает метаданные файла и сохраняет переводчика.
+// bookMeta — результат одного разбора файла FB2: метки и (если запрашивали)
+// обложка. loaded=false означает, что разбор не удался (файл не прочитан),
+// и сохранять в БД нечего: попробуем при следующем открытии книги.
+type bookMeta struct {
+	loaded     bool
+	translator string
+	annotation string
+	// coverValid — обложка извлечена в этом же проходе.
+	coverValid bool
+	coverData  []byte
+	coverType  string
+}
+
+// fillBookMeta один раз читает файл книги, достаёт переводчика и аннотацию
+// и сохраняет их одним UPDATE.
 //
 // Вызывается при первом открытии книги (когда файл всё равно читается ради
-// обложки). Пустой результат тоже записывается: так книга, у которой
-// переводчика нет, не перечитывается при каждом показе.
+// обложки). Пустые значения тоже сохраняются: так книга, у которой нет
+// переводчика или аннотации, не перечитывается при каждом показе. Если
+// снаружи нужна только часть полей (например, аннотация уже была), лишние
+// не перезаписываются.
 //
-// Любая ошибка чтения означает «не удалось»: поле оставляем NULL, чтобы
-// попробовать снова при следующем открытии.
-func (s *DBStore) fillTranslator(ctx context.Context, id int64, path, filename string) {
-	var translator string
+// Любая ошибка чтения означает «не удалось»: поля оставляем как были
+// (translator/annotation_loaded = NULL), чтобы попробовать снова.
+func (s *DBStore) fillBookMeta(ctx context.Context, id int64, path, filename string,
+	needTranslator, needAnnotation bool) bookMeta {
+	m := bookMeta{}
 	err := s.withBookFile(path, filename, func(r io.Reader) error {
 		d, perr := fb2.Parse(r)
 		if perr != nil {
 			return perr
 		}
-		translator = d.Translator
+		m = bookMeta{loaded: true, translator: d.Translator, annotation: d.Annotation}
 		return nil
 	})
 	if err != nil {
-		return // не смогли прочитать - попробуем при следующем открытии
+		return bookMeta{} // не смогли прочитать - попробуем при следующем открытии
 	}
-	_ = s.SaveBookTranslator(ctx, id, translator) // best-effort
+
+	// Сохраняем то, что запрашивали. Один UPDATE на оба поля не подходит,
+	// когда нужно дозаполнить только одно: перезапись неучитанного поля
+	// стёрла бы уже существующие данные (например, аннотацию файлового скана).
+	switch {
+	case needTranslator && needAnnotation:
+		if err := s.SaveBookMeta(ctx, id, m.translator, m.annotation); err != nil {
+			return m
+		}
+	case needTranslator:
+		_ = s.SaveBookTranslator(ctx, id, m.translator) // best-effort
+	case needAnnotation:
+		_ = s.SaveBookAnnotation(ctx, id, m.annotation) // best-effort
+	}
+	return m
+}
+
+// extractCoverWith извлекает обложку из файла книги.
+//
+// Файл открывается повторно: первый проход (fillBookMeta) разобрал
+// <description> и вернул поток закрытым, поэтому переиспользовать его нельзя.
+// Второй разбор нужен только тем книгам, у которых нет обложки в файловом
+// кэше, а такие книги читаются один раз при первом показе карточки.
+func (s *DBStore) extractCoverWith(path, filename string, m bookMeta) ([]byte, string, error) {
+	if m.coverValid {
+		return m.coverData, m.coverType, nil
+	}
+	return s.extractCoverFromFile(path, filename)
 }
 
 // extractCoverFromFile открывает книгу (файл или элемент ZIP) и извлекает обложку.

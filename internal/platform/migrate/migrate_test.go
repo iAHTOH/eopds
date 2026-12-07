@@ -72,8 +72,8 @@ func TestApplySQLite(t *testing.T) {
 	if err != nil {
 		t.Fatalf("current version: %v", err)
 	}
-	if v != 5 {
-		t.Errorf("schema_version = %d, want 5", v)
+	if v != 6 {
+		t.Errorf("schema_version = %d, want 6", v)
 	}
 
 	// Колонка подтверждения адреса появилась в миграции 9.
@@ -85,6 +85,33 @@ func TestApplySQLite(t *testing.T) {
 	if err := db.QueryRowContext(ctx,
 		`SELECT email_verified_at FROM users WHERE username = 'colcheck'`).Scan(&verified); err != nil {
 		t.Errorf("users.email_verified_at: %v", err)
+	}
+
+	// Колонки миграций 4-6: признак ограниченного доступа (restricted),
+	// переводчик (translator) и флаг «аннотация вычитана из файла»
+	// (annotation_loaded). У новой строки первые две должны быть пустыми
+	// значениями по умолчанию, флаг - NULL («файл ещё не читали»).
+	if _, err := db.ExecContext(ctx,
+		`INSERT INTO catalogs (id, name, path) VALUES (1, 'root', '/c')`); err != nil {
+		t.Fatalf("insert catalog: %v", err)
+	}
+	if _, err := db.ExecContext(ctx,
+		`INSERT INTO books (id, catalog_id, filename, path, title) VALUES (1, 1, 'a.fb2', '/c/a.fb2', 'A')`); err != nil {
+		t.Fatalf("insert book: %v", err)
+	}
+	var restricted any
+	var translator, annotationLoaded any
+	if err := db.QueryRowContext(ctx,
+		`SELECT restricted, translator, annotation_loaded FROM books WHERE id = 1`).
+		Scan(&restricted, &translator, &annotationLoaded); err != nil {
+		t.Fatalf("books: новые колонки недоступны: %v", err)
+	}
+	if restricted != int64(0) && restricted != "0" {
+		t.Errorf("books.restricted по умолчанию = %v, ожидалось 0", restricted)
+	}
+	if translator != nil || annotationLoaded != nil {
+		t.Errorf("translator/annotation_loaded у новой книги должны быть NULL, получено %v/%v",
+			translator, annotationLoaded)
 	}
 
 	// Ограничение «ровно один root».

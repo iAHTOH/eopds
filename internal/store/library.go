@@ -48,6 +48,11 @@ type LibraryBook struct {
 	// нет: тогда Translator пуст). false означает "ещё не смотрели", и
 	// вызывающая сторона может заполнить поле при первом открытии книги.
 	TranslatorLoaded bool
+	// AnnotationLoaded — аннотация уже вычитана из файла (в т.ч. если её нет:
+	// тогда Annotation пуст). false — "ещё не смотрели". Нужен потому, что
+	// пустая аннотация — законное значение: у книг из INPX-скана её нет,
+	// и по пустой строке нельзя отличить "нет аннотации" от "не читали".
+	AnnotationLoaded bool
 	Authors          []AuthorRef
 	Genres           []GenreRef
 	Series           []SeriesRef
@@ -407,12 +412,14 @@ func (s *DBStore) ListGenres(ctx context.Context, page, size int) ([]NamedItem, 
 func (s *DBStore) GetBook(ctx context.Context, id int64) (LibraryBook, error) {
 	var b LibraryBook
 	row := s.db.QueryRowContext(ctx,
-		"SELECT id, title, format, size_bytes, lang, docdate, annotation, path, filename, restricted, translator "+
-			"FROM books WHERE id="+s.ph(1), id)
+		"SELECT id, title, format, size_bytes, lang, docdate, annotation, path, filename, "+
+			"restricted, translator, annotation_loaded FROM books WHERE id="+s.ph(1), id)
 	var restricted int
 	var translator sql.NullString
+	var annotationLoaded sql.NullInt64
 	if err := row.Scan(&b.ID, &b.Title, &b.Format, &b.SizeBytes, &b.Lang,
-		&b.DocDate, &b.Annotation, &b.Path, &b.Filename, &restricted, &translator); err != nil {
+		&b.DocDate, &b.Annotation, &b.Path, &b.Filename, &restricted, &translator,
+		&annotationLoaded); err != nil {
 		if err == sql.ErrNoRows {
 			return LibraryBook{}, ErrNotFound
 		}
@@ -425,6 +432,8 @@ func (s *DBStore) GetBook(ctx context.Context, id int64) (LibraryBook, error) {
 		b.Translator = translator.String
 		b.TranslatorLoaded = true
 	}
+	// NULL - "аннотацию ещё не читали", 1 - "читали" (она может быть пустой).
+	b.AnnotationLoaded = annotationLoaded.Valid && annotationLoaded.Int64 != 0
 	items := []LibraryBook{b}
 	if err := s.fillBookRelations(ctx, items); err != nil {
 		return LibraryBook{}, err
@@ -662,6 +671,39 @@ func (s *DBStore) SaveBookTranslator(ctx context.Context, id int64, translator s
 	q := "UPDATE books SET translator = " + s.ph(1) + " WHERE id = " + s.ph(2)
 	if _, err := s.db.ExecContext(ctx, q, strings.TrimSpace(translator), id); err != nil {
 		return fmt.Errorf("store: save translator: %w", err)
+	}
+	return nil
+}
+
+// SaveBookAnnotation сохраняет аннотацию, вычитанную из файла книги, и
+// выставляет флаг annotation_loaded = 1.
+//
+// Пустая строка значима ("посмотрели, аннотации нет"): именно флаг отличает
+// её от "аннотацию ещё не читали" (NULL), иначе книгу без аннотации
+// перечитывали бы при каждом показе карточки.
+func (s *DBStore) SaveBookAnnotation(ctx context.Context, id int64, annotation string) error {
+	q := "UPDATE books SET annotation = " + s.ph(1) +
+		", annotation_loaded = 1 WHERE id = " + s.ph(2)
+	if _, err := s.db.ExecContext(ctx, q, strings.TrimSpace(annotation), id); err != nil {
+		return fmt.Errorf("store: save annotation: %w", err)
+	}
+	return nil
+}
+
+// SaveBookMeta сохраняет метаданные, вычитанные из файла книги: переводчика
+// и аннотацию, и выставляет флаг "аннотация прочитана".
+//
+// Оба поля пишутся ОДНИМ UPDATE, потому что вычитываются из одного разбора
+// файла (см. fillBookMeta). Пустые значения значимы ("посмотрели, нет
+// переводчика/аннотации"): именно флаг annotation_loaded отличает
+// "аннотации нет" от "аннотацию ещё не читали".
+func (s *DBStore) SaveBookMeta(ctx context.Context, id int64, translator, annotation string) error {
+	q := "UPDATE books SET translator = " + s.ph(1) +
+		", annotation = " + s.ph(2) +
+		", annotation_loaded = 1 WHERE id = " + s.ph(3)
+	if _, err := s.db.ExecContext(ctx, q, strings.TrimSpace(translator),
+		strings.TrimSpace(annotation), id); err != nil {
+		return fmt.Errorf("store: save book meta: %w", err)
 	}
 	return nil
 }
