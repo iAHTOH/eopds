@@ -64,8 +64,9 @@ func TestRunReadsINPX(t *testing.T) {
 	if r.Title != "Книга" || r.LibRate != 8 {
 		t.Fatalf("record: %+v", r)
 	}
-	// Архивы книг лежат в подкаталоге fb2.
-	if r.BookPath != "lib/fb2/42.zip" {
+	// Архив определяется именем .inp-файла (x.inp -> x.zip), а не LIBID/FILE:
+	// именно так называются ZIP в библиотеке Flibusta.
+	if r.BookPath != "lib/fb2/x.zip" {
 		t.Fatalf("book path: %q", r.BookPath)
 	}
 	if r.RelPath != "lib" {

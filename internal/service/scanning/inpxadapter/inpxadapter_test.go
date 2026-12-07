@@ -30,6 +30,7 @@ func TestAdaptBuildsPathsAndRating(t *testing.T) {
 	if b.ArchivePath != "fb2.Flibusta.Net/flibusta_fb2_local.inpx" {
 		t.Fatalf("ArchivePath: %q", b.ArchivePath)
 	}
+	// Без Archive (нет имени .inp) остаётся запасной путь по FILE.
 	if b.BookPath != "fb2.Flibusta.Net/fb2/110119.zip" {
 		t.Fatalf("BookPath: %q", b.BookPath)
 	}
@@ -87,5 +88,38 @@ func TestJoinRel(t *testing.T) {
 		if got := joinRel(c.parts...); got != c.want {
 			t.Errorf("joinRel(%v)=%q, want %q", c.parts, got, c.want)
 		}
+	}
+}
+
+// TestAdaptArchiveFromInpName — путь к ZIP строится по имени .inp-файла,
+// а не по LIBID/FILE.
+//
+// Регрессия: раньше BookPath собирался из LIBID (195279.zip), хотя ZIP в
+// библиотеке Flibusta называются по .inp (d.fb2-009373-367300.zip). В итоге
+// все 599 432 книги после INPX-скана указывали на несуществующий файл:
+// не скачивались ни книги, ни обложки.
+func TestAdaptArchiveFromInpName(t *testing.T) {
+	e := inpx.Entry{
+		Title:   "Книга",
+		File:    "110119",
+		LibID:   "110119",
+		Ext:     "fb2",
+		Archive: "d.fb2-009373-367300",
+	}
+	b := Adapt(e, "fb2.Flibusta.Net", "flibusta_fb2_local.inpx", "fb2")
+	if b.BookPath != "fb2.Flibusta.Net/fb2/d.fb2-009373-367300.zip" {
+		t.Fatalf("BookPath = %q, ожидался архив по имени .inp", b.BookPath)
+	}
+	if b.Filename != "110119.fb2" {
+		t.Fatalf("Filename = %q, имя файла внутри архива не должно меняться", b.Filename)
+	}
+}
+
+// TestAdaptArchiveAlreadyZip — если имя архива уже с .zip, второй не добавляем.
+func TestAdaptArchiveAlreadyZip(t *testing.T) {
+	e := inpx.Entry{File: "1", LibID: "1", Ext: "fb2", Archive: "a.zip"}
+	b := Adapt(e, "", "x.inpx", "")
+	if b.BookPath != "a.zip" {
+		t.Fatalf("BookPath = %q, want a.zip", b.BookPath)
 	}
 }

@@ -64,12 +64,26 @@ func Adapt(e inpx.Entry, relDir, archiveName, dataDir string) Book {
 		LibRate:     e.LibRate * 2,
 		Deleted:     e.Deleted,
 	}
-	// Путь к ZIP-архиву: dataDir/<LIBID>.zip (в индексе FILE совпадает с LIBID).
-	zipName := e.LibID
+	// Путь к ZIP-архиву с файлами книги.
+	//
+	// Архив определяется именем .inp-файла, из которого прочитана строка
+	// индекса: строки из "d.fb2-009373-367300.inp" лежат в
+	// "d.fb2-009373-367300.zip". Поля FILE и LIBID к имени архива отношения
+	// не имеют (оба равны номеру книги внутри архива, например 110119),
+	// хотя раньше путь строился именно из них и вёл в несуществующий файл.
+	//
+	// Так же это делает sopds: если в структуре индекса нет FOLDER, он
+	// подставляет имя .inp-файла с расширением .zip.
+	zipName := e.Archive
 	if zipName == "" {
-		zipName = e.File
+		// Запасной вариант для индексов без имени .inp (например,
+		// одиночный .inp, прочитанный через ReadFile): пытаемся взять FILE.
+		zipName = strings.TrimSpace(e.File)
+		if zipName == "" {
+			zipName = e.LibID
+		}
 	}
-	if zipName != "" && e.Ext != "" {
+	if zipName != "" && e.Ext != "" && !strings.HasSuffix(strings.ToLower(zipName), ".zip") {
 		zipName += ".zip"
 	}
 	b.BookPath = joinRel(joinRel(relDir, dataDir), zipName)

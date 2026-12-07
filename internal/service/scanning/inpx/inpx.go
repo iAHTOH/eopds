@@ -82,6 +82,13 @@ type Entry struct {
 	Lang     string // код языка: ru, en, ...
 	LibRate  int    // рейтинг библиотеки 0..5 (0 = нет оценки)
 	Keywords string // ключевые слова
+
+	// Archive — базовое имя .inp-файла, из которого прочитана запись
+	// (без расширения). В библиотеке Flibusta именно оно задаёт ZIP-архив
+	// с файлами книг: строки из "d.fb2-009373-367300.inp" лежат в
+	// "d.fb2-009373-367300.zip". Поле FILE/LIBID к имени архива отношения
+	// не имеет.
+	Archive string
 }
 
 // Structure — разобранный порядок полей индекса.
@@ -265,6 +272,10 @@ type Reader struct {
 	br     *bufio.Reader
 	st     *Structure
 	closed bool
+
+	// curName — базовое имя текущего .inp-файла (без расширения),
+	// проставляется в Entry.Archive.
+	curName string
 }
 
 // Open открывает INPX-архив и читает структуру (structure.info, если есть).
@@ -311,6 +322,8 @@ func (r *Reader) Next() (Entry, error) {
 				return Entry{}, fmt.Errorf("inpx: open %s: %w", f.Name, err)
 			}
 			r.cur = rc
+			// Имя .inp задаёт ZIP-архив с файлами книг (см. Entry.Archive).
+			r.curName = strings.TrimSuffix(path.Base(f.Name), path.Ext(f.Name))
 			r.br = bufio.NewReaderSize(rc, 256*1024)
 		}
 		line, err := r.br.ReadBytes('\n')
@@ -327,6 +340,7 @@ func (r *Reader) Next() (Entry, error) {
 			if perr != nil {
 				return Entry{}, perr
 			}
+			e.Archive = r.curName
 			return e, nil
 		}
 		if err != nil {
@@ -390,6 +404,7 @@ func ReadFile(file string, fn func(Entry) error) error {
 				if perr != nil {
 					return perr
 				}
+				e.Archive = strings.TrimSuffix(path.Base(file), path.Ext(file))
 				if err := fn(e); err != nil {
 					return err
 				}
