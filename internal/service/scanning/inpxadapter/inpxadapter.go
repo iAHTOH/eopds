@@ -35,6 +35,10 @@ type Book struct {
 	SeriesTitle string   // серия
 	SeriesIndex int      // номер в серии
 	LibRate     int      // рейтинг библиотеки в шкале 0..10 (LIBRATE*2)
+	// Deleted — запись помечена в индексе как удалённая (DEL=1).
+	// Такие книги не импортируются: в коллекции Flibusta это ~16% строк,
+	// которые остаются в индексе после чистки библиотеки.
+	Deleted bool
 }
 
 // Adapt превращает запись INPX в Book.
@@ -58,6 +62,7 @@ func Adapt(e inpx.Entry, relDir, archiveName, dataDir string) Book {
 		SeriesTitle: e.Series,
 		SeriesIndex: e.SeqNo,
 		LibRate:     e.LibRate * 2,
+		Deleted:     e.Deleted,
 	}
 	// Путь к ZIP-архиву: dataDir/<LIBID>.zip (в индексе FILE совпадает с LIBID).
 	zipName := e.LibID

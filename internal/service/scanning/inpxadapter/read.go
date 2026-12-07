@@ -32,10 +32,11 @@ type Options struct {
 
 // Result — итог чтения индексов.
 type Result struct {
-	Archives   int64
-	BooksTotal int64
-	BooksDone  int64
-	Errors     int64
+	Archives     int64
+	BooksTotal   int64
+	BooksDone    int64
+	BooksDeleted int64 // пропущено как удалённые в индексе (DEL=1)
+	Errors       int64
 }
 
 // Run находит все .inpx-файлы под Root и читает их по очереди.
@@ -113,6 +114,13 @@ func readOne(ctx context.Context, abs string, opts Options, log *logx.Logger, re
 		}
 		res.BooksTotal++
 		b := Adapt(e, relDir, relName, dataDir)
+		// Удалённые книги (DEL=1) пропускаем: в индексе Flibusta их ~16%
+		// (114k из 713k), импортировать их — значит наполнять каталог
+		// записями, которых нет в библиотеке.
+		if b.Deleted {
+			res.BooksDeleted++
+			continue
+		}
 		if b.Filename == "" || b.Format == "" {
 			res.Errors++
 			continue

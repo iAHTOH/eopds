@@ -98,3 +98,55 @@ func TestHasINPX(t *testing.T) {
 		t.Fatalf("HasINPX after adding file = false")
 	}
 }
+
+// TestRunSkipsDeleted — книги с DEL=1 в индексе не импортируются.
+//
+// У Flibusta таких ~16% (114 214 из 713 703 строк индекса): это записи,
+// удалённые из библиотеки, но остающиеся в индексе. Без фильтра каталог
+// наполнялся книгами, которых физически нет.
+func TestRunSkipsDeleted(t *testing.T) {
+	dir := t.TempDir()
+	f, err := os.Create(filepath.Join(dir, "lib.inpx"))
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	zw := zip.NewWriter(f)
+	w, _ := zw.Create("x.inp")
+	sep := string(rune(0x04))
+	mk := func(del string) string {
+		return strings.Join([]string{
+			"Автор,И:", "sf:", "Книга", "", "2", "42", "1234", "42", del,
+			"fb2", "2020-01-01", "ru", "4", "",
+		}, sep) + "\r\n"
+	}
+	if _, err := io.WriteString(w, mk("0")+mk("1")+mk("0")); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	_ = zw.Close()
+	_ = f.Close()
+
+	var books []meta.Record
+	res, err := Run(context.Background(), Options{
+		Root: dir,
+		Emit: func(r meta.Record) {
+			if r.Kind == meta.KindBook {
+				books = append(books, r)
+			}
+		},
+	})
+	if err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if res.BooksTotal != 3 {
+		t.Fatalf("BooksTotal = %d, want 3", res.BooksTotal)
+	}
+	if res.BooksDeleted != 1 {
+		t.Fatalf("BooksDeleted = %d, want 1", res.BooksDeleted)
+	}
+	if res.BooksDone != 2 {
+		t.Fatalf("BooksDone = %d, want 2 (удалённая пропущена)", res.BooksDone)
+	}
+	if len(books) != 2 {
+		t.Fatalf("импортировано %d книг, want 2", len(books))
+	}
+}
