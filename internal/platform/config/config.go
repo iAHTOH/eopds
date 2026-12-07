@@ -87,6 +87,21 @@ type Config struct {
 	UpdatePrerelease    bool
 	GitHubToken         string
 
+	// Логирование (см. docs/go/logging.md).
+	//
+	// LogLevel — минимальный уровень журнала сервиса и сканера:
+	// "error" | "warn" | "info" | "debug" (EOPDS_LOG_LEVEL, по умолчанию
+	// "info"). Диагностические сообщения (уровень debug) остаются в коде,
+	// но при "info" не форматируются и не пишутся — нет ни вывода, ни
+	// затрат на сборку строк.
+	//
+	// LogHTTPRequests — писать строку на каждый HTTP-запрос (EOPDS_LOG_HTTP,
+	// по умолчанию false). При выключенном флаге в журнал попадают только
+	// ошибки и медленные запросы (см. slowHTTPThreshold): иначе журнал
+	// растёт линейно по числу запросов и создаёт нагрузку.
+	LogLevel        string
+	LogHTTPRequests bool
+
 	// Корневой администратор из конфига (может быть пустым).
 	Admin AdminConfig
 }
@@ -97,11 +112,21 @@ type configFile struct {
 	Server        serverFile   `json:"server"`
 	DB            dbFile       `json:"db"`
 	ScanPaths     []string     `json:"scan_paths,omitempty"`
+	Log           *logFile     `json:"log,omitempty"`
 	Admin         *AdminConfig `json:"admin,omitempty"`
 }
 
 type serverFile struct {
 	Addr string `json:"addr,omitempty"`
+}
+
+// logFile — секция log в config.json (необязательная).
+//
+// Именно указатель: omitempty на структуре не действует, и при значении по
+// умолчанию в файле появлялась бы пустая секция "log": {}.
+type logFile struct {
+	Level string `json:"level,omitempty"`
+	HTTP  *bool  `json:"http,omitempty"`
 }
 
 // dbFile — секция db в config.json (и legacy /config/db.json).
@@ -130,7 +155,42 @@ func Default() Config {
 		// Проверка обновлений включена по умолчанию раз в 6 часов.
 		UpdateCheckInterval: DefaultUpdateCheckInterval,
 		UpdatePrerelease:    false,
+
+		// Журнал: обычный уровень без построчного лога запросов.
+		LogLevel:        DefaultLogLevel,
+		LogHTTPRequests: false,
 	}
+}
+
+// DefaultLogLevel — уровень журнала по умолчанию.
+const DefaultLogLevel = "info"
+
+// Допустимые значения LogLevel.
+const (
+	LogLevelError = "error"
+	LogLevelWarn  = "warn"
+	LogLevelInfo  = "info"
+	LogLevelDebug = "debug"
+)
+
+// ValidLogLevel сообщает, является ли s допустимым уровнем журнала.
+func ValidLogLevel(s string) bool {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case LogLevelError, LogLevelWarn, LogLevelInfo, LogLevelDebug:
+		return true
+	}
+	return false
+}
+
+// NormalizeLogLevel приводит уровень к нижнему регистру и проверяет его.
+// Пустое или некорректное значение превращается в DefaultLogLevel: опечатка
+// в ENV не должна ронять сервис.
+func NormalizeLogLevel(s string) string {
+	s = strings.ToLower(strings.TrimSpace(s))
+	if ValidLogLevel(s) {
+		return s
+	}
+	return DefaultLogLevel
 }
 
 // DefaultUpdateCheckInterval — период фоновой проверки релизов по умолчанию.
@@ -209,6 +269,9 @@ func Load() (Config, error) {
 	// Обновления читаются из ENV всегда (независимо от того, сконфигурирована
 	// ли БД): проверка версий не требует хранилища.
 	cfg.applyUpdateEnv()
+	// Логи тоже читаются всегда: журнал нужен и до подключения к БД
+	// (например, чтобы диагностировать саму проблему подключения).
+	cfg.applyLogEnv()
 
 	if loadErr != nil {
 		return cfg, loadErr
@@ -236,6 +299,14 @@ func (c *Config) applyConfigFile() error {
 	c.applyDB(f.DB)
 	if len(f.ScanPaths) > 0 {
 		c.ScanPaths = append([]string(nil), f.ScanPaths...)
+	}
+	if f.Log != nil {
+		if f.Log.Level != "" {
+			c.LogLevel = NormalizeLogLevel(f.Log.Level)
+		}
+		if f.Log.HTTP != nil {
+			c.LogHTTPRequests = *f.Log.HTTP
+		}
 	}
 	if f.Admin != nil {
 		c.Admin = *f.Admin
@@ -317,6 +388,25 @@ func (c *Config) applyUpdateEnv() {
 // UpdatesEnabled сообщает, нужно ли запускать фоновую проверку обновлений.
 func (c Config) UpdatesEnabled() bool { return c.UpdateCheckInterval > 0 }
 
+// applyLogEnv читает ENV логирования:
+//
+//	EOPDS_LOG_LEVEL — error|warn|info|debug (по умолчанию info);
+//	EOPDS_LOG_HTTP  — true/1 — писать строку на каждый HTTP-запрос.
+//
+// Некорректные значения игнорируются: журнал не должен мешать запуску.
+func (c *Config) applyLogEnv() {
+	if v := strings.TrimSpace(os.Getenv("EOPDS_LOG_LEVEL")); v != "" {
+		c.LogLevel = NormalizeLogLevel(v)
+	} else {
+		c.LogLevel = NormalizeLogLevel(c.LogLevel)
+	}
+	if v := strings.TrimSpace(os.Getenv("EOPDS_LOG_HTTP")); v != "" {
+		if b, err := strconv.ParseBool(v); err == nil {
+			c.LogHTTPRequests = b
+		}
+	}
+}
+
 // applyDBFile читает legacy /config/db.json (только БД).
 func (c *Config) applyDBFile() error {
 	b, err := os.ReadFile(DBConfigPath(c.ConfigDir))
@@ -353,6 +443,19 @@ func SaveConfigFile(configDir string, cfg Config) error {
 	if cfg.Admin.Username != "" {
 		a := cfg.Admin
 		f.Admin = &a
+	}
+	// Секцию логирования пишем, только если значения отличаются от
+	// умолчаний: иначе файл замусорится полями, которые ничего не меняют.
+	lf := logFile{}
+	if lvl := NormalizeLogLevel(cfg.LogLevel); lvl != DefaultLogLevel {
+		lf.Level = lvl
+	}
+	if cfg.LogHTTPRequests {
+		http := true
+		lf.HTTP = &http
+	}
+	if lf.Level != "" || lf.HTTP != nil {
+		f.Log = &lf
 	}
 	b, err := json.MarshalIndent(f, "", "  ")
 	if err != nil {

@@ -117,4 +117,14 @@ type Record struct {
 	Workers      int     `json:"workers,omitempty"`
 	// Skipped — сколько файлов/архивов пропущено как неизменившиеся.
 	Skipped int64 `json:"skipped,omitempty"`
+
+	// --- Замеры времени (диагностика производительности) ---
+	// Нужны, чтобы оптимизировать по фактам, а не по догадкам: видно,
+	// упирается ли скан в доступ к архиву, в разбор XML или в передачу
+	// записей потребителю. Суммируются по всем воркерам, поэтому могут
+	// превышать ElapsedMS при параллельной работе.
+	ZipOpenMS   float64 `json:"zip_open_ms,omitempty"`
+	ZipParseMS  float64 `json:"zip_parse_ms,omitempty"`
+	FileParseMS float64 `json:"file_parse_ms,omitempty"`
+	EmitMS      float64 `json:"emit_ms,omitempty"`
 }

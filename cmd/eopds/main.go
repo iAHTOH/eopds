@@ -71,14 +71,20 @@ func usage() {
 
 // serve запускает HTTP-сервер.
 func serve() error {
-	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{
-		Level: slog.LevelInfo,
-	}))
+	// Конфиг читается ДО логгера: уровень журнала задаётся в config.json/ENV.
+	// Ошибку конфигурации запомним и сообщим уже через настроенный логгер.
+	cfg, cfgErr := config.Load()
 
-	cfg, err := config.Load()
-	if err != nil {
+	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{
+		Level: slogLevel(cfg.LogLevel),
+	}))
+	if cfgErr != nil {
 		// Ошибка конфигурации не фатальна: покажем установщик.
-		log.Warn("конфигурация", "err", err)
+		log.Warn("конфигурация", "err", cfgErr)
+	}
+	if cfg.LogLevel == config.LogLevelDebug {
+		log.Debug("включён подробный журнал", "level", cfg.LogLevel,
+			"http_requests", cfg.LogHTTPRequests)
 	}
 
 	srv, err := web.New(cfg, log)
@@ -170,4 +176,22 @@ func openWithRetry(ctx context.Context, cfg config.Config, log *slog.Logger, att
 		}
 	}
 	return nil, err
+}
+
+// slogLevel переводит строковый уровень из конфига в slog.Level.
+//
+// Значение уже нормализовано config.NormalizeLogLevel (допустимы только
+// error|warn|info|debug), поэтому неизвестное сюда не попадёт; на всякий
+// случай неизвестное даёт info — журнал не должен ронять старт.
+func slogLevel(level string) slog.Level {
+	switch config.NormalizeLogLevel(level) {
+	case config.LogLevelError:
+		return slog.LevelError
+	case config.LogLevelWarn:
+		return slog.LevelWarn
+	case config.LogLevelDebug:
+		return slog.LevelDebug
+	default:
+		return slog.LevelInfo
+	}
 }

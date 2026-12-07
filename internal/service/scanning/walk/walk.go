@@ -26,7 +26,7 @@ import (
 
 	"github.com/iAHTOH/eopds/internal/events/emit"
 	"github.com/iAHTOH/eopds/internal/media/fb2"
-	"github.com/iAHTOH/eopds/internal/media/metadata"
+	meta "github.com/iAHTOH/eopds/internal/media/metadata"
 	"github.com/iAHTOH/eopds/internal/platform/logx"
 )
 
@@ -92,7 +92,22 @@ type Stats struct {
 	badBooks     int64
 	badArchives  int64
 	skipped      int64 // пропущено как неизменившиеся
+
+	// Замеры времени в наносекундах (atomic): открытие ZIP, разбор записей
+	// ZIP, разбор отдельных файлов, передача записей в поток.
+	zipOpenNS   int64
+	zipParseNS  int64
+	fileParseNS int64
+	emitNS      int64
 }
+
+// addNS прибавляет длительность d к атомарному счётчику.
+func addNS(cnt *int64, d time.Duration) {
+	atomic.AddInt64(cnt, int64(d))
+}
+
+// ms переводит наносекунды в миллисекунды (float, с долями).
+func ms(ns int64) float64 { return float64(ns) / float64(time.Millisecond) }
 
 // Run выполняет сканирование. Возвращает итоговую статистику.
 //
@@ -156,6 +171,10 @@ func Run(opts Options) {
 		ElapsedMS:    float64(elapsed.Milliseconds()),
 		Workers:      opts.Workers,
 		Skipped:      atomic.LoadInt64(&stats.skipped),
+		ZipOpenMS:    ms(atomic.LoadInt64(&stats.zipOpenNS)),
+		ZipParseMS:   ms(atomic.LoadInt64(&stats.zipParseNS)),
+		FileParseMS:  ms(atomic.LoadInt64(&stats.fileParseNS)),
+		EmitMS:       ms(atomic.LoadInt64(&stats.emitNS)),
 	})
 	log.Infof("walk", "scan done: found=%d parsed=%d skipped=%d archives=%d bad=%d/%d elapsed=%s",
 		atomic.LoadInt64(&stats.booksFound),
@@ -165,6 +184,16 @@ func Run(opts Options) {
 		atomic.LoadInt64(&stats.badBooks),
 		atomic.LoadInt64(&stats.badArchives),
 		elapsed,
+	)
+	// Разбивка времени — уровнем debug: при обычной работе она не нужна,
+	// но должна быть под рукой без правки кода (EOPDS_LOG_LEVEL=debug).
+	// Суммы по воркерам могут превышать elapsed — это нормально.
+	log.Debugf("walk", "scan timing (сумма по воркерам): zip_open=%.1fms zip_parse=%.1fms file_parse=%.1fms emit=%.1fms elapsed=%dms",
+		ms(atomic.LoadInt64(&stats.zipOpenNS)),
+		ms(atomic.LoadInt64(&stats.zipParseNS)),
+		ms(atomic.LoadInt64(&stats.fileParseNS)),
+		ms(atomic.LoadInt64(&stats.emitNS)),
+		elapsed.Milliseconds(),
 	)
 }
 
@@ -269,7 +298,9 @@ func emitFileBook(j job, opts Options, em *emit.Emitter, log *logx.Logger, stats
 	format := strings.ToLower(filepath.Ext(name))
 	format = strings.TrimPrefix(format, ".")
 
+	parseStart := time.Now()
 	data, err := parseBookFile(absPath, format)
+	addNS(&stats.fileParseNS, time.Since(parseStart))
 	if err != nil {
 		atomic.AddInt64(&stats.badBooks, 1)
 		log.Warnf("walk", "parse error %s: %v", absPath, err)
@@ -301,7 +332,9 @@ func emitFileBook(j job, opts Options, em *emit.Emitter, log *logx.Logger, stats
 		Series:      data.Series,
 		BookPath:    relPath,
 	}
+	emitStart := time.Now()
 	em.Write(rec)
+	addNS(&stats.emitNS, time.Since(emitStart))
 	log.Debugf("walk", "book parsed: %s/%s (%s)", relPath, name, format)
 }
 
@@ -313,7 +346,11 @@ func processZip(j job, opts Options, em *emit.Emitter, log *logx.Logger, stats *
 	em.Write(meta.Record{Kind: meta.KindArchiveStart, ArchivePath: archiveRel})
 	log.Debugf("walk", "archive start: %s", archiveRel)
 
+	// Замер открытия архива: чтение центрального каталога. На больших ZIP
+	// это заметная доля времени и не зависит от числа воркеров.
+	openStart := time.Now()
 	zr, err := zip.OpenReader(j.absPath)
+	addNS(&stats.zipOpenNS, time.Since(openStart))
 	if err != nil {
 		atomic.AddInt64(&stats.badArchives, 1)
 		log.Warnf("walk", "cannot open zip %s: %v", j.absPath, err)
@@ -321,6 +358,11 @@ func processZip(j job, opts Options, em *emit.Emitter, log *logx.Logger, stats *
 		return
 	}
 	defer zr.Close()
+
+	// Разбор записей архива: распаковка + XML. Меряем суммарно, отдельно
+	// от открытия: эти фазы ускоряются параллелизмом, а открытие — нет.
+	parseStart := time.Now()
+	defer func() { addNS(&stats.zipParseNS, time.Since(parseStart)) }()
 
 	for _, f := range zr.File {
 		if f.FileInfo().IsDir() {
@@ -361,6 +403,7 @@ func processZip(j job, opts Options, em *emit.Emitter, log *logx.Logger, stats *
 		// Это совпадает с текущей Python-логикой (opdsdb.addbook получает
 		// rel_path архива как book.path), поэтому дедупликация findbook()
 		// по (filename, path) работает с уже проиндексированной БД.
+		emitStart := time.Now()
 		em.Write(meta.Record{
 			Kind:        meta.KindBook,
 			CatalogType: CatZip,
@@ -377,6 +420,7 @@ func processZip(j job, opts Options, em *emit.Emitter, log *logx.Logger, stats *
 			Series:      data.Series,
 			BookPath:    archiveRel,
 		})
+		addNS(&stats.emitNS, time.Since(emitStart))
 	}
 
 	em.Write(meta.Record{Kind: meta.KindArchiveEnd, ArchivePath: archiveRel, Size: j.size, MTime: j.mtime})

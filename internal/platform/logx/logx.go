@@ -59,11 +59,31 @@ func ParseLevel(s string) Level {
 type Logger struct {
 	mu    sync.Mutex
 	level Level
+	off   bool // журнал выключен целиком (Nil): ни вывода, ни форматирования
 }
 
 // New создаёт логгер с заданным уровнем.
 func New(level Level) *Logger {
 	return &Logger{level: level}
+}
+
+// Nil возвращает выключенный логгер: все методы сразу возвращаются.
+//
+// Нужен для необязательного журнала (например, диагностика сканера при
+// обычной работе сервиса). В отличие от уровня, здесь не выполняется даже
+// проверка msежа и форматирование строки аргументов.
+func Nil() *Logger {
+	return &Logger{level: LevelError, off: true}
+}
+
+// EnabledOff сообщает, что логгер выключен целиком (см. Nil).
+func (l *Logger) EnabledOff() bool {
+	if l == nil {
+		return true
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.off
 }
 
 // SetLevel меняет минимальный уровень вывода.
@@ -75,12 +95,18 @@ func (l *Logger) SetLevel(level Level) {
 
 // Enabled сообщает, включён ли данный уровень.
 func (l *Logger) Enabled(level Level) bool {
+	if l == nil {
+		return false
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return level <= l.level
+	return !l.off && level <= l.level
 }
 
 func (l *Logger) logf(level Level, module, format string, args ...any) {
+	// Быстрый выход до форматирования: при выключенном журнале и при уровне
+	// выше заданного строка не собирается вовсе (fmt.Sprintf — это аллокации
+	// и CPU в горячем пути: сканер вызывает Debugf на каждую книгу).
 	if !l.Enabled(level) {
 		return
 	}

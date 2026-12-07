@@ -17,6 +17,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -289,8 +290,72 @@ func (s *Server) Handler() http.Handler {
 	// CSRF-middleware подключается после неё — внутри requireAuth (см. ниже):
 	// иначе currentUser ещё пуст и привязка токена к пользователю не сработает.
 	mux.Handle("GET /static/", http.FileServer(http.FS(staticFS)))
-	return s.withThemeCookie(mux)
+	return s.withAccessLog(s.withThemeCookie(mux))
 }
+
+// slowHTTPThreshold — порог, после которого запрос попадает в журнал даже
+// при выключенном EOPDS_LOG_HTTP: медленный запрос — повод разобраться.
+const slowHTTPThreshold = 2 * time.Second
+
+// withAccessLog — необязательный журнал HTTP-запросов.
+//
+// Построчная запись на каждый запрос включается только флагом
+// EOPDS_LOG_HTTP=true (или "log": {"http": true} в config.json). По
+// умолчанию журнала запросов нет: на активной библиотеке он пишет тысячи
+// строк в час, занимает место и тратит CPU. Но ошибки сервера и медленные
+// запросы (> slowHTTPThreshold) пишутся всегда — это редкие события, и
+// именно они нужны при разборе проблем.
+//
+// Статика (/static/) без флага не журналируется вовсе: это самая частая
+// группа запросов и наименее информативная.
+func (s *Server) withAccessLog(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		rec := &statusRecorder{ResponseWriter: w}
+		next.ServeHTTP(rec, r)
+		elapsed := time.Since(start)
+
+		// Ошибки сервера пишем всегда: это редко и важно.
+		if rec.status >= http.StatusInternalServerError {
+			s.log.Error("http: ошибка сервера",
+				"method", r.Method, "path", r.URL.Path,
+				"status", rec.status, "elapsed", elapsed.String(), "remote", clientIP(r))
+			return
+		}
+		// Медленный запрос — тоже всегда.
+		if elapsed > slowHTTPThreshold {
+			s.log.Warn("http: медленный запрос",
+				"method", r.Method, "path", r.URL.Path,
+				"status", rec.status, "elapsed", elapsed.String())
+			return
+		}
+		if !s.cfg.LogHTTPRequests {
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/static/") {
+			return
+		}
+		// Уровень debug: при EOPDS_LOG_LEVEL=info строки не пишутся даже с
+		// включённым флагом — чтобы флаг HTTP не перебивал общий уровень.
+		if !s.log.Enabled(context.Background(), slog.LevelDebug) {
+			return
+		}
+		s.log.Debug("http: запрос",
+			"method", r.Method, "path", r.URL.Path, "query", r.URL.RawQuery,
+			"status", rec.status, "elapsed", elapsed.String(), "remote", clientIP(r))
+	})
+}
+
+// statusRecorder и его методы объявлены в update.go (там он измеряет код
+// ответа для журнала событий). Здесь используем тот же тип, чтобы не
+// дублировать обёртку ResponseWriter.
+
+// httpStatusRecorder — обёртка над statusRecorder из update.go, которая
+// дополнительно помнит,
+// если заголовок ответа не отправлялся явно: тогда в журнале будет 200.
+// Unwrap нужен, чтобы http.ResponseController (и Flusher через него) видел
+// исходный ResponseWriter — иначе ломается потоковая отдача файлов.
+func (r *statusRecorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }
 
 // withThemeCookie запоминает выбранную тему в cookie.
 func (s *Server) withThemeCookie(next http.Handler) http.Handler {
