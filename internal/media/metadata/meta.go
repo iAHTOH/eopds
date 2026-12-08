@@ -123,8 +123,13 @@ type Record struct {
 	// упирается ли скан в доступ к архиву, в разбор XML или в передачу
 	// записей потребителю. Суммируются по всем воркерам, поэтому могут
 	// превышать ElapsedMS при параллельной работе.
-	ZipOpenMS   float64 `json:"zip_open_ms,omitempty"`
-	ZipParseMS  float64 `json:"zip_parse_ms,omitempty"`
+	ZipOpenMS  float64 `json:"zip_open_ms,omitempty"`
+	ZipParseMS float64 `json:"zip_parse_ms,omitempty"`
+	// Разбивка zip_parse: чтение+распаковка записи в память и разбор XML.
+	// Нужна для диагностики: если zip_read >> xml_parse, упор в диск;
+	// если наоборот — в парсер метаданных.
+	ZipReadMS   float64 `json:"zip_read_ms,omitempty"`
+	XMLParseMS  float64 `json:"xml_parse_ms,omitempty"`
 	FileParseMS float64 `json:"file_parse_ms,omitempty"`
 	EmitMS      float64 `json:"emit_ms,omitempty"`
 }
