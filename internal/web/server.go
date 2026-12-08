@@ -59,6 +59,10 @@ type Server struct {
 	scan  *scanState  // состояние единственного фонового сканирования
 	clear *clearState // состояние фоновой очистки библиотеки
 
+	// logs — текущие настройки журнала (уровень и журнал запросов).
+	// Меняются из «Настройки → Журнал» на лету, без перезапуска.
+	logs *logState
+
 	// mail — отправка исходящих писем (SMTP).
 	mail *mailService
 	// mailCheck — проверка адресов (синтаксис + MX) с кэшем.
@@ -91,6 +95,7 @@ func New(cfg config.Config, log *slog.Logger) (*Server, error) {
 	}
 	s := &Server{cfg: cfg, log: log, pages: make(map[string]*template.Template), i18n: bundle,
 		scan: newScanState(), clear: newClearState(), mailCheck: emailcheck.NewChecker(),
+		logs:         newLogState(cfg),
 		resetByEmail: newRateLimiter(resetPerEmailLimit, resetPerEmailWindow),
 		resetByIP:    newRateLimiter(resetPerIPLimit, resetPerIPWindow)}
 	s.mail = newMailService(s)
@@ -140,8 +145,11 @@ func New(cfg config.Config, log *slog.Logger) (*Server, error) {
 			"seq":        seq,
 			"mul2":       mul2,
 			"splitParas": splitParas,
-			"csrfField":  csrfFuncs["csrfField"],
-			"csrfToken":  csrfFuncs["csrfToken"],
+			// printMsg: на этапе разбора шаблонов достаточно заглушки,
+			// настоящая подстановка — ниже, в render (printfMsgAny).
+			"printfMsg": func(format string, args ...any) string { return format },
+			"csrfField": csrfFuncs["csrfField"],
+			"csrfToken": csrfFuncs["csrfToken"],
 		})
 		if _, err := base.ParseFS(templatesFS, "templates/layout.html", "templates/chrome.html", "templates/lib_parts.html", "templates/library_entities.html", "templates/settings_parts.html", file); err != nil {
 			return nil, err
@@ -240,6 +248,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /settings", s.requireAuth(s.requireMinRole("moderator", s.handleSection("settings"))))
 	mux.HandleFunc("POST /settings/scan-dirs", s.requireAuth(s.requireRole("admin", s.handleSaveScanPaths)))
 	mux.HandleFunc("POST /settings/clear-library", s.requireAuth(s.requireRole("admin", s.handleClearLibrary)))
+	// Сброс кеша метаданных (обложки, аннотации, переводчик) без перескана.
+	mux.HandleFunc("POST /settings/clear-cache", s.requireAuth(s.requireRole("admin", s.handleClearCache)))
 	// Почта (SMTP): раздел настроек и действия с почтовым сервером.
 	mux.HandleFunc("POST /settings/mail", s.requireAuth(s.requireRole("admin", s.handleSaveMail)))
 	mux.HandleFunc("POST /settings/mail/verify", s.requireAuth(s.requireRole("admin", s.handleVerifyMail)))
@@ -247,6 +257,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /settings/mail/clear", s.requireAuth(s.requireRole("admin", s.handleClearMailLog)))
 	// Брендирование сайта (Настройки → Общие): только admin.
 	mux.HandleFunc("POST /settings/general", s.requireAuth(s.requireRole("admin", s.handleBrandingAbout)))
+	mux.HandleFunc("POST /settings/log", s.requireAuth(s.requireRole("admin", s.handleSaveLogSettings)))
 	mux.HandleFunc("POST /settings/general/logo", s.requireAuth(s.requireRole("admin", s.handleBrandingLogo)))
 	mux.HandleFunc("POST /settings/general/hero", s.requireAuth(s.requireRole("admin", s.handleBrandingHero)))
 	// Картинки брендирования — публичные (видны на главной и в шапке).
@@ -329,7 +340,7 @@ func (s *Server) withAccessLog(next http.Handler) http.Handler {
 				"status", rec.status, "elapsed", elapsed.String())
 			return
 		}
-		if !s.cfg.LogHTTPRequests {
+		if !s.logHTTPEnabled() {
 			return
 		}
 		if strings.HasPrefix(r.URL.Path, "/static/") {
@@ -426,7 +437,11 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, page string, dat
 	}
 	cloned = cloned.Funcs(template.FuncMap{"T": tr, "langName": langName, "langCode": langCode, "roleName": roleName, "kb": kb, "trim": trimText, "initial": greetingInitial, "div2": div2, "seq": seq, "mul2": mul2,
 		"splitParas": splitParas,
-		"csrfToken":  func() string { return token },
+		// printfMsg подставляет аргументы в строку перевода с %s.
+		// Нужен, потому что в шаблоне нет printf, а переводы с одним
+		// заполнителем встречаются часто (см. settings_update.go).
+		"printfMsg": printfMsgAny,
+		"csrfToken": func() string { return token },
 		"csrfField": func() template.HTML {
 			return template.HTML(`<input type="hidden" name="` + csrfFormField + `" value="` + template.HTMLEscapeString(token) + `">`)
 		}})

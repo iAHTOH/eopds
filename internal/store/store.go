@@ -116,6 +116,14 @@ type Store interface {
 	// id после таких операций могут стать недействительными.
 	ResetIngestCaches()
 
+	// ClearCachedMetadata сбрасывает кеш производных метаданных книг:
+	// обложки (записи и файлы), аннотации (annotation = NULL,
+	// annotation_loaded = NULL) и переводчика (translator = NULL).
+	// Сами книги, авторы, жанры и серии не затрагиваются: значения
+	// дочитаются из файлов при следующем открытии карточки.
+	// onProgress вызывается после каждой порции (может быть nil).
+	ClearCachedMetadata(onProgress func(CacheProgress)) (ClearCacheResult, error)
+
 	// PreloadIngestCaches заранее читает справочники в кэш импорта, чтобы
 	// не делать SELECT на каждую первую встречу автора/жанра во время скана.
 	// Это оптимизация: при ошибке импорт продолжит работать без неё.
@@ -576,6 +584,16 @@ func (s *DBStore) Stats(ctx context.Context) (Stats, error) {
 // Close закрывает БД.
 func (s *DBStore) Close() error {
 	return s.db.Close()
+}
+
+// DB возвращает нижележащий *sql.DB.
+//
+// Нужен тестам и диагностике: некоторые операции (например, прямой
+// UPDATE закешированных метаданных) сознательно не входят в интерфейс
+// Store, а проверить их результат требуется. В коде сервиса использовать
+// не следует — там есть типизированные методы.
+func (s *DBStore) DB() *sql.DB {
+	return s.db
 }
 
 // ph возвращает placeholder для N-го аргумента ($N для PG, ? для SQLite).

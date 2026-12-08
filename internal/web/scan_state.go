@@ -8,8 +8,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/iAHTOH/eopds/internal/platform/config"
-	"github.com/iAHTOH/eopds/internal/platform/logx"
 	"github.com/iAHTOH/eopds/internal/service/scanning/scansvc"
 	"github.com/iAHTOH/eopds/internal/store"
 )
@@ -161,27 +159,6 @@ func (s *Server) handleScanCancel(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, back, http.StatusSeeOther)
 }
 
-// scanLogger возвращает логгер сканера в соответствии с уровнем журнала
-// сервиса (EOPDS_LOG_LEVEL / секция log в config.json).
-//
-// Зачем не всегда LevelInfo: сканер пишет Debugf на каждую обработанную
-// книгу, а также Infof на старте/финише. Диагностика полезна при разборе
-// проблем, но при обычной работе она только занимает место в журнале и
-// тратит CPU на форматирование строк. Поэтому уровень берётся из общего
-// конфига: "debug" включает всё, "warn"/"error" отключает сводки.
-func scanLogger(cfg config.Config) *logx.Logger {
-	switch config.NormalizeLogLevel(cfg.LogLevel) {
-	case config.LogLevelDebug:
-		return logx.New(logx.LevelDebug)
-	case config.LogLevelWarn:
-		return logx.New(logx.LevelWarn)
-	case config.LogLevelError:
-		return logx.New(logx.LevelError)
-	default:
-		return logx.New(logx.LevelInfo)
-	}
-}
-
 // runScanBg выполняет сканирование в фоне. Контекст — фоновый (не запроса),
 // чтобы скан не обрывался при закрытии браузера.
 func (s *Server) runScanBg(roots []string, uid int64, fullRescan, useINPX bool) {
@@ -206,10 +183,10 @@ func (s *Server) runScanBg(roots []string, uid int64, fullRescan, useINPX bool) 
 		Workers: 0,
 		Zip:     true,
 		Exts:    defaultScanExts,
-		// Журнал сканера подчиняется общему уровню (EOPDS_LOG_LEVEL).
+		// Журнал сканера подчиняется текущему уровню из «Настройки → Журнал».
 		// При обычных настройках (info) диагностика не пишется вовсе, при
-		// debug — включается без правки кода и перезапуска с другими флагами.
-		Logger:     scanLogger(s.cfg),
+		// debug — включается без правки кода и перезапуска контейнера.
+		Logger:     s.scanLoggerFor(),
 		FullRescan: fullRescan,
 		UseINPX:    useINPX,
 		// Изъятые книги (DEL=1 без живой копии) импортируем только при INPX:

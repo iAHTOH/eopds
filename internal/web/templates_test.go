@@ -9,11 +9,13 @@ import (
 	"github.com/iAHTOH/eopds/internal/store"
 )
 
-// csrfTestFuncs — заглушки CSRF-функций для разбора шаблонов в тестах:
+// csrfTestFuncs — заглушки функций шаблонов для разбора в тестах:
 // на этапе разбора html/template требует, чтобы функция существовала.
 var csrfTestFuncs = template.FuncMap{
 	"csrfField": func() template.HTML { return "" },
 	"csrfToken": func() string { return "" },
+	// printfMsg есть в шаблонах плашек (например, результата очистки кеша).
+	"printfMsg": printfMsgAny,
 }
 
 // addCSRF добавляет заглушки CSRF в набор функций шаблона.

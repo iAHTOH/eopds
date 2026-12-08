@@ -91,6 +91,11 @@ func serve() error {
 	if err != nil {
 		return err
 	}
+	// Уровень журнала можно менять из «Настройки → Журнал». Пересоздаём
+	// логгер на LevelVar сервера: смена применится сразу, без рестарта.
+	log = slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{
+		Level: srv.SlogLevelVar(),
+	}))
 
 	// Пытаемся подключиться к БД (если сконфигурирована). Ошибка подключения
 	// не фатальна: сервер поднимется и покажет мастер установки/ошибку.
@@ -105,6 +110,11 @@ func serve() error {
 	defer cancelUpdate()
 	if st != nil {
 		srv.SetStore(st)
+		// Настройки журнала из БД («Настройки → Журнал») поверх ENV/конфига:
+		// то, что выбрал администратор в вебе, переживает перезапуск.
+		if err := srv.LoadLogSettings(ctx); err != nil {
+			log.Warn("настройки журнала", "err", err)
+		}
 		log.Info("БД подключена", "type", cfg.DBType, "version", version.String())
 		// Фоновое обслуживание БД (уборка просроченных токенов почты и т.п.).
 		// Контекст живёт до конца serve (см. defer ниже).

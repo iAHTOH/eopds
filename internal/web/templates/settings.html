@@ -12,7 +12,9 @@
     {{template "settings_general" .}}
     {{else if eq .Sec "updates"}}
     {{template "settings_updates" .}}
-    {{else if or (eq .Sec "log") (eq .Sec "invites") (eq .Sec "requests")}}
+    {{else if eq .Sec "log"}}
+    {{template "settings_log" .}}
+    {{else if or (eq .Sec "invites") (eq .Sec "requests")}}
     {{template "settings_stub" .}}
     {{else}}
     {{template "settings_general" .}}
@@ -317,6 +319,30 @@
   </div>
 </form>
 </section>
+{{end}}
+
+<h2 class="section-title" id="cache">{{T "settings.cache"}}</h2>
+<p class="muted">{{T "settings.clear_cache_hint"}}</p>
+<section class="form-section">
+<form method="post" action="/settings/clear-cache" class="danger-zone"
+      onsubmit="return confirm('{{T "settings.clear_cache_confirm"}}');">
+  {{csrfField}}
+  <input type="hidden" name="confirm" value="yes">
+  <div class="form-actions">
+    <button type="submit" class="btn btn-primary" id="clear-cache-btn">{{T "settings.clear_cache"}}</button>
+  </div>
+</form>
+{{if .CacheErr}}
+<div class="alert alert-err" role="alert">
+  {{if eq .CacheErr "busy"}}{{T "settings.clear_cache_err_busy"}}
+  {{else if eq .CacheErr "no_db"}}{{T "settings.clear_cache_err_no_db"}}
+  {{else}}{{T "settings.clear_cache_err_failed"}}{{end}}
+</div>
+{{end}}
+{{if .CacheDone}}
+<div class="alert alert-ok" role="status">
+  {{printfMsg (T "settings.clear_cache_done") .CacheBooks .CacheCovers}}
+</div>
 {{end}}
 
 <h2 class="section-title" id="danger">{{T "settings.danger"}}</h2>
@@ -990,6 +1016,56 @@
 </script>
 {{end}}
 {{end}}
+{{end}}
+
+{{define "settings_log"}}
+<header class="card-head">
+  <h1>{{T "settings.nav_log"}}</h1>
+  <p class="muted">{{T "settings.log_subtitle"}}</p>
+</header>
+
+{{if .LogSaved}}
+<div class="alert alert-ok" role="status">{{T "settings.log_saved"}}</div>
+{{end}}
+{{if .LogErr}}
+<div class="alert alert-err" role="alert">
+  {{if eq .LogErr "bad_level"}}{{T "settings.log_err_bad_level"}}
+  {{else if eq .LogErr "no_db"}}{{T "settings.log_err_no_db"}}
+  {{else}}{{T "settings.log_err_save"}}{{end}}
+</div>
+{{end}}
+
+<form method="post" action="/settings/log" class="form-grid">
+  {{csrfField}}
+
+  <fieldset class="field">
+    <legend class="field-label">{{T "settings.log_level"}}</legend>
+    <p class="muted">{{T "settings.log_level_hint"}}</p>
+    {{range .LogLevels}}
+    <label class="check">
+      <input type="radio" name="level" value="{{.}}"
+             {{if eq $.LogLevel .}}checked{{end}}>
+      <span>{{T (printf "settings.log_level_%s" .)}}</span>
+    </label>
+    {{end}}
+  </fieldset>
+
+  <div class="field">
+    <label class="check">
+      <input type="checkbox" name="http" value="1" {{if .LogHTTP}}checked{{end}}>
+      <span>{{T "settings.log_http"}}</span>
+    </label>
+    <p class="muted">{{T "settings.log_http_hint"}}</p>
+  </div>
+
+  <div class="form-actions">
+    <button type="submit" class="btn btn-primary">{{T "settings.log_save"}}</button>
+  </div>
+</form>
+
+<div class="alert alert-info" role="note">
+  {{T "settings.log_debug_hint"}}
+</div>
 {{end}}
 
 {{define "settings_stub"}}

@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"strings"
@@ -103,10 +104,37 @@ func (s *Server) updateData(r *http.Request, data map[string]any) {
 
 // printfMsg подставляет один строковый аргумент в шаблон с «%s».
 func printfMsg(format, arg string) string {
-	if strings.Contains(format, "%s") {
-		return strings.Replace(format, "%s", arg, 1)
+	return printfMsgAny(format, arg)
+}
+
+// printfMsgAny подставляет любое число аргументов в строку перевода.
+//
+// Первый аргумент — сам шаблон (уже переведённый). Заполнители %s
+// заменяются по порядку; если их меньше, чем аргументов, остаток
+// дописывается через запятую — лучше показать данные лишний раз, чем
+// потерять их молча.
+func printfMsgAny(format string, args ...any) string {
+	out := format
+	used := 0
+	for _, a := range args {
+		if !strings.Contains(out, "%s") {
+			break
+		}
+		out = strings.Replace(out, "%s", fmt.Sprint(a), 1)
+		used++
 	}
-	return format + ": " + arg
+	if used == 0 {
+		// Шаблон без заполнителей, но данные есть: не теряем их.
+		if len(args) > 0 && !strings.Contains(format, "%s") {
+			parts := make([]string, 0, len(args))
+			for _, a := range args {
+				parts = append(parts, fmt.Sprint(a))
+			}
+			return format + ": " + strings.Join(parts, ", ")
+		}
+		return format
+	}
+	return out
 }
 
 // otaAttemptDetailPath — файл с подробной причиной последней неудачи OTA

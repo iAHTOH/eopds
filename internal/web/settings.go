@@ -263,6 +263,15 @@ func (s *Server) settingsData(r *http.Request, data map[string]any) {
 		if e := r.URL.Query().Get("scan_err"); e != "" {
 			data["ScanErr"] = e
 		}
+		// Результат «Очистить кеш» (?cache_done=1&cb=…&cc=…).
+		if r.URL.Query().Get("cache_done") == "1" {
+			data["CacheDone"] = true
+			data["CacheBooks"] = itoa64(queryInt64(r, "cb"))
+			data["CacheCovers"] = itoa64(queryInt64(r, "cc"))
+		}
+		if e := r.URL.Query().Get("cache_err"); e != "" {
+			data["CacheErr"] = e
+		}
 
 		if sum, ok := loadScanSummary(ctx, st); ok {
 			data["ScanStatus"] = "done"
@@ -286,6 +295,10 @@ func (s *Server) settingsData(r *http.Request, data map[string]any) {
 
 	case "mail":
 		s.mailData(r, data, st)
+
+	case "log":
+		// Журнал: уровень и построчный лог запросов, применяются на лету.
+		s.logData(r, data)
 
 	case "updates":
 		// Самообновление доступно и без БД, но раздел доступен только
