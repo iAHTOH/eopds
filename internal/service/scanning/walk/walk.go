@@ -19,6 +19,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -109,13 +111,81 @@ func addNS(cnt *int64, d time.Duration) {
 // ms переводит наносекунды в миллисекунды (float, с долями).
 func ms(ns int64) float64 { return float64(ns) / float64(time.Millisecond) }
 
+// numCPU возвращает число доступных ядер с учётом лимита контейнера.
+//
+// runtime.NumCPU в контейнере видит ВСЕ ядра хоста, даже если контейнеру
+// выделена часть. Тогда автоподбор воркеров создал бы лишние горутины и
+// конкуренцию за CPU-квоту. Поэтому берём минимум из числа ядер и
+// cgroup-лимита; при отсутствии лимита работает NumCPU.
+func numCPU() int {
+	n := runtime.NumCPU()
+	if n < 1 {
+		n = 1
+	}
+	// cgroup v2.
+	if lim := readCgroupInt("/sys/fs/cgroup/cpu.max", true); lim > 0 && lim < int64(n) {
+		n = int(lim)
+	}
+	// cgroup v1.
+	if lim := readCgroupInt("/sys/fs/cgroup/cpu/cpu.cfs_quota_us", false); lim > 0 {
+		period := readCgroupInt("/sys/fs/cgroup/cpu/cpu.cfs_period_us", false)
+		if period <= 0 {
+			period = 100000
+		}
+		if q := lim / period; q > 0 && q < int64(n) {
+			n = int(q)
+		}
+	}
+	if n < 1 {
+		n = 1
+	}
+	return n
+}
+
+// readCgroupInt читает первое целое из файла cgroup.
+// cgroup v2 для CPU пишет "max 100000" — при divide берём первое поле.
+func readCgroupInt(path string, takeFirst bool) int64 {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return 0
+	}
+	fields := strings.Fields(string(b))
+	if len(fields) == 0 {
+		return 0
+	}
+	field := strings.TrimSpace(string(b))
+	if takeFirst || len(fields) > 1 {
+		field = fields[0]
+	}
+	if field == "max" {
+		return 0
+	}
+	v, err := strconv.ParseInt(field, 10, 64)
+	if err != nil {
+		return 0
+	}
+	return v
+}
+
+// normalizeWorkers приводит запрошенное число воркеров к корректному.
+//
+// 0 и отрицательные значения означают автоподбор по числу ядер: именно
+// такого контракта ждёт scansvc.Options (там передаётся Workers: 0).
+// Раньше 0 превращалось в 1, и веб-сканер работал в один поток.
+func normalizeWorkers(n int) int {
+	if n > 0 {
+		return n
+	}
+	return numCPU()
+}
+
 // Run выполняет сканирование. Возвращает итоговую статистику.
 //
 // Статистика также отправляется в поток как Record{Kind: KindStats}.
 func Run(opts Options) {
-	if opts.Workers < 1 {
-		opts.Workers = 1
-	}
+	// 0 означает автоподбор по числу ядер, а не один воркер: веб-сканер
+	// передаёт именно 0. См. normalizeWorkers.
+	opts.Workers = normalizeWorkers(opts.Workers)
 	log := opts.Logger
 	if log == nil {
 		// Защита от вызова без логгера (тесты/встраивание): walk.Run не должен
