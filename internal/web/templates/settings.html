@@ -330,6 +330,14 @@
   <input type="hidden" name="confirm" value="yes">
   <div class="form-actions">
     <button type="submit" class="btn btn-primary" id="clear-cache-btn">{{T "settings.clear_cache"}}</button>
+    <span class="muted" id="cache-size">
+      {{if .CacheKnown}}
+        {{T "settings.clear_cache_size"}} <b>{{.CacheBytes}}</b>,
+        {{printfMsg (T "settings.clear_cache_files") .CacheFiles .CacheCovers}}
+      {{else}}
+        {{T "settings.clear_cache_size_unknown"}}
+      {{end}}
+    </span>
   </div>
 </form>
 {{if .CacheErr}}

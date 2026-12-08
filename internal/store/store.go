@@ -124,6 +124,10 @@ type Store interface {
 	// onProgress вызывается после каждой порции (может быть nil).
 	ClearCachedMetadata(onProgress func(CacheProgress)) (ClearCacheResult, error)
 
+	// CacheSize возвращает текущий размер кеша метаданных (файлы обложек,
+	// объём аннотаций, число записей) — для показа рядом с кнопкой очистки.
+	CacheSize() CacheSize
+
 	// PreloadIngestCaches заранее читает справочники в кэш импорта, чтобы
 	// не делать SELECT на каждую первую встречу автора/жанра во время скана.
 	// Это оптимизация: при ошибке импорт продолжит работать без неё.

@@ -200,3 +200,70 @@ func (s *DBStore) selectCacheIDs() (ids, annIDs, trIDs []int64, err error) {
 	}
 	return ids, annIDs, trIDs, rows.Err()
 }
+
+// CacheSize — размер кеша метаданных (для показа рядом с кнопкой очистки).
+type CacheSize struct {
+	Known       bool  `json:"known"`       // удалось ли что-то посчитать
+	Bytes       int64 `json:"bytes"`       // суммарный размер покрытия и аннотаций
+	Files       int64 `json:"files"`       // число файлов в файловом кеше обложек
+	Covers      int64 `json:"covers"`      // записей в book_covers
+	CoverBytes  int64 `json:"cover_bytes"` // размер файлов кеша обложек
+	Annotations int64 `json:"annotations"` // книг с непустой аннотацией
+	Translators int64 `json:"translators"` // книг с заполненным переводчиком
+}
+
+// CacheSize считает текущий размер кеша метаданных.
+//
+// Считаем то, что реально занимает место: файлы обложек на диске
+// (<config>/covers) и текст аннотаций в БД. Число файлов и записей нужно
+// для наглядности: «сброшено 0» иначе выглядит как поломка.
+//
+// Ошибки подсчёта не считаем фатальными: страница настроек не должна
+// падать из-за того, что каталог не читается. Тогда Known = false и UI
+// пишет «размер неизвестен».
+func (s *DBStore) CacheSize() CacheSize {
+	var cs CacheSize
+
+	// Файлы кеша обложек.
+	if s.cacheDir != "" {
+		if entries, err := os.ReadDir(s.cacheDir); err == nil {
+			cs.Known = true
+			for _, e := range entries {
+				if e.IsDir() || !isCoverCacheName(e.Name()) {
+					continue
+				}
+				info, ierr := e.Info()
+				if ierr != nil {
+					continue
+				}
+				cs.Files++
+				cs.CoverBytes += info.Size()
+			}
+		}
+	}
+
+	// Записи и текст в БД. octet_length разный в SQLite (length) и PG
+	// (octet_length для text = байты), поэтому считаем через два запроса
+	// с общим условием, а размер аннотаций берём в символах — этого
+	// достаточно для оценки «сколько занимает кеш».
+	q := "SELECT count(*), coalesce(sum(length(annotation)), 0) FROM books WHERE annotation <> ''"
+	var cnt, annBytes int64
+	if err := s.db.QueryRow(q).Scan(&cnt, &annBytes); err == nil {
+		cs.Known = true
+		cs.Annotations = cnt
+		cs.Bytes += annBytes
+	}
+
+	// Переводчик: сам текст невелик, считаем только число книг.
+	if err := s.db.QueryRow("SELECT count(*) FROM books WHERE translator IS NOT NULL").Scan(&cs.Translators); err == nil {
+		cs.Known = true
+	}
+
+	// Обложки: записи в таблице (файлы уже посчитаны выше).
+	if err := s.db.QueryRow("SELECT count(*) FROM book_covers").Scan(&cs.Covers); err == nil {
+		cs.Known = true
+	}
+
+	cs.Bytes += cs.CoverBytes
+	return cs
+}

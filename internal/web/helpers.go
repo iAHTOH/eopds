@@ -262,3 +262,28 @@ func langForMail(r *http.Request, u *store.User) string {
 	}
 	return mail.Lang("")
 }
+
+// humanBytes переводит байты в «12,3 МБ» для показа в интерфейсе.
+//
+// Отдельно от kb(): тот округляет до целых КБ и на маленьких значениях
+// даёт «0 КБ», что рядом с кнопкой очистки выглядит как поломка.
+func humanBytes(n int64) string {
+	if n < 0 {
+		n = 0
+	}
+	const (
+		kb = 1024
+		mb = 1024 * kb
+		gb = 1024 * mb
+	)
+	switch {
+	case n >= gb:
+		return strconv.FormatFloat(float64(n)/float64(gb), 'f', 2, 64) + " ГБ"
+	case n >= mb:
+		return strconv.FormatFloat(float64(n)/float64(mb), 'f', 1, 64) + " МБ"
+	case n >= kb:
+		return strconv.FormatInt(n/kb, 10) + " КБ"
+	default:
+		return strconv.FormatInt(n, 10) + " Б"
+	}
+}

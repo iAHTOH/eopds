@@ -121,3 +121,42 @@ func TestIsCoverCacheName(t *testing.T) {
 		}
 	}
 }
+
+// TestCacheSize — размер кеша считается до и обнуляется после очистки.
+//
+// Показатель нужен рядом с кнопкой: без него «сброшено 0» не отличить
+// от «кнопка не нажалась».
+func TestCacheSize(t *testing.T) {
+	libDir := t.TempDir()
+	writeBook(t, libDir, "god.fb2", fb2WithAnnotation)
+	st := newLibTestStore(t, libDir)
+	ctx := context.Background()
+	id := importOne(t, st, "god.fb2", "Трудно быть богом")
+
+	if _, err := st.BookCover(ctx, id); err != nil {
+		t.Logf("обложки нет (ожидаемо): %v", err)
+	}
+
+	before := st.CacheSize()
+	if !before.Known {
+		t.Fatal("размер кеша должен считаться")
+	}
+	if before.Annotations != 1 {
+		t.Errorf("Annotations = %d, ожидалось 1", before.Annotations)
+	}
+	if before.Bytes <= 0 {
+		t.Errorf("Bytes = %d, ожидалось > 0 (аннотация занимает место)", before.Bytes)
+	}
+
+	if _, err := st.ClearCachedMetadata(nil); err != nil {
+		t.Fatalf("clear: %v", err)
+	}
+	after := st.CacheSize()
+	if after.Annotations != 0 || after.Translators != 0 || after.Covers != 0 {
+		t.Errorf("после очистки кеша остались данные: ann=%d tr=%d cov=%d",
+			after.Annotations, after.Translators, after.Covers)
+	}
+	if after.Bytes > 0 {
+		t.Errorf("после очистки Bytes = %d, ожидалось 0", after.Bytes)
+	}
+}

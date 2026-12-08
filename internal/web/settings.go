@@ -272,6 +272,13 @@ func (s *Server) settingsData(r *http.Request, data map[string]any) {
 		if e := r.URL.Query().Get("cache_err"); e != "" {
 			data["CacheErr"] = e
 		}
+		// Размер кеша: показывается рядом с кнопкой очистки, чтобы было
+		// видно и до, и после нажатия.
+		cs := st.CacheSize()
+		data["CacheKnown"] = cs.Known
+		data["CacheBytes"] = humanBytes(cs.Bytes)
+		data["CacheFiles"] = itoa64(cs.Files)
+		data["CacheCovers"] = itoa64(cs.Annotations)
 
 		if sum, ok := loadScanSummary(ctx, st); ok {
 			data["ScanStatus"] = "done"
