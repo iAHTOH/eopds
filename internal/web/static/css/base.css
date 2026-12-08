@@ -179,6 +179,12 @@ a:hover {
   background: var(--hover-bg);
 }
 
+/* display:inline-flex у .icon-btn перебивает атрибут hidden, поэтому
+   скрытие задаём явно (кнопка «минус» у единственного каталога). */
+.icon-btn[hidden] {
+  display: none;
+}
+
 /* --- Контент --- */
 .page {
   max-width: 980px;

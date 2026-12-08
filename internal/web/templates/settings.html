@@ -202,12 +202,30 @@
 </script>
 {{end}}
 
+<!-- Строка каталога сканирования: минус (удалить) и плюс (добавить) стоят
+     рядом, в конце строки. Кнопка «минус» скрыта, пока каталог в списке
+     один: удалять нечего, а «добавить» всё равно доступно. -->
+{{define "scan_dir_row"}}
+<div class="scan-dir-row">
+  <input name="path" value="{{.}}" placeholder="{{T "settings.scan_example"}}" spellcheck="false">
+  <button type="button" class="icon-btn dir-remove" title="{{T "settings.remove_dir"}}" aria-label="{{T "settings.remove_dir"}}">
+    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M5 12h14"/></svg>
+  </button>
+  <button type="button" class="icon-btn dir-add" title="{{T "settings.add_dir"}}" aria-label="{{T "settings.add_dir"}}">
+    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+  </button>
+</div>
+{{end}}
+
 {{define "settings_scan"}}
 <header class="card-head">
   <h1>{{T "settings.nav_scan"}}</h1>
   <p class="muted">{{T "settings.scan_subtitle"}}</p>
 </header>
 
+<!-- Строка каталога сканирования: минус (удалить) и плюс (добавить) стоят
+     рядом, в конце строки. Кнопка «минус» скрыта, пока каталог в списке
+     один: удалять нечего, а «добавить» всё равно доступно. -->
 <!-- Плашка прогресса фонового сканирования (управляется через /scan/status). -->
 <div id="scan-progress" class="alert alert-info" role="status" hidden>
   <strong id="sp-title">Сканирование идёт…</strong>
@@ -254,29 +272,13 @@
   {{csrfField}}
   <div id="scan-dirs-list" class="scan-dirs-list">
     {{range .ScanPaths}}
-    <div class="scan-dir-row">
-      <input name="path" value="{{.}}" placeholder="{{T "settings.scan_example"}}" spellcheck="false">
-      <button type="button" class="icon-btn dir-remove" title="{{T "settings.remove_dir"}}" aria-label="{{T "settings.remove_dir"}}">
-        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M5 12h14"/></svg>
-      </button>
-    </div>
+    {{template "scan_dir_row" .}}
     {{end}}
   </div>
-  <!-- Эталон строки каталога: JS клонирует её, если строк в списке пока нет
-       (чистая установка — каталоги не заданы). -->
+  <!-- Эталон строки каталога: JS клонирует её при добавлении каталога. -->
   <template id="scan-dir-tpl">
-    <div class="scan-dir-row">
-      <input name="path" value="" placeholder="{{T "settings.scan_example"}}" spellcheck="false">
-      <button type="button" class="icon-btn dir-remove" title="{{T "settings.remove_dir"}}" aria-label="{{T "settings.remove_dir"}}">
-        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M5 12h14"/></svg>
-      </button>
-    </div>
+    {{template "scan_dir_row" ""}}
   </template>
-  <div class="form-actions">
-    <button type="button" class="icon-btn" id="add-scan-dir" title="{{T "settings.add_dir"}}" aria-label="{{T "settings.add_dir"}}">
-      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
-    </button>
-  </div>
   <!-- Каталоги и переключатель INPX применяются при нажатии
        «Запустить сканирование» (отдельной кнопки сохранения нет). -->
   <label class="switch" title="{{T "scan.use_inpx_hint"}}">
@@ -284,7 +286,6 @@
     <span class="switch-slider" aria-hidden="true"></span>
     <span class="switch-label">{{T "scan.use_inpx"}}</span>
   </label>
-  <p class="small muted" style="margin:.4rem 0 0">{{T "scan.use_inpx_hint"}}</p>
   <p class="small muted" style="margin:.2rem 0 0">{{T "scan.use_inpx_save_hint"}}</p>
 
   <!-- Импорт изъятых книг: записи DEL=1 без живой копии попадают в каталог
@@ -295,7 +296,6 @@
     <span class="switch-slider" aria-hidden="true"></span>
     <span class="switch-label">{{T "scan.import_restricted"}}</span>
   </label>
-  <p class="small muted" style="margin:.4rem 0 0">{{T "scan.import_restricted_hint"}}</p>
   <p class="small muted" style="margin:.2rem 0 0">{{T "scan.import_restricted_off"}}</p>
 </form>
 </section>
@@ -383,36 +383,66 @@
 <script>
 (function(){
   // Управление списком каталогов.
+  //
+  // В каждой строке две кнопки: «минус» (удалить строку) и «плюс»
+  // (добавить новую сразу под этой). Кнопка «минус» видна только когда
+  // каталогов больше одного: единственную строку удалять нечего.
   var list = document.getElementById('scan-dirs-list');
-  var add = document.getElementById('add-scan-dir');
   var tpl = document.getElementById('scan-dir-tpl');
-  if (add && list) {
-    // newRow() возвращает новый элемент строки каталога: клонирует первую
-    // существующую строку, а если список пуст (чистая установка — каталоги
-    // ещё не заданы) — берёт эталон из <template>.
+  if (list) {
+    // syncRemove(): показывает/скрывает «минус» во всех строках по числу
+    // строк. Вызывается после любого добавления и удаления.
+    function syncRemove() {
+      var rows = list.querySelectorAll('.scan-dir-row');
+      var many = rows.length > 1;
+      for (var i = 0; i < rows.length; i++) {
+        var b = rows[i].querySelector('.dir-remove');
+        if (b) b.hidden = !many;
+      }
+    }
+
+    // newRow() возвращает новую строку: клонирует эталон из <template>.
+    // Клонируем именно эталон, а не существующую строку: у неё уже может
+    // быть введён текст, и копия унаследовала бы его как value.
     function newRow() {
-      var src = list.querySelector('.scan-dir-row');
-      if (src) return src.cloneNode(true);
       if (tpl && tpl.content && tpl.content.firstElementChild) {
         return tpl.content.firstElementChild.cloneNode(true);
       }
       return null;
     }
-    add.addEventListener('click', function(){
-      var clone = newRow();
-      if (!clone) return;
-      var input = clone.querySelector('input');
-      if (input) input.value = '';
-      list.appendChild(clone);
-      if (input) input.focus();
-    });
+
     list.addEventListener('click', function(e){
-      var btn = e.target.closest('.dir-remove');
-      if (!btn) return;
+      var addBtn = e.target.closest('.dir-add');
+      if (addBtn) {
+        var row = addBtn.closest('.scan-dir-row');
+        var clone = newRow();
+        if (!clone) return;
+        var input = clone.querySelector('input');
+        if (input) input.value = '';
+        // Новая строка встаёт сразу за той, где нажали «плюс».
+        if (row && row.parentNode === list) {
+          list.insertBefore(clone, row.nextSibling);
+        } else {
+          list.appendChild(clone);
+        }
+        syncRemove();
+        if (input) input.focus();
+        return;
+      }
+      var rmBtn = e.target.closest('.dir-remove');
+      if (!rmBtn) return;
       var rows = list.querySelectorAll('.scan-dir-row');
-      if (rows.length > 1) { btn.closest('.scan-dir-row').remove(); }
-      else { var i = btn.closest('.scan-dir-row').querySelector('input'); if (i) i.value = ''; }
+      if (rows.length > 1) {
+        rmBtn.closest('.scan-dir-row').remove();
+        syncRemove();
+      } else {
+        // Последний каталог: не удаляем строку, просто очищаем поле.
+        var i = rmBtn.closest('.scan-dir-row').querySelector('input');
+        if (i) i.value = '';
+      }
     });
+
+    syncRemove();
   }
 
   // «Запустить сканирование» одновременно СОХРАНЯЕТ каталоги и переключатель

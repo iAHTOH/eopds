@@ -173,8 +173,26 @@ func TestScanSettingsHasRowTemplate(t *testing.T) {
 	if !strings.Contains(html, `id="scan-dir-tpl"`) {
 		t.Fatalf("нет эталона строки каталога #scan-dir-tpl (плюсик не работает):\n%s", html)
 	}
-	if !strings.Contains(html, `id="add-scan-dir"`) {
-		t.Fatalf("нет кнопки добавления каталога #add-scan-dir")
+	// Кнопка «плюс» теперь в самой строке каталога (сразу за «минусом»),
+	// а не отдельной кнопкой под списком.
+	if !strings.Contains(html, `class="icon-btn dir-add"`) {
+		t.Fatalf("нет кнопки добавления каталога .dir-add")
+	}
+	if !strings.Contains(html, `class="icon-btn dir-remove"`) {
+		t.Fatalf("нет кнопки удаления каталога .dir-remove")
+	}
+	// Подписи под переключателями убраны: текст остался только в title
+	// (подсказка при наведении), иначе страница слишком длинная.
+	if strings.Contains(html, `style="margin:.4rem 0 0">scan.use_inpx_hint`) ||
+		strings.Contains(html, `style="margin:.4rem 0 0">scan.import_restricted_hint`) {
+		t.Fatalf("подписи под переключателями должны быть убраны (оставлены только в title)")
+	}
+	// В тестах T — заглушка, возвращающая ключ, поэтому проверяем ключи.
+	if !strings.Contains(html, `title="scan.use_inpx_hint"`) {
+		t.Fatalf("подсказка use_inpx должна остаться в title")
+	}
+	if !strings.Contains(html, `title="scan.import_restricted_hint"`) {
+		t.Fatalf("подсказка import_restricted должна остаться в title")
 	}
 	// Эталон — внутри <template>, то есть вне видимого списка: при пустом
 	// ScanPaths в #scan-dirs-list не должно быть ни одной .scan-dir-row.
@@ -236,5 +254,68 @@ func TestScanSettingsINPXChecked(t *testing.T) {
 	}
 	if !strings.Contains(tag, "checked") {
 		t.Fatalf("переключатель use_inpx не отмечен при включённой настройке: %q", tag)
+	}
+}
+
+// TestScanDirRowButtons — строка каталога содержит обе кнопки: «минус»
+// и «плюс» рядом в конце строки.
+//
+// Управление списком (скрытие «минуса» при единственном каталоге) делает JS,
+// поэтому проверяем: разметка единая для списка и эталона <template>,
+// и в строке есть именно .dir-remove и .dir-add — иначе обработчик
+// делегирования не найдёт кнопки и они молча не работают.
+func TestScanDirRowButtons(t *testing.T) {
+	tmpl := template.New("layout").Funcs(addCSRF(template.FuncMap{
+		"T":        func(k string) string { return k },
+		"langName": func(int) string { return "" },
+		"langCode": func(string) int { return 9 },
+		"roleName": roleName,
+		"kb":       func(int64) string { return "0" },
+		"trim":     func(s string, n int) string { return s },
+		"initial":  func(s string) string { return s },
+		"div2":     div2,
+		"seq":      seq,
+		"mul2":     mul2,
+	}))
+	if _, err := tmpl.ParseFS(templatesFS,
+		"templates/layout.html", "templates/chrome.html",
+		"templates/lib_parts.html", "templates/library_entities.html",
+		"templates/settings_parts.html", "templates/settings.html"); err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	data := map[string]any{
+		"User":      &store.User{ID: 1, Username: "admin", Role: "admin", IsRoot: true},
+		"IsAdmin":   true,
+		"Sec":       "scan",
+		"NavGroups": []any{},
+		// Один каталог: кнопка «минус» отрисована, но скрыта до добавления
+		// второго (это делает syncRemove в JS).
+		"ScanPaths": []string{"/books"},
+	}
+	var buf bytes.Buffer
+	if err := tmpl.ExecuteTemplate(&buf, "layout", data); err != nil {
+		t.Fatalf("execute: %v", err)
+	}
+	html := buf.String()
+
+	rows := strings.Count(html, `class="scan-dir-row"`)
+	if rows != 2 {
+		// Одна строка в списке + эталон в <template>.
+		t.Errorf("строк .scan-dir-row = %d, ожидалось 2 (список + эталон)", rows)
+	}
+	if strings.Count(html, `class="icon-btn dir-add"`) != rows {
+		t.Errorf("кнопок .dir-add = %d, ожидалось по одной в каждой строке (%d)",
+			strings.Count(html, `class="icon-btn dir-add"`), rows)
+	}
+	if strings.Count(html, `class="icon-btn dir-remove"`) != rows {
+		t.Errorf("кнопок .dir-remove = %d, ожидалось по одной в каждой строке (%d)",
+			strings.Count(html, `class="icon-btn dir-remove"`), rows)
+	}
+	// Отдельной кнопки добавления под списком больше нет.
+	if strings.Contains(html, `id="add-scan-dir"`) {
+		t.Error("кнопка #add-scan-dir должна быть убрана: плюс теперь в строке")
+	}
+	if !strings.Contains(html, `value="/books"`) {
+		t.Error("значение каталога не попало в строку")
 	}
 }
