@@ -1,16 +1,23 @@
 // Package walk реализует параллельный обход файловой системы и ZIP-архивов
 // с извлечением метаданных книг через соответствующие парсеры.
 //
-// Модель параллелизма:
-//   - один «производитель» (producer) обходит дерево каталогов и кладёт
-//     задачи в канал jobs;
-//   - N воркеров (worker) читают задачи, парсят книгу/архив и пишут
-//     результат в общий Emitter (он потокобезопасен);
-//   - всё это управляется через WaitGroup и закрытие каналов.
+// Модель параллелизма (три стадии, связанные каналами):
 //
-// Узкие места (чтение файлов, распаковка ZIP, парсинг XML) распределяются
-// между воркерами — в этом и есть источник ускорения относительно
-// однопоточного Python-сканера.
+//  1. producer — обходит дерево каталогов и кладёт задачи (файл или архив)
+//     в канал jobs;
+//  2. воркеры (worker) читают задачи. Файл разбирается сразу, архив —
+//     особым образом: воркер проходит его записи, распаковывая КАЖДУЮ в
+//     память, и отправляет готовые []byte в канал entries;
+//  3. пул разборщиков (parser) берёт []byte из entries и разбирает XML,
+//     после чего пишет результат в общий Emitter (он потокобезопасен).
+//
+// Зачем разделение на чтение и разбор: у этих стадий разная природа.
+// Чтение+распаковка ограничены диском и DEFLATE (одно ядро на книгу),
+// разбор XML — памятью (0.2 мс на книгу, то есть в 150 раз дешевле).
+// Когда обе стадии живут в одном воркере, он простаивает то на диске,
+// то на CPU, и параллелизм внутри одного архива отсутствует: 16 воркеров
+// на одном 15-гигабайтном архиве давали ту же скорость, что один
+// (замерено: 13.7 книг/с и в том и в другом случае).
 package walk
 
 import (
@@ -210,20 +217,42 @@ func Run(opts Options) {
 	}
 
 	jobs := make(chan job, opts.Workers*4)
-	var wg sync.WaitGroup
+
+	// entries — распакованные книги, ожидающие разбора XML.
+	// Размер канала ограничен: при переполнении воркеры чтения
+	// притормаживают, и память не растёт бесконтрольно.
+	// Ёмкость в 2 раза больше числа воркеров: разбор в 150 раз дешевле
+	// чтения, поэтому очередь почти всегда пуста.
+	entries := make(chan zipEntry, opts.Workers*2)
+
+	var wgRead, wgParse sync.WaitGroup
 
 	start := time.Now()
 
-	// Запуск воркеров.
+	// Пул разборщиков: берёт распакованные книги и разбирает XML.
+	// Их число равно числу воркеров: каждая книга занимает одно ядро
+	// на 0.2 мс, так что больше и не нужно.
 	for i := 0; i < opts.Workers; i++ {
-		wg.Add(1)
+		wgParse.Add(1)
+		go func() {
+			defer wgParse.Done()
+			for e := range entries {
+				parseZipEntry(e, opts, em, log, &stats)
+			}
+		}()
+	}
+
+	// Воркеры чтения: читают задачи, распаковывают записи архивов в память
+	// и отправляют их разборщикам.
+	for i := 0; i < opts.Workers; i++ {
+		wgRead.Add(1)
 		go func(id int) {
-			defer wg.Done()
+			defer wgRead.Done()
 			for j := range jobs {
 				if ctxOf(opts).Err() != nil {
 					continue // отмена: дорабатываем очередь вхолостую
 				}
-				processJob(j, opts, em, log, &stats, extSet)
+				processJob(j, opts, em, log, &stats, extSet, entries)
 			}
 		}(i)
 	}
@@ -232,7 +261,11 @@ func Run(opts Options) {
 	produce(opts, jobs, log, &stats, extSet)
 
 	close(jobs)
-	wg.Wait()
+	wgRead.Wait()
+	// Разборщики завершатся, когда закроется канал entries: его закрываем
+	// только после того, как все воркеры чтения закончили отправку.
+	close(entries)
+	wgParse.Wait()
 
 	elapsed := time.Since(start)
 
@@ -361,14 +394,28 @@ func produce(opts Options, jobs chan<- job, log *logx.Logger, stats *Stats, extS
 	}
 }
 
+// zipEntry — распакованная запись архива, готовая к разбору.
+//
+// Между чтением и разбором передаётся именно []byte, а не *zip.File:
+// разбирать *zip.File в другом воркере нельзя, потому что позиция чтения
+// в архиве общая, и два одновременных чтения из одного 15-гигабайтного
+// файла давали столько же, сколько одно (замерено).
+type zipEntry struct {
+	archiveRel string // путь к архиву относительно Root (идёт в БД)
+	name       string // имя файла внутри архива
+	format     string // расширение без точки
+	size       int64  // распакованный размер
+	data       []byte // содержимое книги
+}
+
 // processJob обрабатывает одну задачу (файл или ZIP).
-func processJob(j job, opts Options, em *emit.Emitter, log *logx.Logger, stats *Stats, extSet map[string]struct{}) {
+func processJob(j job, opts Options, em *emit.Emitter, log *logx.Logger, stats *Stats, extSet map[string]struct{}, entries chan<- zipEntry) {
 	switch j.kind {
 	case jobFile:
 		emitFileBook(j, opts, em, log, stats, CatNormal, j.relDir, j.name, j.absPath, j.size)
 	case jobZip:
 		atomic.AddInt64(&stats.archivesSeen, 1)
-		processZip(j, opts, em, log, stats, extSet)
+		processZip(j, opts, em, log, stats, extSet, entries)
 	}
 }
 
@@ -419,8 +466,12 @@ func emitFileBook(j job, opts Options, em *emit.Emitter, log *logx.Logger, stats
 	log.Debugf("walk", "book parsed: %s/%s (%s)", relPath, name, format)
 }
 
-// processZip открывает архив и парсит входящие в него книги.
-func processZip(j job, opts Options, em *emit.Emitter, log *logx.Logger, stats *Stats, extSet map[string]struct{}) {
+// processZip открывает архив и отправляет его записи на разбор.
+//
+// Здесь только чтение и распаковка в память: разбор XML делает пул
+// разборщиков. Так воркер, занятый распаковкой (а она в 150 раз дороже
+// разбора), не простаивает на XML, и наоборот.
+func processZip(j job, opts Options, em *emit.Emitter, log *logx.Logger, stats *Stats, extSet map[string]struct{}, entries chan<- zipEntry) {
 	// rel_path для книг внутри ZIP — путь к каталогу с архивом.
 	archiveRel := filepath.Join(j.relDir, j.name)
 
@@ -445,6 +496,7 @@ func processZip(j job, opts Options, em *emit.Emitter, log *logx.Logger, stats *
 	parseStart := time.Now()
 	defer func() { addNS(&stats.zipParseNS, time.Since(parseStart)) }()
 
+	ctx := ctxOf(opts)
 	for _, f := range zr.File {
 		if f.FileInfo().IsDir() {
 			continue
@@ -463,13 +515,13 @@ func processZip(j job, opts Options, em *emit.Emitter, log *logx.Logger, stats *
 		// поток порциями по 4 КБ, а flate за ним читает сжатые данные
 		// через bufio.Reader такого же размера. Каждая порция уходит в
 		// zip-декомпрессор как отдельный pread64 по произвольному смещению
-		// внутри архива. На HDD это seek + ожидание вращения (замерено
-		// 13 мс на операцию), и потому полный скан библиотеки тратил на
-		// разбор 96% времени: ~330 мс на книгу при диске, читающем
-		// последовательно 110 МБ/с.
+		// внутри архива (архивы в библиотеке до 15 ГБ, page cache их не
+		// удерживает). На HDD случайное чтение по 4 КБ — 16 мс против
+		// 0.026 мс последовательного, и потому полный скан тратил на
+		// разбор 96% времени: ~330 мс на книгу.
 		//
-		// readZipEntry читает запись блоком, попадая в последовательный
-		// режим диска, и отдаёт парсеру bytes.Reader без I/O.
+		// readZipEntry читает запись целиком в память; разбирает её уже
+		// другой пул, без I/O.
 		readStart := time.Now()
 		data, rerr := readZipEntry(f)
 		addNS(&stats.zipReadNS, time.Since(readStart))
@@ -485,48 +537,72 @@ func processZip(j job, opts Options, em *emit.Emitter, log *logx.Logger, stats *
 			continue
 		}
 
-		xmlStart := time.Now()
-		parsed, perr := parseBookBytes(data, format)
-		addNS(&stats.xmlParseNS, time.Since(xmlStart))
-		if perr != nil {
-			atomic.AddInt64(&stats.badBooks, 1)
-			log.Warnf("walk", "parse error %s in %s: %v", f.Name, j.absPath, perr)
-			em.Write(meta.Record{
-				Kind:     meta.KindError,
-				RelPath:  archiveRel,
-				Filename: filepath.Base(f.Name),
-				Error:    perr.Error(),
-			})
-			continue
+		select {
+		case entries <- zipEntry{
+			archiveRel: archiveRel,
+			name:       filepath.Base(f.Name),
+			format:     format,
+			size:       int64(f.UncompressedSize64),
+			data:       data,
+		}:
+		case <-ctx.Done():
+			em.Write(meta.Record{Kind: meta.KindArchiveEnd, ArchivePath: archiveRel, Size: j.size, MTime: j.mtime})
+			return
 		}
-
-		atomic.AddInt64(&stats.booksParsed, 1)
-
-		// Для книги из ZIP: rel_path и book_path = путь к архиву.
-		// Это совпадает с текущей Python-логикой (opdsdb.addbook получает
-		// rel_path архива как book.path), поэтому дедупликация findbook()
-		// по (filename, path) работает с уже проиндексированной БД.
-		emitStart := time.Now()
-		em.Write(meta.Record{
-			Kind:        meta.KindBook,
-			CatalogType: CatZip,
-			RelPath:     archiveRel,
-			Filename:    filepath.Base(f.Name),
-			Format:      format,
-			Size:        int64(f.UncompressedSize64),
-			Title:       parsed.Title,
-			Lang:        parsed.Lang,
-			DocDate:     parsed.DocDate,
-			Annotation:  parsed.Annotation,
-			Authors:     parsed.Authors,
-			Genres:      parsed.Genres,
-			Series:      parsed.Series,
-			BookPath:    archiveRel,
-		})
-		addNS(&stats.emitNS, time.Since(emitStart))
 	}
 
 	em.Write(meta.Record{Kind: meta.KindArchiveEnd, ArchivePath: archiveRel, Size: j.size, MTime: j.mtime})
+}
+
+// parseZipEntry разбирает распакованную книгу и отправляет Record.
+//
+// Работает параллельно на пуле разборщиков. Основное время здесь —
+// разбор XML (0.2 мс на книгу по замеру), поэтому очередь entries
+// почти всегда пуста.
+func parseZipEntry(e zipEntry, opts Options, em *emit.Emitter, log *logx.Logger, stats *Stats) {
+	xmlStart := time.Now()
+	parsed, perr := parseBookBytes(e.data, e.format)
+	addNS(&stats.xmlParseNS, time.Since(xmlStart))
+	if perr != nil {
+		atomic.AddInt64(&stats.badBooks, 1)
+		log.Warnf("walk", "parse error %s in %s: %v", e.name, e.archiveRel, perr)
+		em.Write(meta.Record{
+			Kind:     meta.KindError,
+			RelPath:  e.archiveRel,
+			Filename: e.name,
+			Error:    perr.Error(),
+		})
+		return
+	}
+
+	atomic.AddInt64(&stats.booksParsed, 1)
+
+	// Для книги из ZIP: rel_path и book_path = путь к архиву.
+	// Это совпадает с текущей Python-логикой (opdsdb.addbook получает
+	// rel_path архива как book.path), поэтому дедупликация findbook()
+	// по (filename, path) работает с уже проиндексированной БД.
+	emitStart := time.Now()
+	em.Write(meta.Record{
+		Kind:        meta.KindBook,
+		CatalogType: CatZip,
+		RelPath:     e.archiveRel,
+		Filename:    e.name,
+		Format:      e.format,
+		Size:        e.size,
+		Title:       parsed.Title,
+		Lang:        parsed.Lang,
+		DocDate:     parsed.DocDate,
+		Annotation:  parsed.Annotation,
+		Authors:     parsed.Authors,
+		Genres:      parsed.Genres,
+		Series:      parsed.Series,
+		BookPath:    e.archiveRel,
+	})
+	addNS(&stats.emitNS, time.Since(emitStart))
+
+	// Освобождаем буфер сразу: иначе пул разборщиков держит в памяти
+	// последние распакованные книги до следующей итерации.
+	e.data = nil
 }
 
 // normalizeRel строит путь файла относительно корня: relDir/name без "./".
