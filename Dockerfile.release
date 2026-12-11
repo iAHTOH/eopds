@@ -1,7 +1,7 @@
 # Рантайм-образ для релиза через goreleaser (dockers_v2).
 # Бинарник eopds уже собран goreleaser и лежит в контексте сборки в
 # подкаталоге платформы: $TARGETPLATFORM/eopds (например linux/amd64/eopds).
-FROM alpine:3.24
+FROM alpine:3.25
 
 # TARGETPLATFORM прокидывается BuildKit (linux/amd64, linux/arm64).
 # Бинарник лежит в контексте как $TARGETPLATFORM/eopds.

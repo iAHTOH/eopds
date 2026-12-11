@@ -28,7 +28,7 @@ RUN VERSION="$(cat /VERSION)" && \
     -o /out/eopds ./cmd/eopds
 
 # --- Рантайм ---
-FROM alpine:3.24
+FROM alpine:3.25
 RUN apk add --no-cache ca-certificates tzdata \
     && adduser -D -u 1000 eopds \
     && mkdir -p /config /books \
