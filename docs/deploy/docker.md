@@ -1,130 +1,68 @@
-# Запуск в Docker
+# Развёртывание в Docker
 
-## Требования
+Официальные образы `ghcr.io/iahtoh/eopds` доступны для Linux на `amd64`
+и `arm64`. Для установки и обновления данных нужен постоянный каталог
+`/config`. Книги обычно монтируют в `/books` только для чтения.
 
-- Docker 24+
-- Docker Compose v2+
-- (опционально) внешний PostgreSQL 14+ для производственного использования
-- каталог с книгами
+## PostgreSQL с Compose
 
-## Вариант 1: PostgreSQL (рекомендуется)
-
-> Пароль БД **не имеет дефолта** и не должен храниться в git. Задайте его
-> через переменную окружения / `.env` (`EOPDS_DB_PASSWORD`) и используйте
-> то же значение при создании роли в PostgreSQL. Сгенерировать надёжный
-> пароль: `openssl rand -base64 24`.
-
-```yaml
-services:
-  eopds:
-    image: ghcr.io/iahtoh/eopds:latest
-    container_name: eopds
-    restart: unless-stopped
-    ports:
-      - "8080:8080"
-    environment:
-      TZ: Europe/Moscow
-      EOPDS_DB_TYPE: postgres
-      EOPDS_DB_HOST: 10.16.88.10
-      EOPDS_DB_PORT: 5432
-      EOPDS_DB_NAME: eopds
-      EOPDS_DB_USER: eopds
-      EOPDS_DB_PASSWORD: ${EOPDS_DB_PASSWORD:?set in .env}
-    volumes:
-      - ./config:/config
-      - /srv/books:/books:ro
-```
-
-Подготовка БД (пароль подставьте свой — тот же, что в `.env`):
-
-```sql
-CREATE USER eopds WITH PASSWORD 'ЗАМЕНИТЕ_НА_СИЛЬНЫЙ_ПАРОЛЬ';
-CREATE DATABASE eopds OWNER eopds;
-GRANT ALL PRIVILEGES ON DATABASE eopds TO eopds;
-```
-
-## Вариант 2: SQLite (просто)
-
-Файловая БД, ничего дополнительно поднимать не нужно.
-
-```yaml
-services:
-  eopds:
-    image: ghcr.io/iahtoh/eopds:latest
-    container_name: eopds
-    restart: unless-stopped
-    ports:
-      - "8080:8080"
-    environment:
-      TZ: Europe/Moscow
-      EOPDS_DB_TYPE: sqlite
-    volumes:
-      - ./config:/config
-      - /srv/books:/books:ro
-```
-
-## Запуск
+Используйте [корневой Compose-файл](../../docker-compose.yml). Он запускает
+EOPDS и PostgreSQL. Скопируйте [`.env.example`](../../.env.example) в `.env`,
+замените шаблонный пароль и задайте `EOPDS_BOOKS_DIR`, если книги лежат
+вне `./books`. Для `./config` нужны права записи пользователя контейнера
+с UID `1000`.
 
 ```bash
-docker compose pull
 docker compose up -d
-docker compose ps
-docker compose logs -f
+docker compose logs -f eopds
 ```
 
-Веб-интерфейс: `http://SERVER_IP:8080`
+В мастере на `http://localhost:8080/install` укажите хост PostgreSQL `db`,
+порт `5432` и данные из `.env`. Compose использует `.env` для настройки
+PostgreSQL. Подключение самого EOPDS сохраняется при установке.
 
-## Обновление
+Данные PostgreSQL находятся в томе `pgdata`, конфиг и кэши EOPDS — в
+`./config`. Команда `docker compose stop` останавливает сервисы.
+`docker compose down -v` удаляет том БД, поэтому её используют только
+для намеренного удаления данных.
+
+## SQLite без службы PostgreSQL
+
+Создайте каталоги `config` и `books`, дайте UID `1000` право записи в
+`config` и запустите контейнер.
 
 ```bash
-docker compose pull
-docker compose up -d
+docker run -d --name eopds -p 8080:8080 \
+  -v "$PWD/config:/config" -v "$PWD/books:/books:ro" \
+  ghcr.io/iahtoh/eopds:latest
 ```
 
-## Остановка
+В мастере выберите SQLite и путь `/config/eopds.db`. Файл базы и
+конфигурация сохраняются на хосте. [Мастер установки](../go/install.md)
+
+## Доступ и обновление
+
+Для внешнего доступа используйте HTTPS через обратный прокси.
+Пересылайте `Host`, `X-Forwarded-Proto` и `X-Forwarded-For`.
+Если прокси работает на том же хосте, опубликуйте порт EOPDS только на
+локальном интерфейсе, например `127.0.0.1:8080:8080`.
+
+Для обычного Compose-стека обновление выглядит так.
 
 ```bash
-docker compose down
-```
-
-## Обратный прокси
-
-Для публикации в интернет используйте Nginx / Caddy / Traefik.
-Пример адреса: `https://books.example.com`.
-
-См. также [configuration.md](configuration.md).
-
-## Самообновление в контейнере
-
-В контейнере бинарник подменить нельзя: раздел «Настройки → Обновления»
-показывает команду для хоста:
-
-```bash
-docker compose pull && docker compose up -d
-```
-
-Сервис при этом сообщает о доступной версии (журнал «Сообщения системы»,
-событие `update.available`). Период проверки — `EOPDS_UPDATE_CHECK_INTERVAL`
-(по умолчанию `6h`, `0` — выключить). Подробнее —
-[../go/self-update.md](../go/self-update.md).
-
-## Сборка образа
-
-Зависимость `github.com/iAHTOH/go-selfupdater` подключается по
-опубликованному тегу (см. `go.mod`), поэтому `replace` на локальный
-путь не нужен — образ собирается из исходников:
-
-```bash
-docker compose build eopds
+docker compose pull eopds
 docker compose up -d eopds
 ```
 
-Для локальной разработки без тега можно временно вернуть `replace`:
+Корневой Compose-файл обходится без Docker-сокета. Для кнопки обновления
+в веб-интерфейсе нужны особые настройки, описанные в [Docker OTA](../go/self-update.md).
+
+## Сборка своего образа
 
 ```bash
-cd eopds && go mod edit -replace github.com/iAHTOH/go-selfupdater=../../go-selfupdater
-# ... разработка ...
-git checkout go.mod go.sum   # вернуть зависимость по тегу
+docker build --build-arg COMMIT="$(git rev-parse --short HEAD)" -t eopds:local .
+EOPDS_IMAGE=eopds:local docker compose up -d
 ```
 
-Сборка требует доступа к прокси модулей Go (`proxy.golang.org` / GitHub).
+Корневой Compose-файл использует `image:`. Если нужна сборка самим Compose,
+включите закомментированный блок `build:` для сервиса `eopds`.
