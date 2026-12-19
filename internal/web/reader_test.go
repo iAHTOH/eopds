@@ -71,6 +71,9 @@ func TestReaderTemplateParses(t *testing.T) {
 		`id="reader-body"`,
 		`data-book-id="42"`,
 		`data-start="12.50"`,
+		`id="page-jump" aria-haspopup="dialog" aria-controls="page-dialog"`,
+		`<form method="dialog" id="page-jump-form">`,
+		`id="page-number" type="number" inputmode="numeric"`,
 		`/html`,
 		`/progress`,
 	} {

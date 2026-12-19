@@ -14,8 +14,19 @@
     border:1px solid var(--border);border-radius:6px;background:var(--input-bg);color:var(--text)}
   .reader-toolbar button:hover,.reader-toolbar .btn:hover{border-color:var(--accent);color:var(--accent-hover)}
   .reader-toolbar button:disabled{opacity:.4;cursor:default}
-  .reader-progress{font-size:.9em;color:var(--muted);min-width:90px;text-align:right;white-space:nowrap}
+  .reader-toolbar .reader-progress{display:flex;align-items:center;justify-content:center;gap:6px;min-width:90px;
+    font-size:.9em;white-space:nowrap;font-variant-numeric:tabular-nums}
+  .reader-toolbar .reader-progress:disabled{opacity:1}
+  #progress-label{color:var(--muted)}
   .reader-mobile-download{display:none}
+  .reader-page-dialog{width:min(320px,calc(100% - 24px));padding:16px;background:var(--card);color:var(--text);
+    border:1px solid var(--border);border-radius:8px}
+  .reader-page-dialog::backdrop{background:rgb(0 0 0 / .55)}
+  .reader-page-dialog h2{margin:0 0 12px;font-size:1.1rem}
+  .reader-page-field{display:flex;align-items:center;gap:8px}
+  .reader-page-field input{width:7em;min-height:44px;font-size:16px}
+  .reader-page-dialog .form-actions{justify-content:flex-end}
+  .reader-page-dialog .btn{min-height:44px}
 
   #reader-scroll{flex:1;min-height:0;width:100%;max-width:62em;margin:0 auto;overflow:hidden auto;overflow-anchor:none}
   #reader-body{display:flow-root;line-height:1.6;font-size:18px;overflow-wrap:anywhere}
@@ -39,7 +50,7 @@
     .reader-viewport>.topbar,.reader-page>.site-footer{display:none}
     .reader-viewport>.page{padding:0}
     .reader-toolbar{flex-wrap:nowrap;gap:4px;margin:0;padding:4px 8px;border:0;border-bottom:1px solid var(--border);border-radius:0;box-shadow:none}
-    .reader-toolbar .reader-downloads,.reader-toolbar .reader-pages,.reader-back-label,#page-count{display:none}
+    .reader-toolbar .reader-downloads,.reader-toolbar .reader-pages,.reader-back-label{display:none}
     .reader-toolbar .reader-font{margin-inline-start:auto;gap:4px}
     .reader-toolbar .reader-back,.reader-toolbar .reader-mobile-download summary,.reader-font button{
       display:grid;place-items:center;min-width:44px;min-height:44px;padding:0;
@@ -51,7 +62,8 @@
     .reader-download-options{position:absolute;top:calc(100% + 4px);left:0;display:grid;gap:4px;padding:4px;
       background:var(--card);border:1px solid var(--border);border-radius:6px;box-shadow:0 2px 8px rgba(0,0,0,.15)}
     .reader-download-options .btn{display:flex;align-items:center;min-height:44px}
-    .reader-progress{min-width:4ch;margin-inline-start:4px}
+    .reader-toolbar .reader-progress{display:flex;flex-direction:column;gap:1px;min-width:56px;min-height:44px;padding:2px 6px;line-height:1.15}
+    #progress-label{order:1;font-size:.75rem}
     #reader-scroll{overscroll-behavior-y:contain;scroll-padding-block:8px}
     #reader-body{padding:0 12px 12px;padding-bottom:max(12px,env(safe-area-inset-bottom));line-height:1.55}
     #reader-body p{margin-block:.65em}
@@ -73,8 +85,26 @@
     <button type="button" id="font-dec" title="A−">A−</button>
     <button type="button" id="font-inc" title="A+">A+</button>
   </div>
-  <span class="reader-progress"><span id="progress-label">0%</span><span id="page-count"></span></span>
+  <button type="button" class="reader-progress" id="page-jump" aria-haspopup="dialog" aria-controls="page-dialog"
+          aria-label="{{T "lib.read_jump"}}" aria-describedby="page-count" title="{{T "lib.read_jump"}}" disabled>
+    <span id="page-count">–</span><span id="progress-label">0%</span>
+  </button>
 </div>
+
+<dialog class="reader-page-dialog" id="page-dialog" aria-labelledby="page-dialog-title">
+  <form method="dialog" id="page-jump-form">
+    <h2 id="page-dialog-title">{{T "lib.read_jump"}}</h2>
+    <label for="page-number">{{T "lib.read_page_number"}}</label>
+    <div class="reader-page-field">
+      <input id="page-number" type="number" inputmode="numeric" enterkeyhint="go" min="1" max="1" required autofocus aria-describedby="page-total">
+      <span id="page-total"></span>
+    </div>
+    <div class="form-actions">
+      <button type="button" class="btn" id="page-cancel">{{T "lib.read_cancel"}}</button>
+      <button type="submit" class="btn btn-accent">{{T "lib.read_go"}}</button>
+    </div>
+  </form>
+</dialog>
 
 <div id="reader-scroll" tabindex="0" role="region" aria-label="{{.Book.Title}}">
   <div id="reader-body" class="reader-loading" data-book-id="{{.Book.ID}}" data-start="{{printf "%.2f" .StartPercent}}">{{T "lib.read_loading"}}</div>
@@ -87,8 +117,14 @@
   const body = document.getElementById('reader-body');
   const label = document.getElementById('progress-label');
   const pageLabel = document.getElementById('page-count');
+  const pageJump = document.getElementById('page-jump');
+  const pageDialog = document.getElementById('page-dialog');
+  const pageInput = document.getElementById('page-number');
+  const pageTotal = document.getElementById('page-total');
   const btnPrev = document.getElementById('page-prev');
   const btnNext = document.getElementById('page-next');
+  const downloadMenu = document.querySelector('.reader-mobile-download');
+  const downloadToggle = downloadMenu.querySelector('summary');
   const mobile = matchMedia('(max-width: 900px), (pointer: coarse)');
   const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
   const bookPath = '/library/book/' + body.dataset.bookId;
@@ -116,8 +152,9 @@
     const page = currentPage();
     btnPrev.disabled = page <= 1;
     btnNext.disabled = page >= pageCount;
+    pageJump.disabled = pageCount <= 1;
     label.textContent = percent().toFixed(0) + '%';
-    pageLabel.textContent = ' · ' + page + '/' + pageCount;
+    pageLabel.textContent = page + '/' + pageCount;
   }
 
   function updateLayout() {
@@ -129,15 +166,17 @@
       scrollBox.scrollTop = progress * maxScroll;
     }
     pageCount = Math.ceil(maxScroll / height) + 1;
+    pageInput.max = pageCount;
+    pageTotal.textContent = '/ ' + pageCount;
     updateUI();
   }
 
-  function scrollToPage(page) {
+  function scrollToPage(page, animate = true) {
     if (!maxScroll) return;
     const target = Math.min(pageCount, Math.max(1, page));
     scrollBox.scrollTo({
       top: maxScroll * (target - 1) / (pageCount - 1),
-      behavior: reduceMotion.matches ? 'auto' : 'smooth',
+      behavior: animate && !reduceMotion.matches ? 'smooth' : 'auto',
     });
   }
 
@@ -167,6 +206,7 @@
   resizeObserver.observe(body);
 
   scrollBox.addEventListener('scroll', () => {
+    downloadMenu.open = false;
     if (!maxScroll) return;
     const top = scrollBox.scrollTop;
     if (Math.abs(top - progress * maxScroll) <= 0.5) return;
@@ -177,8 +217,34 @@
 
   btnPrev.onclick = () => scrollToPage(currentPage() - 1);
   btnNext.onclick = () => scrollToPage(currentPage() + 1);
+  pageJump.addEventListener('click', () => {
+    pageInput.value = currentPage();
+    pageDialog.showModal();
+    pageInput.select();
+  });
+  document.getElementById('page-jump-form').addEventListener('submit', () => scrollToPage(pageInput.valueAsNumber, false));
+  document.getElementById('page-cancel').addEventListener('click', () => pageDialog.close());
   document.getElementById('font-inc').onclick = () => changeFont(1);
   document.getElementById('font-dec').onclick = () => changeFont(-1);
+
+  function dismissDownloadOutside(event) {
+    if (downloadMenu.open && !downloadMenu.contains(event.target)) downloadMenu.open = false;
+  }
+
+  document.addEventListener('pointerdown', dismissDownloadOutside, {capture: true, passive: true});
+  document.addEventListener('focusin', dismissDownloadOutside);
+  window.addEventListener('blur', () => { downloadMenu.open = false; });
+  downloadMenu.addEventListener('click', event => {
+    if (!event.target.closest('a')) return;
+    downloadMenu.open = false;
+    downloadToggle.focus({preventScroll: true});
+  });
+  downloadMenu.addEventListener('keydown', event => {
+    if (event.key !== 'Escape' || !downloadMenu.open) return;
+    event.preventDefault();
+    downloadMenu.open = false;
+    downloadToggle.focus({preventScroll: true});
+  });
 
   // На телефоне жесты обрабатывает браузер. На компьютере колесо листает страницами.
   let lastWheel = -Infinity;
@@ -191,7 +257,7 @@
   }, {passive: false});
 
   document.addEventListener('keydown', event => {
-    if (!loaded || event.ctrlKey || event.altKey || event.metaKey || event.target.closest('input, textarea, select, [contenteditable]')) return;
+    if (!loaded || pageDialog.open || event.ctrlKey || event.altKey || event.metaKey || event.target.closest('input, textarea, select, [contenteditable]')) return;
     const page = currentPage();
     switch (event.key) {
       case ' ':
