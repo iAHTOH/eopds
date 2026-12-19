@@ -7,10 +7,13 @@
 package inpxadapter
 
 import (
+	"archive/zip"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -26,7 +29,9 @@ type Options struct {
 	Root   string // корень сканирования (контейнерный путь)
 	Logger *logx.Logger
 	// Emit вызывается для каждой записи (книга/ошибка).
-	Emit func(meta.Record)
+	Emit       func(meta.Record)
+	OnError    func(path string, err error)
+	OnExcluded func(meta.Record)
 	// OnArchive вызывается после обработки каждого INPX-файла
 	// (можно использовать для сохранения отпечатка архива).
 	OnArchive func(archiveRel string, size, mtime int64)
@@ -41,6 +46,7 @@ type Options struct {
 
 // Result — итог чтения индексов.
 type Result struct {
+	IndexesFound    int
 	Archives        int64
 	BooksTotal      int64
 	BooksDone       int64
@@ -50,8 +56,8 @@ type Result struct {
 }
 
 // Run находит все .inpx-файлы под Root и читает их по очереди.
-// Для каждого INPX читаются только строки индекса; ZIP-архивы книг не
-// открываются. Записи книг уходят в Emit с CatalogType=walk.CatINPX.
+// Метаданные берутся из индекса. Центральный каталог ZIP позволяет
+// сопоставить вложенные записи без чтения содержимого книг.
 //
 // Если ctx отменён, чтение прекращается, а Result отражает достигнутое.
 func Run(ctx context.Context, opts Options) (Result, error) {
@@ -64,10 +70,20 @@ func Run(ctx context.Context, opts Options) (Result, error) {
 		log = logx.New(logx.LevelInfo)
 	}
 
+	report := func(path string, err error) {
+		res.Errors++
+		log.Warnf("inpx", "%s: %v", path, err)
+		if opts.OnError != nil {
+			opts.OnError(path, err)
+		}
+	}
 	var inpxFiles []string
 	werr := filepath.WalkDir(opts.Root, func(path string, d os.DirEntry, err error) error {
+		if ctx.Err() != nil {
+			return filepath.SkipAll
+		}
 		if err != nil {
-			log.Warnf("inpx", "access %s: %v", path, err)
+			report(path, err)
 			return nil
 		}
 		if d.IsDir() {
@@ -82,23 +98,23 @@ func Run(ctx context.Context, opts Options) (Result, error) {
 		return res, werr
 	}
 
+	res.IndexesFound = len(inpxFiles)
 	for _, abs := range inpxFiles {
 		if ctx.Err() != nil {
 			break
 		}
-		if err := readOne(ctx, abs, opts, log, &res); err != nil {
-			log.Warnf("inpx", "read %s: %v", abs, err)
+		if err := readOne(ctx, abs, opts, &res, report); err != nil {
+			report(abs, err)
 		}
 	}
 	return res, nil
 }
 
 // readOne читает один INPX-архив и отправляет записи книг.
-func readOne(ctx context.Context, abs string, opts Options, log *logx.Logger, res *Result) error {
+func readOne(ctx context.Context, abs string, opts Options, res *Result, report func(string, error)) error {
 	relDir, relName := splitRel(opts.Root, abs)
 	r, err := inpx.Open(abs)
 	if err != nil {
-		res.Errors++
 		return err
 	}
 	defer r.Close()
@@ -107,11 +123,24 @@ func readOne(ctx context.Context, abs string, opts Options, log *logx.Logger, re
 	// в подкаталог по расширению (например, "fb2"). Если такого каталога нет,
 	// архивы ищутся рядом с INPX.
 	dataDir := detectDataDir(filepath.Dir(abs), relDir)
+	entries := archiveEntries{root: opts.Root}
+	resolve := func(b Book) (meta.Record, bool) {
+		rec := b.Record()
+		if err := entries.resolve(&rec); err != nil {
+			report(abs, err)
+			return meta.Record{}, false
+		}
+		return rec, true
+	}
 
-	// Первый проход: собираем ключи живых книг, чтобы на втором понять,
-	// есть ли у записи DEL=1 живая копия в этом же индексе.
+	// The first pass collects live copies, or applies exclusions before
+	// the import pass so a live row can restore the status of the same key.
 	var live []string
+	var liveFiles map[string]struct{}
 	if opts.ImportRestricted {
+		liveFiles = make(map[string]struct{})
+	}
+	if opts.ImportRestricted || opts.OnExcluded != nil {
 		for {
 			if ctx.Err() != nil {
 				return nil
@@ -121,12 +150,27 @@ func readOne(ctx context.Context, abs string, opts Options, log *logx.Logger, re
 				if errors.Is(perr, io.EOF) {
 					break
 				}
-				res.Errors++
+				continue // reported in the import pass
+			}
+			if e.Deleted == opts.ImportRestricted {
 				continue
 			}
-			res.BooksTotal++
-			if !e.Deleted {
+			b := Adapt(e, relDir, relName, dataDir)
+			if !validBook(b) {
+				continue
+			}
+			if opts.ImportRestricted {
 				live = append(live, dedup.Key(e.Title, e.Authors, e.Size))
+				r := b.Record()
+				if entries.resolve(&r) == nil {
+					liveFiles[r.BookPath+"\x00"+r.Filename] = struct{}{}
+				}
+			} else {
+				rec := b.Record()
+				if entries.resolve(&rec) == nil {
+					rec.Restricted = true
+					opts.OnExcluded(rec)
+				}
 			}
 		}
 		sort.Strings(live)
@@ -145,44 +189,37 @@ func readOne(ctx context.Context, abs string, opts Options, log *logx.Logger, re
 			if errors.Is(perr, io.EOF) {
 				break
 			}
-			res.Errors++
+			report(abs, perr)
 			continue
 		}
-		if !opts.ImportRestricted {
-			res.BooksTotal++
-		}
+		res.BooksTotal++
 		b := Adapt(e, relDir, relName, dataDir)
 
-		// Удалённые книги (DEL=1). В индексе Flibusta их ~16% (114k из 713k).
-		//
-		// Почти все они - не дубли, а другие версии книг: по названию и
-		// автору с чем-то живым совпадают ~90 тысяч записей, но по размеру
-		// файла - лишь 157. Поэтому копию определяем по названию + авторам +
-		// размеру, а всё остальное (изъятое из публичного каталога, обычно
-		// по жалобам правообладателей) импортируем с пометкой "ограничено".
-		if b.Deleted {
-			if !opts.ImportRestricted {
-				res.BooksDeleted++
-				continue
-			}
-			k := dedup.Key(e.Title, e.Authors, e.Size)
-			if hasKey(live, k) {
-				res.BooksDeleted++
-				continue
-			}
-			rec := b.Record()
-			rec.Restricted = true
-			opts.Emit(rec)
-			res.BooksDone++
-			res.BooksRestricted++
+		if !validBook(b) {
+			report(abs, fmt.Errorf("invalid book entry in %s: %q, format %q", e.Archive, b.Filename, b.Format))
 			continue
 		}
 
-		if b.Filename == "" || b.Format == "" {
-			res.Errors++
+		rec, ok := resolve(b)
+		if !ok {
 			continue
 		}
-		opts.Emit(b.Record())
+		if b.Deleted {
+			rec.Restricted = true
+			if _, sameFile := liveFiles[rec.BookPath+"\x00"+rec.Filename]; !opts.ImportRestricted || sameFile {
+				res.BooksDeleted++
+				continue
+			}
+			if hasKey(live, dedup.Key(e.Title, e.Authors, e.Size)) {
+				res.BooksDeleted++
+				if opts.OnExcluded != nil {
+					opts.OnExcluded(rec)
+				}
+				continue
+			}
+			res.BooksRestricted++
+		}
+		opts.Emit(rec)
 		res.BooksDone++
 	}
 
@@ -192,6 +229,56 @@ func readOne(ctx context.Context, abs string, opts Options, log *logx.Logger, re
 		}
 	}
 	return nil
+}
+
+// Keep only the current archive's central directory. INP rows for the
+// same archive are consecutive, and regular FB2 data is never opened here.
+type archiveEntries struct {
+	root    string
+	archive string
+	exact   map[string]bool
+	byBase  map[string]string
+}
+
+func (a *archiveEntries) resolve(rec *meta.Record) error {
+	if a.archive != rec.BookPath {
+		a.archive, a.exact, a.byBase = rec.BookPath, nil, nil
+		zr, err := zip.OpenReader(filepath.Join(a.root, filepath.FromSlash(a.archive)))
+		if err == nil {
+			a.exact = make(map[string]bool, len(zr.File))
+			a.byBase = make(map[string]string, len(zr.File))
+			for _, entry := range zr.File {
+				if entry.FileInfo().IsDir() {
+					continue
+				}
+				a.exact[entry.Name] = true
+				base := strings.ToLower(path.Base(entry.Name))
+				if _, exists := a.byBase[base]; exists {
+					a.byBase[base] = "" // ambiguous basename
+				} else {
+					a.byBase[base] = entry.Name
+				}
+			}
+			_ = zr.Close()
+		}
+	}
+	base := path.Base(rec.Filename)
+	match, exists := a.byBase[strings.ToLower(base)]
+	if !a.exact[rec.Filename] && rec.Filename == base && exists {
+		if match == "" {
+			return fmt.Errorf("%s: ambiguous ZIP entry %q", rec.BookPath, rec.Filename)
+		}
+		rec.Filename = match
+	}
+	if match != "" && match == rec.Filename && path.Base(match) != match {
+		rec.LegacyFilename = path.Base(match)
+	}
+	return nil
+}
+
+func validBook(b Book) bool {
+	return b.Filename != "" && b.Format != "" && filepath.IsLocal(b.Filename) &&
+		!strings.Contains(b.Filename, "\\")
 }
 
 // detectDataDir определяет подкаталог с ZIP-архивами книг.

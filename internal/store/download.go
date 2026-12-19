@@ -37,7 +37,7 @@ func (s *DBStore) BookFile(ctx context.Context, id int64) (BookSource, error) {
 	ctype := contentTypeByFormat(format)
 	// Контейнер: для ZIP — путь к самому архиву; иначе — путь к каталогу,
 	// где лежит файл (path) + filename.
-	zipPath := filepath.Join(s.libRoot, filepath.FromSlash(path))
+	zipPath := s.diskBookPath(path)
 
 	// Книга внутри ZIP: path оканчивается на .zip.
 	if strings.HasSuffix(strings.ToLower(path), ".zip") {
@@ -45,10 +45,7 @@ func (s *DBStore) BookFile(ctx context.Context, id int64) (BookSource, error) {
 		if err != nil {
 			return BookSource{}, fmt.Errorf("store: book file: open zip: %w", err)
 		}
-		for _, f := range zr.File {
-			if f.FileInfo().IsDir() || !strings.EqualFold(filepath.Base(f.Name), filename) {
-				continue
-			}
+		if f := findZipBook(zr.File, filename); f != nil {
 			rc, err := f.Open()
 			if err != nil {
 				_ = zr.Close()
@@ -56,7 +53,7 @@ func (s *DBStore) BookFile(ctx context.Context, id int64) (BookSource, error) {
 			}
 			return BookSource{
 				Reader:      &zipEntryReader{rc: rc, zr: zr},
-				Filename:    filename,
+				Filename:    filepath.Base(filename),
 				ContentType: ctype,
 				Size:        int64(f.UncompressedSize64),
 			}, nil
@@ -79,6 +76,42 @@ func (s *DBStore) BookFile(ctx context.Context, id int64) (BookSource, error) {
 		src.Size = fi.Size()
 	}
 	return src, nil
+}
+
+// diskBookPath resolves paths outside the legacy library base. Only paths
+// produced by the multi-root scanner carry the explicit double-slash prefix.
+func (s *DBStore) diskBookPath(path string) string {
+	if strings.HasPrefix(path, "//") {
+		return filepath.FromSlash(path[2:])
+	}
+	return filepath.Join(s.libRoot, filepath.FromSlash(path))
+}
+
+// findZipBook prefers the full path, accepting a legacy basename only when
+// it identifies a single entry.
+func findZipBook(files []*zip.File, filename string) *zip.File {
+	var fallback *zip.File
+	ambiguous := false
+	for _, f := range files {
+		if f.FileInfo().IsDir() {
+			continue
+		}
+		if f.Name == filename {
+			return f
+		}
+		name := f.Name
+		if !strings.Contains(filename, "/") {
+			name = filepath.Base(name)
+		}
+		if strings.EqualFold(name, filename) {
+			ambiguous = ambiguous || fallback != nil
+			fallback = f
+		}
+	}
+	if ambiguous {
+		return nil
+	}
+	return fallback
 }
 
 // zipEntryReader закрывает и элемент, и сам архив.

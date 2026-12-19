@@ -6,24 +6,33 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	meta "github.com/iAHTOH/eopds/internal/media/metadata"
 )
 
 // IngestBook — данные книги для импорта в БД (из записи сканера).
 type IngestBook struct {
-	CatalogType int
-	RelPath     string
-	BookPath    string
-	Filename    string
-	Format      string
-	Size        int64
-	Title       string
-	Lang        string
-	DocDate     string
-	Annotation  string
-	Authors     []string
-	Genres      []string
-	SeriesTitle string
-	SeriesIndex int
+	Missing              meta.MissingFields
+	LegacyFilename       string // прежний ключ вложенного ZIP-элемента, если имя было однозначным
+	RestrictExistingOnly bool
+	RestrictionKnown     bool // источник явно задаёт статус доступа
+	CatalogType          int
+	RelPath              string
+	BookPath             string
+	Filename             string
+	Format               string
+	Size                 int64
+	Title                string
+	Lang                 string
+	DocDate              string
+	Annotation           string
+	Authors              []string
+	Genres               []string
+	SeriesTitle          string
+	SeriesIndex          int
+	// AnnotationUnavailable отмечает источник, в котором нет поля аннотации.
+	// При обновлении книги такой импорт сохраняет аннотацию из БД.
+	AnnotationUnavailable bool
 	// LibRate — рейтинг библиотеки из INPX в шкале 0..10 (0 — нет оценки).
 	// Сохраняется системной оценкой в book_ratings, отдельно от пользователей.
 	LibRate int
@@ -31,6 +40,8 @@ type IngestBook struct {
 	// только при праве пользователя (users.allow_adult, в UI - "Ограничено").
 	Restricted bool
 }
+
+var errBookNotImported = errors.New("no book needed a restriction update")
 
 // IngestResult — что произошло при импорте книги.
 type IngestResult struct {
@@ -50,6 +61,8 @@ func (s *DBStore) ImportBook(ctx context.Context, b IngestBook) (IngestResult, e
 		if _, err := s.EnsureLibraryUser(ctx); err != nil {
 			return IngestResult{}, err
 		}
+	} else if b.Missing&meta.MissingLibraryRating == 0 {
+		s.libraryUserIDOrZero(ctx)
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -58,11 +71,6 @@ func (s *DBStore) ImportBook(ctx context.Context, b IngestBook) (IngestResult, e
 	defer func() { _ = tx.Rollback() }()
 
 	cache := newIngestCache()
-	if b.LibRate > 0 {
-		libraryIDMu.Lock()
-		cache.libraryID = libraryIDValue
-		libraryIDMu.Unlock()
-	}
 	created, err := s.importBookCore(ctx, tx, cache, b)
 	if err != nil {
 		return IngestResult{}, err
@@ -79,6 +87,7 @@ func (s *DBStore) ImportBook(ctx context.Context, b IngestBook) (IngestResult, e
 	if err := tx.Commit(); err != nil {
 		return IngestResult{}, fmt.Errorf("store: commit book: %w", err)
 	}
+	s.publishIngestCache(cache)
 	return IngestResult{BookID: bookID, Created: created}, nil
 }
 
@@ -150,16 +159,26 @@ func (s *DBStore) upsertBook(ctx context.Context, tx *sql.Tx, catalogID int64, b
 	var existingID int64
 	selQ := fmt.Sprintf("SELECT id FROM books WHERE path = %s AND filename = %s", s.ph(1), s.ph(2))
 	err := tx.QueryRowContext(ctx, selQ, path, b.Filename).Scan(&existingID)
+	if errors.Is(err, sql.ErrNoRows) && b.LegacyFilename != "" {
+		err = tx.QueryRowContext(ctx, selQ, path, b.LegacyFilename).Scan(&existingID)
+	}
 	switch {
 	case err == nil:
+		var annotation any = b.Annotation
+		if b.AnnotationUnavailable {
+			annotation = nil
+		}
+		var restricted any
+		if b.RestrictionKnown || b.Restricted {
+			restricted = restrictedFlag(b.Restricted)
+		}
 		updQ := fmt.Sprintf(
 			"UPDATE books SET title = %s, search_title = %s, format = %s, size_bytes = %s, "+
-				"annotation = %s, docdate = %s, lang = %s, lang_code = %s, restricted = %s, "+
-				"updated_at = CURRENT_TIMESTAMP "+
-				"WHERE id = %s",
-			s.ph(1), s.ph(2), s.ph(3), s.ph(4), s.ph(5), s.ph(6), s.ph(7), s.ph(8), s.ph(9), s.ph(10))
+				"annotation = COALESCE(%s, annotation), docdate = %s, lang = %s, lang_code = %s, restricted = COALESCE(%s, restricted), "+
+				"updated_at = CURRENT_TIMESTAMP, filename = %s, catalog_id = %s WHERE id = %s",
+			s.ph(1), s.ph(2), s.ph(3), s.ph(4), s.ph(5), s.ph(6), s.ph(7), s.ph(8), s.ph(9), s.ph(10), s.ph(11), s.ph(12))
 		if _, err := tx.ExecContext(ctx, updQ, title, searchTitle, b.Format, b.Size,
-			b.Annotation, b.DocDate, b.Lang, langCodeOf(searchTitle), restrictedFlag(b.Restricted), existingID); err != nil {
+			annotation, b.DocDate, b.Lang, langCodeOf(searchTitle), restricted, b.Filename, catalogID, existingID); err != nil {
 			return 0, false, fmt.Errorf("store: update book: %w", err)
 		}
 		return existingID, false, nil
@@ -196,9 +215,10 @@ func (s *DBStore) selectOrInsert(ctx context.Context, tx *sql.Tx, insQ, selQ str
 	if !errors.Is(err, sql.ErrNoRows) {
 		return 0, fmt.Errorf("store: select: %w", err)
 	}
+	insQ = strings.Replace(insQ, " RETURNING ", " ON CONFLICT DO NOTHING RETURNING ", 1)
 	if err := tx.QueryRowContext(ctx, insQ, insArgs...).Scan(&id); err != nil {
-		// Гонка: кто-то вставил между SELECT и INSERT — перечитать.
-		if isUniqueViolation(err) {
+		// Конкурентная вставка уже создала запись.
+		if errors.Is(err, sql.ErrNoRows) {
 			if err2 := tx.QueryRowContext(ctx, selQ, keyArg).Scan(&id); err2 != nil {
 				return 0, fmt.Errorf("store: select after conflict: %w", err2)
 			}

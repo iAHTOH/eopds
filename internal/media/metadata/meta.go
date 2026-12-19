@@ -56,6 +56,17 @@ type BookData struct {
 	Translator string
 }
 
+// MissingFields marks fields which the source cannot authoritatively update.
+type MissingFields uint8
+
+const (
+	MissingAuthors MissingFields = 1 << iota
+	MissingGenres
+	MissingSeries
+	MissingRestriction
+	MissingLibraryRating
+)
+
 // Record — одна строка потока JSON Lines.
 //
 // Поля partially опускаются (omitempty), чтобы поток был компактным.
@@ -69,10 +80,13 @@ type Record struct {
 	// RelPath — путь относительно EOPDS_ROOT_LIB.
 	// Для файла на диске это каталог, в котором лежит книга.
 	// Для книги в ZIP это путь к каталогу с архивом.
-	RelPath  string `json:"rel_path,omitempty"`
-	Filename string `json:"filename,omitempty"`
-	Format   string `json:"format,omitempty"`
-	Size     int64  `json:"size,omitempty"`
+	RelPath              string        `json:"rel_path,omitempty"`
+	Filename             string        `json:"filename,omitempty"`
+	LegacyFilename       string        `json:"legacy_filename,omitempty"`
+	Missing              MissingFields `json:"missing_fields,omitempty"`
+	RestrictExistingOnly bool          `json:"restrict_existing_only,omitempty"`
+	Format               string        `json:"format,omitempty"`
+	Size                 int64         `json:"size,omitempty"`
 	// MTime — unix-время модификации файла/архива в наносекундах (инкрем. скан).
 	MTime int64 `json:"mtime,omitempty"`
 

@@ -21,6 +21,7 @@ import (
 
 // Book — книга, готовая к записи в поток сканера (meta.Record) и к импорту.
 type Book struct {
+	Missing     meta.MissingFields
 	RelPath     string   // каталог с INPX-архивом относительно корня скана
 	ArchivePath string   // путь к INPX-архиву относительно корня скана
 	BookPath    string   // путь к ZIP-архиву с файлами книги (book.path)
@@ -49,6 +50,7 @@ type Book struct {
 // "fb2"). Если dataDir пуст, считается, что архивы лежат рядом с INPX.
 func Adapt(e inpx.Entry, relDir, archiveName, dataDir string) Book {
 	b := Book{
+		Missing:     e.Missing,
 		RelPath:     relDir,
 		ArchivePath: joinRel(relDir, archiveName),
 		Filename:    fileName(e),
@@ -130,6 +132,7 @@ func (b Book) Record() meta.Record {
 	}
 	return meta.Record{
 		Kind:        meta.KindBook,
+		Missing:     b.Missing,
 		CatalogType: walk.CatINPX,
 		RelPath:     b.RelPath,
 		Filename:    b.Filename,

@@ -111,16 +111,17 @@ func (s *DBStore) PopularBooks(ctx context.Context, kind string, page, size int,
 // или 0, если он ещё не создан. Используется для исключения его голоса
 // из подсчёта числа оценок (сама оценка в среднем участвует).
 func (s *DBStore) libraryUserIDOrZero(ctx context.Context) int64 {
-	libraryIDMu.Lock()
-	cached := libraryIDValue
-	libraryIDMu.Unlock()
-	if cached > 0 {
+	if cached := s.libraryUserID.Load(); cached > 0 {
 		return cached
 	}
 	if raw, err := s.GetSetting(ctx, libraryUserSettingKey); err == nil && raw != "" {
 		var id int64
 		if _, perr := fmt.Sscan(raw, &id); perr == nil && id > 0 {
-			return id
+			q := "SELECT id FROM users WHERE username = " + s.ph(1)
+			if err := s.db.QueryRowContext(ctx, q, libraryUsername).Scan(&id); err == nil {
+				s.libraryUserID.Store(id)
+				return id
+			}
 		}
 	}
 	return 0

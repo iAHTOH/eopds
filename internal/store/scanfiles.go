@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"fmt"
+	"strings"
 )
 
 // FileFingerprint — отпечаток файла для инкрементального скана.
@@ -66,6 +67,24 @@ func (s *DBStore) SaveScanFiles(ctx context.Context, files map[string]FileFinger
 func (s *DBStore) ClearScanFiles(ctx context.Context) error {
 	if _, err := s.db.ExecContext(ctx, `DELETE FROM scan_files`); err != nil {
 		return fmt.Errorf("store: clear scan files: %w", err)
+	}
+	return nil
+}
+
+// ForgetScanFiles invalidates checkpoints of sources that failed a later scan.
+func (s *DBStore) ForgetScanFiles(ctx context.Context, paths []string) error {
+	const batchSize = 200
+	for start := 0; start < len(paths); start += batchSize {
+		batch := paths[start:min(start+batchSize, len(paths))]
+		args := make([]any, len(batch))
+		params := make([]string, len(batch))
+		for i, path := range batch {
+			args[i], params[i] = path, s.ph(i+1)
+		}
+		if _, err := s.db.ExecContext(ctx, "DELETE FROM scan_files WHERE path IN ("+
+			strings.Join(params, ", ")+")", args...); err != nil {
+			return fmt.Errorf("store: forget scan files: %w", err)
+		}
 	}
 	return nil
 }

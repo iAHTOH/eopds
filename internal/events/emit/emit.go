@@ -12,19 +12,25 @@ import (
 	"io"
 	"sync"
 
-	"github.com/iAHTOH/eopds/internal/media/metadata"
+	meta "github.com/iAHTOH/eopds/internal/media/metadata"
 )
 
 // Emitter пишет JSON Lines в заданный writer (обычно os.Stdout).
 type Emitter struct {
-	mu  sync.Mutex
-	w   *bufio.Writer
-	err error
+	mu          sync.Mutex
+	w           *bufio.Writer
+	err         error
+	writeRecord func(meta.Record)
 }
 
 // New создаёт Emitter поверх writer.
 func New(w io.Writer) *Emitter {
 	return &Emitter{w: bufio.NewWriterSize(w, 64*1024)}
+}
+
+// NewRecords forwards records directly to a callback, serialized across workers.
+func NewRecords(write func(meta.Record)) *Emitter {
+	return &Emitter{writeRecord: write}
 }
 
 // Write сериализует и записывает одну запись. Потокобезопасно.
@@ -34,6 +40,10 @@ func (e *Emitter) Write(r meta.Record) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.err != nil {
+		return
+	}
+	if e.writeRecord != nil {
+		e.writeRecord(r)
 		return
 	}
 	b, err := json.Marshal(r)
@@ -56,6 +66,9 @@ func (e *Emitter) Flush() error {
 	defer e.mu.Unlock()
 	if e.err != nil {
 		return e.err
+	}
+	if e.w == nil {
+		return nil
 	}
 	return e.w.Flush()
 }

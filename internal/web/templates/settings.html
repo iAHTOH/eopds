@@ -248,8 +248,8 @@
 </div>
 
 {{if eq .ScanStatus "done"}}
-<div class="alert alert-ok" role="status">
-  {{T "scan.done"}}: {{T "scan.found"}} {{.Found}} ({{T "scan.created"}} {{.Created}}, {{T "scan.updated"}} {{.Updated}}), {{T "scan.parsed"}} {{.Parsed}}{{if .Errors}}, {{T "scan.errors"}} {{.Errors}}{{end}}{{if .Skipped}}, {{T "scan.skipped"}} {{.Skipped}}{{end}}.
+<div class="alert{{if and (not .ScanCancelled) (not .Errors)}} alert-ok{{end}}" role="status">
+  {{if .ScanCancelled}}{{T "scan.cancelled"}}{{else if .Errors}}{{T "scan.completed_with_errors"}}{{else}}{{T "scan.done"}}{{end}}: {{T "scan.found"}} {{.Found}} ({{T "scan.created"}} {{.Created}}, {{T "scan.updated"}} {{.Updated}}), {{T "scan.parsed"}} {{.Parsed}}{{if .Errors}}, {{T "scan.errors"}} {{.Errors}}{{end}}{{if .Skipped}}, {{T "scan.skipped"}} {{.Skipped}}{{end}}.
   <br><span class="small muted">{{T "dash.scan_start"}}: {{.StartedAt}} · {{T "dash.scan_duration"}}: {{.Elapsed}}</span>
 </div>
 {{else if eq .ScanStatus "no_paths"}}

@@ -5,13 +5,23 @@ import (
 	"database/sql"
 	"fmt"
 	"strings"
+
+	meta "github.com/iAHTOH/eopds/internal/media/metadata"
 )
 
 // BatchResult — агрегированный итог пакетного импорта.
 type BatchResult struct {
-	Created int64
-	Updated int64
-	Errors  int64
+	Created             int64
+	Updated             int64
+	Errors              int64
+	Failures            []BookImportFailure
+	RestrictionsUpdated int64
+}
+
+// BookImportFailure identifies a book that was rolled back within a committed batch.
+type BookImportFailure struct {
+	Index int
+	Err   error
 }
 
 // ingestCache — кэши справочников в пределах одной транзакции-пачки.
@@ -22,19 +32,15 @@ type ingestCache struct {
 	series   map[string]int64 // title -> id
 	genres   map[string]int64 // code -> id
 	catalogs map[string]int64 // path -> id
-	// libraryID — id служебного пользователя «library» (для оценки из INPX).
-	// -1 — значение ещё не подставлено (берётся из кэша пакета ПОСЛЕ того,
-	// как EnsureLibraryUser отработал до транзакции).
-	libraryID int64
+
 }
 
 func newIngestCache() *ingestCache {
 	return &ingestCache{
-		authors:   make(map[string]int64),
-		series:    make(map[string]int64),
-		genres:    make(map[string]int64),
-		catalogs:  make(map[string]int64),
-		libraryID: -1,
+		authors:  make(map[string]int64),
+		series:   make(map[string]int64),
+		genres:   make(map[string]int64),
+		catalogs: make(map[string]int64),
 	}
 }
 
@@ -57,17 +63,22 @@ func (s *DBStore) ImportBooks(ctx context.Context, books []IngestBook) (BatchRes
 	// Служебный пользователь «library» (владелец рейтинга из INPX) должен
 	// существовать ДО открытия транзакции: его создание — отдельный запрос,
 	// а внутри транзакции это привело бы к дедлоку на одном соединении.
-	needLibrary := false
+	needLibrary, hasRating := false, false
 	for _, b := range books {
-		if b.LibRate > 0 {
-			needLibrary = true
-			break
+		if b.Missing&meta.MissingLibraryRating == 0 && !b.RestrictExistingOnly {
+			hasRating = true
+			if b.LibRate > 0 {
+				needLibrary = true
+				break
+			}
 		}
 	}
 	if needLibrary {
 		if _, err := s.EnsureLibraryUser(ctx); err != nil {
 			return res, err
 		}
+	} else if hasRating {
+		s.libraryUserIDOrZero(ctx)
 	}
 
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -76,110 +87,69 @@ func (s *DBStore) ImportBooks(ctx context.Context, books []IngestBook) (BatchRes
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	// Отключаем проверку FK на время пачки (только PostgreSQL).
-	//
-	// Замер на стенде: вставка 2000 связей с проверкой FK — 25.4 мс, без неё
-	// 4.9 мс (в 5 раз). Проверка FK на каждую связь ходит в родительскую
-	// таблицу по pkey (в pg_stat было 9k SELECT по authors_pkey и 4k по
-	// series_pkey за 30 с), а id родителей мы формируем сами, поэтому
-	// битой ссылки взяться неоткуда.
-	//
-	// SET LOCAL действует только в этой транзакции и снимается на COMMIT.
-	// После коммита пачки вызывается verifyBatchIntegrity: страховка на
-	// случай ошибки в логике связей.
-	if s.dialectIsPG() {
-		if _, err := tx.ExecContext(ctx, "SET LOCAL session_replication_role = replica"); err != nil {
-			return res, fmt.Errorf("store: disable fk checks: %w", err)
-		}
-	}
-
 	cache := newIngestCache()
-	spN := 0
-	nextSavepoint := func() string {
-		spN++
-		return fmt.Sprintf("bk_%d", spN)
-	}
-
-	for _, b := range books {
+	for i, b := range books {
 		if err := ctx.Err(); err != nil {
-			return res, err // прервано — транзакция откатится целиком
+			return BatchResult{}, err
 		}
-		created, err := s.importOne(ctx, tx, cache, b, nextSavepoint)
-		if err != nil {
+		if _, err := tx.ExecContext(ctx, "SAVEPOINT import_book"); err != nil {
+			return BatchResult{}, fmt.Errorf("store: savepoint: %w", err)
+		}
+		created, err := s.importBookCore(ctx, tx, cache, b)
+		switch {
+		case err == errBookNotImported:
+			// A restriction-only entry has no matching book.
+		case err != nil:
+			if _, rollbackErr := tx.ExecContext(ctx, "ROLLBACK TO SAVEPOINT import_book"); rollbackErr != nil {
+				return BatchResult{}, fmt.Errorf("store: rollback book after %v: %w", err, rollbackErr)
+			}
+			// IDs allocated since this savepoint may no longer exist. Previously
+			// committed IDs stay in the shared cache.
+			cache = newIngestCache()
 			res.Errors++
-			continue
-		}
-		if created {
+			res.Failures = append(res.Failures, BookImportFailure{Index: i, Err: err})
+		case created:
 			res.Created++
-		} else {
+		default:
 			res.Updated++
+			if b.RestrictExistingOnly {
+				res.RestrictionsUpdated++
+			}
+		}
+		if _, err := tx.ExecContext(ctx, "RELEASE SAVEPOINT import_book"); err != nil {
+			return BatchResult{}, fmt.Errorf("store: release savepoint: %w", err)
 		}
 	}
 
 	if err := tx.Commit(); err != nil {
-		return res, fmt.Errorf("store: commit batch: %w", err)
+		return BatchResult{}, fmt.Errorf("store: commit batch: %w", err)
 	}
-	// Страховка после отключённых FK: убеждаемся, что битых ссылок нет.
-	// Ошибка не отменяет уже записанную пачку (если только это не реальная
-	// битая связь), но обязательно попадает в лог и в res.Errors.
-	if s.dialectIsPG() {
-		if err := s.verifyBatchIntegrity(ctx); err != nil {
-			res.Errors++
-		}
-	}
+	s.publishIngestCache(cache)
 	return res, nil
 }
 
-// verifyBatchIntegrity проверяет, что во вставленных связях нет «висячих»
-// ссылок (их могло бы пропустить отключение FK). Запросы лёгкие: идут по
-// индексам связей и отсекаются, как только находят нарушение.
-//
-// Возвращает ошибку, только если нарушение реально найдено: тогда это баг
-// в логике импорта, и его надо чинить, а не глушить.
-func (s *DBStore) verifyBatchIntegrity(ctx context.Context) error {
-	checks := []struct{ what, q string }{
-		{"book_authors", "SELECT 1 FROM book_authors ba LEFT JOIN authors a ON a.id = ba.author_id WHERE a.id IS NULL LIMIT 1"},
-		{"book_genres", "SELECT 1 FROM book_genres bg LEFT JOIN genres g ON g.id = bg.genre_id WHERE g.id IS NULL LIMIT 1"},
-		{"book_series", "SELECT 1 FROM book_series bs LEFT JOIN series sr ON sr.id = bs.series_id WHERE sr.id IS NULL LIMIT 1"},
-		{"books.catalog", "SELECT 1 FROM books b LEFT JOIN catalogs c ON c.id = b.catalog_id WHERE b.catalog_id IS NOT NULL AND c.id IS NULL LIMIT 1"},
-	}
-	for _, c := range checks {
-		var one int
-		err := s.db.QueryRowContext(ctx, c.q).Scan(&one)
-		if err == sql.ErrNoRows {
-			continue
+func (s *DBStore) publishIngestCache(cache *ingestCache) {
+	s.cacheMu.Lock()
+	defer s.cacheMu.Unlock()
+	for _, kind := range []string{"authors", "genres", "series", "catalogs"} {
+		dst := s.dictCache(kind)
+		for name, id := range cache.dictionary(kind) {
+			dst[name] = id
 		}
-		if err != nil {
-			return fmt.Errorf("store: целостность %s: %w", c.what, err)
-		}
-		return fmt.Errorf("store: битая ссылка в %s после пачки (FK были отключены)", c.what)
 	}
-	return nil
 }
 
-// importOne импортирует одну книгу внутри переданной транзакции.
-//
-// SAVEPOINT ставится ЛЕНИВО: только если импорт книги упал, транзакция
-// уже «сломана» (PG: 25P02), и спасти пачку можно лишь откатом до точки
-// сохранения. Поэтому savepoint не нужен на успешном пути — а он у 99.9%
-// книг. Раньше на каждую книгу уходило 3 лишних round-trip
-// (SAVEPOINT/RELEASE + служебный), на 700k книг это 2+ млн запросов.
-func (s *DBStore) importOne(ctx context.Context, tx *sql.Tx, cache *ingestCache, b IngestBook, nextSavepoint func() string) (bool, error) {
-	created, err := s.importBookCore(ctx, tx, cache, b)
-	if err == nil {
-		return created, nil
+func (c *ingestCache) dictionary(kind string) map[string]int64 {
+	switch kind {
+	case "authors":
+		return c.authors
+	case "genres":
+		return c.genres
+	case "series":
+		return c.series
+	default:
+		return c.catalogs
 	}
-	// Транзакция могла стать aborted — восстанавливаем её до точки сохранения,
-	// чтобы остальные книги пачки всё же записались.
-	sp := nextSavepoint()
-	if _, spErr := tx.ExecContext(ctx, "SAVEPOINT "+sp); spErr != nil {
-		return false, fmt.Errorf("store: savepoint: %w (orig: %v)", spErr, err)
-	}
-	if _, rbErr := tx.ExecContext(ctx, "ROLLBACK TO SAVEPOINT "+sp); rbErr != nil {
-		return false, fmt.Errorf("store: rollback savepoint: %w (orig: %v)", rbErr, err)
-	}
-	_, _ = tx.ExecContext(ctx, "RELEASE SAVEPOINT "+sp)
-	return false, err
 }
 
 // importBookCore — тело вставки одной книги в уже открытой транзакции.
@@ -189,27 +159,36 @@ func (s *DBStore) importBookCore(ctx context.Context, tx *sql.Tx, cache *ingestC
 	if path == "" {
 		path = b.RelPath
 	}
+	if b.RestrictExistingOnly {
+		legacy := b.LegacyFilename
+		if legacy == "" {
+			legacy = b.Filename
+		}
+		q := s.bind("UPDATE books SET restricted = 1, updated_at = CURRENT_TIMESTAMP "+
+			"WHERE path = %s AND filename IN (%s, %s) AND restricted = 0", 3)
+		res, err := tx.ExecContext(ctx, q, path, b.Filename, legacy)
+		if err != nil {
+			return false, err
+		}
+		if n, err := res.RowsAffected(); err != nil {
+			return false, err
+		} else if n == 0 {
+			return false, errBookNotImported
+		}
+		return false, nil
+	}
 	title := strings.TrimSpace(b.Title)
 	if title == "" {
 		title = b.Filename
 	}
 	searchTitle := strings.ToLower(title)
 
-	// Каталог-полка книги.
-	//
-	// BookPath — путь к ФАЙЛУ (для ZIP это архив, для файла на диске —
-	// полный путь с именем), поэтому полкой считается его директория.
-	// Item с пустым BookPath: RelPath уже означает каталог, берём как есть.
-	//
-	// ВАЖНО: раньше полкой делали полный путь, и у коллекции из ZIP каждый
-	// архив становился отдельным каталогом (на Flibusta 358k каталогов вида
-	// 110119.zip, 125+ МБ) — бесполезно для навигации и стоило INSERT+SELECT
-	// на каждый архив. Поле books.path при этом НЕ меняется.
-	catalogPath := b.RelPath
-	if b.BookPath != "" {
-		catalogPath = b.BookPath
-		if i := strings.LastIndex(catalogPath, "/"); i > 0 {
-			catalogPath = catalogPath[:i]
+	// Для ZIP используется папка архива, для обычной книги — её каталог.
+	catalogPath := path
+	if strings.HasSuffix(strings.ToLower(path), ".zip") {
+		catalogPath = b.RelPath
+		if i := strings.LastIndex(path, "/"); i > 0 {
+			catalogPath = path[:i]
 		}
 	}
 	catalogID, err := s.ensureCatalogTreeCached(ctx, tx, cache, catalogPath, b.CatalogType)
@@ -223,6 +202,24 @@ func (s *DBStore) importBookCore(ctx context.Context, tx *sql.Tx, cache *ingestC
 		return false, err
 	}
 
+	if !created {
+		for _, relation := range []struct {
+			table string
+			field meta.MissingFields
+		}{
+			{"book_authors", meta.MissingAuthors},
+			{"book_genres", meta.MissingGenres},
+			{"book_series", meta.MissingSeries},
+		} {
+			if b.Missing&relation.field != 0 {
+				continue
+			}
+			if _, err := tx.ExecContext(ctx, "DELETE FROM "+relation.table+" WHERE book_id = "+s.ph(1), bookID); err != nil {
+				return false, fmt.Errorf("store: replace %s: %w", relation.table, err)
+			}
+		}
+	}
+
 	// Авторы (кэш full_name -> id). Сами авторы создаются по одному (нужен id),
 	// а связи пишутся одним запросом на книгу.
 	authorLinks := make([]any, 0, 8)
@@ -231,7 +228,7 @@ func (s *DBStore) importBookCore(ctx context.Context, tx *sql.Tx, cache *ingestC
 		if name == "" {
 			continue
 		}
-		authorID, err := s.selectOrInsertCached(ctx, tx, "authors", name,
+		authorID, err := s.selectOrInsertCached(ctx, tx, cache, "authors", name,
 			"INSERT INTO authors (full_name, search_full_name) VALUES (%s, %s) RETURNING id",
 			"SELECT id FROM authors WHERE full_name = %s",
 			name, name, strings.ToLower(name))
@@ -246,7 +243,7 @@ func (s *DBStore) importBookCore(ctx context.Context, tx *sql.Tx, cache *ingestC
 
 	// Серия (кэш title -> id).
 	if st := strings.TrimSpace(b.SeriesTitle); st != "" {
-		seriesID, err := s.selectOrInsertCached(ctx, tx, "series", st,
+		seriesID, err := s.selectOrInsertCached(ctx, tx, cache, "series", st,
 			"INSERT INTO series (title, search_title) VALUES (%s, %s) RETURNING id",
 			"SELECT id FROM series WHERE title = %s",
 			st, st, strings.ToLower(st))
@@ -267,7 +264,7 @@ func (s *DBStore) importBookCore(ctx context.Context, tx *sql.Tx, cache *ingestC
 		if code == "" {
 			continue
 		}
-		genreID, err := s.selectOrInsertCached(ctx, tx, "genres", code,
+		genreID, err := s.selectOrInsertCached(ctx, tx, cache, "genres", code,
 			"INSERT INTO genres (code) VALUES (%s) RETURNING id",
 			"SELECT id FROM genres WHERE code = %s",
 			code, code)
@@ -283,15 +280,9 @@ func (s *DBStore) importBookCore(ctx context.Context, tx *sql.Tx, cache *ingestC
 	// Оценка библиотеки из INPX. При LibRate>0 пишем; при 0 удаляем прежнюю,
 	// но только у УЖЕ существующей книги (при создании удалять нечего —
 	// экономим один round-trip на каждую новую книгу).
-	if b.LibRate > 0 || !created {
-		if cache.libraryID < 0 {
-			// Пользователь уже создан до транзакции — берём id из кэша.
-			libraryIDMu.Lock()
-			cache.libraryID = libraryIDValue
-			libraryIDMu.Unlock()
-		}
-		if cache.libraryID > 0 {
-			if err := s.setLibraryRating(ctx, tx, cache.libraryID, bookID, b.LibRate); err != nil {
+	if b.Missing&meta.MissingLibraryRating == 0 && (b.LibRate > 0 || !created) {
+		if id := s.libraryUserID.Load(); id > 0 {
+			if err := s.setLibraryRating(ctx, tx, id, bookID, b.LibRate); err != nil {
 				return false, err
 			}
 		}
@@ -301,12 +292,13 @@ func (s *DBStore) importBookCore(ctx context.Context, tx *sql.Tx, cache *ingestC
 }
 
 // selectOrInsertCached — как selectOrInsert, но с кэшем id по ключу в пачке.
-func (s *DBStore) selectOrInsertCached(ctx context.Context, tx *sql.Tx, kind string, key, insQ, selQ string, keyArg any, insArgs ...any) (int64, error) {
-	// Общий кэш скана: справочники повторяются в тысячах книг, кэш пачки
-	// (500 книг) приводил к повторному поиску того же автора в каждой пачке.
+func (s *DBStore) selectOrInsertCached(ctx context.Context, tx *sql.Tx, cache *ingestCache, kind string, key, insQ, selQ string, keyArg any, insArgs ...any) (int64, error) {
+	local := cache.dictionary(kind)
+	if id, ok := local[key]; ok {
+		return id, nil
+	}
 	s.cacheMu.RLock()
-	shared := s.dictCache(kind)
-	id, ok := shared[key]
+	id, ok := s.dictCache(kind)[key]
 	s.cacheMu.RUnlock()
 	if ok {
 		return id, nil
@@ -315,9 +307,7 @@ func (s *DBStore) selectOrInsertCached(ctx context.Context, tx *sql.Tx, kind str
 	if err != nil {
 		return 0, err
 	}
-	s.cacheMu.Lock()
-	shared[key] = id
-	s.cacheMu.Unlock()
+	local[key] = id
 	return id, nil
 }
 
@@ -394,19 +384,31 @@ func (s *DBStore) ensureCatalogTreeCached(ctx context.Context, tx *sql.Tx, cache
 		if err != nil {
 			return 0, fmt.Errorf("store: ensure catalog %q: %w", acc, err)
 		}
-		if i < len(parts)-1 {
-			cache.catalogs[acc] = id
-		}
-		// Новый узел — в общий кэш скана, чтобы следующие книги не искали его в БД.
-		s.cacheMu.Lock()
-		s.catalogs[acc] = id
-		s.cacheMu.Unlock()
+		cache.catalogs[acc] = id
 		parentID = id
 		lastID = id
 	}
-	cache.catalogs[norm] = lastID
-	s.cacheMu.Lock()
-	s.catalogs[norm] = lastID
-	s.cacheMu.Unlock()
 	return lastID, nil
+}
+
+// verifyBatchIntegrity проверяет связи старых каталогов, импортированных без FK.
+func (s *DBStore) verifyBatchIntegrity(ctx context.Context) error {
+	checks := []struct{ what, q string }{
+		{"book_authors", "SELECT 1 FROM book_authors ba LEFT JOIN authors a ON a.id = ba.author_id WHERE a.id IS NULL LIMIT 1"},
+		{"book_genres", "SELECT 1 FROM book_genres bg LEFT JOIN genres g ON g.id = bg.genre_id WHERE g.id IS NULL LIMIT 1"},
+		{"book_series", "SELECT 1 FROM book_series bs LEFT JOIN series sr ON sr.id = bs.series_id WHERE sr.id IS NULL LIMIT 1"},
+		{"books.catalog", "SELECT 1 FROM books b LEFT JOIN catalogs c ON c.id = b.catalog_id WHERE b.catalog_id IS NOT NULL AND c.id IS NULL LIMIT 1"},
+	}
+	for _, c := range checks {
+		var one int
+		err := s.db.QueryRowContext(ctx, c.q).Scan(&one)
+		if err == sql.ErrNoRows {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("store: целостность %s: %w", c.what, err)
+		}
+		return fmt.Errorf("store: битая ссылка в %s после пачки (FK были отключены)", c.what)
+	}
+	return nil
 }

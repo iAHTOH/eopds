@@ -47,14 +47,6 @@ type scanState struct {
 
 func newScanState() *scanState { return &scanState{} }
 
-// begin отмечает запуск сканирования. false — уже идёт.
-// Полученный cancel передаётся в контекст scansvc (см. takeCancel).
-func (st *scanState) trackCancel(cancel context.CancelFunc) {
-	st.mu.Lock()
-	st.cancel = cancel
-	st.mu.Unlock()
-}
-
 // cancelScan прерывает текущее сканирование. false — скан не идёт.
 func (st *scanState) cancelScan() bool {
 	st.mu.Lock()
@@ -76,7 +68,7 @@ func (st *scanState) wasCancelled() bool {
 }
 
 // begin отмечает запуск сканирования. false — уже идёт.
-func (st *scanState) begin() bool {
+func (st *scanState) begin(cancel context.CancelFunc) bool {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	if st.running {
@@ -88,7 +80,7 @@ func (st *scanState) begin() bool {
 	st.finishedAt = time.Time{}
 	st.progress = scansvc.Progress{}
 	st.lastError = ""
-	st.cancel = nil
+	st.cancel = cancel
 	st.cancelled = false
 	return true
 }
@@ -161,17 +153,14 @@ func (s *Server) handleScanCancel(w http.ResponseWriter, r *http.Request) {
 
 // runScanBg выполняет сканирование в фоне. Контекст — фоновый (не запроса),
 // чтобы скан не обрывался при закрытии браузера.
-func (s *Server) runScanBg(roots []string, uid int64, fullRescan, useINPX bool) {
+func (s *Server) runScanBg(ctx context.Context, cancel context.CancelFunc, roots []string, uid int64, fullRescan, useINPX, importRestricted bool) {
+	defer cancel()
 	// scan.begin уже вызван в handleScanRun
 	st := s.getStore()
 	if st == nil {
 		s.scan.finish(nil)
 		return
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	// Отмена — через кнопку «Остановить» (POST /scan/cancel).
-	s.scan.trackCancel(cancel)
-	defer cancel()
 	// Пользователь-инициатор (для сообщений системы); может отсутствовать.
 	var runUser *store.User
 	if uid > 0 {
@@ -191,7 +180,7 @@ func (s *Server) runScanBg(roots []string, uid int64, fullRescan, useINPX bool) 
 		UseINPX:    useINPX,
 		// Изъятые книги (DEL=1 без живой копии) импортируем только при INPX:
 		// в файловом обходе признак DEL отсутствует.
-		ImportRestricted: useINPX && loadScanImportRestricted(ctx, st),
+		ImportRestricted: importRestricted,
 		OnProgress: func(p scansvc.Progress) {
 			s.scan.setProgress(p)
 		},
@@ -207,10 +196,15 @@ func (s *Server) runScanBg(roots []string, uid int64, fullRescan, useINPX bool) 
 				map[string]string{"path": path, "error": errmsg})
 		},
 	})
+	summaryCtx, cancelSummary := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancelSummary()
+	defer s.scan.finish(err)
 	if err != nil {
+		res.ImportErrors++
 		s.log.Error("scan: run", "err", err)
+		s.logEventUser(summaryCtx, runUser, store.EventError, "scan.error",
+			map[string]string{"path": strings.Join(roots, ", "), "error": err.Error()})
 	}
-	s.scan.finish(err)
 	s.log.Info("сканирование завершено (фон)",
 		"found", res.BooksFound, "created", res.BooksCreated, "updated", res.BooksUpdated,
 		"skipped", res.Skipped, "errors", res.ImportErrors, "elapsed", res.Elapsed.String())
@@ -220,13 +214,15 @@ func (s *Server) runScanBg(roots []string, uid int64, fullRescan, useINPX bool) 
 		StartedAt:    res.StartedAt.UTC().Format(time.RFC3339),
 		ElapsedMS:    res.Elapsed.Milliseconds(),
 		Found:        res.BooksFound,
+		Parsed:       &res.BooksParsed,
 		Created:      res.BooksCreated,
 		Updated:      res.BooksUpdated,
 		ImportErrors: res.ImportErrors,
 		Skipped:      res.Skipped,
+		Cancelled:    res.Cancelled,
 	}
 	if enc, jerr := json.Marshal(summary); jerr == nil {
-		if serr := st.SetSetting(ctx, scanLastKey, string(enc), uid); serr != nil {
+		if serr := st.SetSetting(summaryCtx, scanLastKey, string(enc), uid); serr != nil {
 			s.log.Warn("scan: save summary", "err", serr)
 		}
 	}

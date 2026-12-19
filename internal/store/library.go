@@ -662,19 +662,6 @@ func (s *DBStore) LatestBooks(ctx context.Context, page, size int) (LibraryPage,
 	return LibraryPage{Items: items, Total: total, Page: page, Size: size, Pages: pages}, nil
 }
 
-// SaveBookTranslator сохраняет имя переводчика, вычитанное из файла книги.
-//
-// Пустая строка - это ЗНАЧИМОЕ значение ("посмотрели, переводчика нет"), а не
-// "не заполнено": NULL в колонке означает "ещё не смотрели". Благодаря этому
-// книгу без переводчика не перечитывают повторно при каждом открытии.
-func (s *DBStore) SaveBookTranslator(ctx context.Context, id int64, translator string) error {
-	q := "UPDATE books SET translator = " + s.ph(1) + " WHERE id = " + s.ph(2)
-	if _, err := s.db.ExecContext(ctx, q, strings.TrimSpace(translator), id); err != nil {
-		return fmt.Errorf("store: save translator: %w", err)
-	}
-	return nil
-}
-
 // SaveBookAnnotation сохраняет аннотацию, вычитанную из файла книги, и
 // выставляет флаг annotation_loaded = 1.
 //
@@ -686,24 +673,6 @@ func (s *DBStore) SaveBookAnnotation(ctx context.Context, id int64, annotation s
 		", annotation_loaded = 1 WHERE id = " + s.ph(2)
 	if _, err := s.db.ExecContext(ctx, q, strings.TrimSpace(annotation), id); err != nil {
 		return fmt.Errorf("store: save annotation: %w", err)
-	}
-	return nil
-}
-
-// SaveBookMeta сохраняет метаданные, вычитанные из файла книги: переводчика
-// и аннотацию, и выставляет флаг "аннотация прочитана".
-//
-// Оба поля пишутся ОДНИМ UPDATE, потому что вычитываются из одного разбора
-// файла (см. fillBookMeta). Пустые значения значимы ("посмотрели, нет
-// переводчика/аннотации"): именно флаг annotation_loaded отличает
-// "аннотации нет" от "аннотацию ещё не читали".
-func (s *DBStore) SaveBookMeta(ctx context.Context, id int64, translator, annotation string) error {
-	q := "UPDATE books SET translator = " + s.ph(1) +
-		", annotation = " + s.ph(2) +
-		", annotation_loaded = 1 WHERE id = " + s.ph(3)
-	if _, err := s.db.ExecContext(ctx, q, strings.TrimSpace(translator),
-		strings.TrimSpace(annotation), id); err != nil {
-		return fmt.Errorf("store: save book meta: %w", err)
 	}
 	return nil
 }

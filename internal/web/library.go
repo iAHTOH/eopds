@@ -460,6 +460,9 @@ func (s *Server) handleLibraryBook(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	if err := st.LoadBookMetadata(r.Context(), &book); err != nil {
+		s.log.Debug("library: load book metadata", "book_id", id, "err", err)
+	}
 	data := s.libData(r, "books")
 	data["Book"] = book
 	// Можно ли получить файл: для ограниченных книг шаблон показывает
@@ -674,7 +677,7 @@ func downloadBaseName(b store.LibraryBook) string {
 	name := strings.TrimSpace(b.Title)
 	if name == "" {
 		// Без названия — имя исходного файла без расширения.
-		name = strings.TrimSuffix(b.Filename, filepath.Ext(b.Filename))
+		name = strings.TrimSuffix(filepath.Base(b.Filename), filepath.Ext(b.Filename))
 	}
 	if name == "" {
 		name = "book"

@@ -1,19 +1,14 @@
 // Package scansvc связывает готовый сканер (walk) с записью в новую БД.
 //
-// Сканер пишет поток JSON Lines в emit.Emitter. Здесь он подключается к
-// io.Pipe: записи читаются построчно и импортируются через store.ImportBook
-// в транзакциях (idempotent по (path, filename)).
+// Записи сканера передаются по каналу и импортируются пачками в БД.
 package scansvc
 
 import (
-	"bufio"
-	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
-	"io"
+	"os"
+	"path/filepath"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/iAHTOH/eopds/internal/events/emit"
@@ -32,11 +27,10 @@ type Options struct {
 	Exts    []string
 	Logger  *logx.Logger
 
-	// OnProgress вызывается после обработки каждой книги (для UI-счётчика).
+	// OnProgress вызывается после пачки и при завершении (для UI-счётчика).
 	OnProgress func(Progress)
 
-	// OnError вызывается при ошибке чтения/разбора файла (relpath — путь
-	// относительно корня, filename — имя внутри архива/файл, err — причина).
+	// OnError сообщает об ошибках чтения, разбора и записи в БД.
 	OnError func(relpath, filename, errmsg string)
 
 	// BatchSize — размер пачки книг для пакетной записи в БД (0 = 500).
@@ -124,30 +118,24 @@ func Run(ctx context.Context, st store.Store, opts Options) (Result, error) {
 		batchSize = defaultBatchSize
 	}
 
-	pr, pw := io.Pipe()
+	records := make(chan meta.Record, 64)
 	var wg sync.WaitGroup
-	var importErr error
-	var mu sync.Mutex
 
 	// Таймеры фаз: показывают, куда реально уходит время (импорт в БД,
 	// сохранение отпечатков, ожидание данных от сканера). Пишутся в лог
 	// по накоплению, чтобы узкое место было видно без профилировщика.
-	var tImport, tScanFiles, tWait atomic.Int64 // наносекунды
+	var tImport, tScanFiles, tWait time.Duration
 	lastReport := time.Now()
 	reportPhases := func(force bool) {
 		if opts.Logger == nil {
 			return
 		}
-		mu.Lock()
 		elapsed := time.Since(res.StartedAt) // время с начала скана
-		mu.Unlock()
 		if !force && time.Since(lastReport) < 20*time.Second {
 			return
 		}
 		lastReport = time.Now()
-		imp := time.Duration(tImport.Load())
-		sf := time.Duration(tScanFiles.Load())
-		wa := time.Duration(tWait.Load())
+		imp, sf, wa := tImport, tScanFiles, tWait
 		busy := imp + sf + wa
 		pct := func(d time.Duration) float64 {
 			if busy <= 0 {
@@ -163,60 +151,105 @@ func Run(ctx context.Context, st store.Store, opts Options) (Result, error) {
 			wa.Round(time.Millisecond), pct(wa))
 	}
 
-	// импортёр пишет накопленную пачку и обновляет статистику.
-	// Возвращает false, если импорт прерван отменой ctx.
-	flush := func(batch []store.IngestBook, fps map[string]store.FileFingerprint) bool {
+	// The importer is the only writer of results, fingerprints and error reports.
+	archives := make(map[string]store.FileFingerprint)
+	failedArchives := make(map[string]bool)
+	startedArchives := make(map[string]bool)
+	failedFiles := make(map[string]bool)
+	loggedErrors := 0
+	reportError := func(path, name, reason string, count int64) {
+		res.ImportErrors += count
+		if opts.Logger != nil && loggedErrors < maxLoggedImportErrors {
+			opts.Logger.Warnf("scansvc", "%s %s: %s", path, name, reason)
+			loggedErrors++
+		}
+		if opts.OnError != nil {
+			opts.OnError(path, name, reason)
+		}
+	}
+	type pendingBook struct {
+		record meta.Record
+		book   store.IngestBook
+	}
+	saveFingerprints := func(fps map[string]store.FileFingerprint) {
+		if ctx.Err() != nil || len(fps) == 0 {
+			return
+		}
+		t0 := time.Now()
+		if err := st.SaveScanFiles(ctx, fps); err != nil && ctx.Err() == nil {
+			reportError("", "", fmt.Sprintf("save scan fingerprints: %v", err), 1)
+		}
+		tScanFiles += time.Since(t0)
+	}
+	flush := func(batch []pendingBook) bool {
 		if len(batch) == 0 {
 			return true
 		}
+		if ctx.Err() != nil {
+			return false
+		}
+		books := make([]store.IngestBook, len(batch))
+		for i, item := range batch {
+			books[i] = item.book
+		}
 		t0 := time.Now()
-		br, err := st.ImportBooks(ctx, batch)
+		br, err := st.ImportBooks(ctx, books)
 		d := time.Since(t0)
-		tImport.Add(int64(d))
-		// Подробность по пачке: сколько книг и мс на книгу. Видно, растёт ли
-		// время по мере наполнения базы (индексы/дедлоки) или стабильно.
-		if opts.Logger != nil && len(batch) > 0 {
+		tImport += d
+		if err != nil && ctx.Err() != nil {
+			return false
+		}
+		if opts.Logger != nil {
 			opts.Logger.Infof("scansvc", "пачка: %d книг за %s (%.2f мс/книга)",
-				len(batch), d.Round(time.Millisecond),
-				float64(d.Microseconds())/float64(len(batch))/1000)
+				len(batch), d.Round(time.Millisecond), float64(d.Microseconds())/float64(len(batch))/1000)
 		}
 
-		// Сохранить отпечатки успешно импортированных файлов, чтобы следующий
-		// скан их пропустил (вне блокировки UI-счётчиков).
-		if err == nil && len(fps) > 0 {
-			t1 := time.Now()
-			if serr := st.SaveScanFiles(ctx, fps); serr != nil && opts.Logger != nil {
-				opts.Logger.Warnf("scansvc", "save scan files: %v", serr)
-			}
-			tScanFiles.Add(int64(time.Since(t1)))
+		failed := make(map[int]error, len(br.Failures))
+		for _, failure := range br.Failures {
+			failed[failure.Index] = failure.Err
 		}
-
-		mu.Lock()
-		defer mu.Unlock()
+		// If a store cannot identify failed records, do not checkpoint the batch.
+		unidentified := br.Errors != int64(len(failed))
 		if err != nil {
-			// Отмена контекста — штатная остановка, не ошибка импорта.
-			if ctx.Err() != nil {
-				return false
-			}
-			// Сбой самой транзакции: считаем ошибками всю пачку.
-			res.ImportErrors += int64(len(batch))
-			if opts.Logger != nil {
-				opts.Logger.Warnf("scansvc", "import batch failed (%d books): %v", len(batch), err)
-			}
-			return true
+			reportError(batch[0].book.BookPath, batch[0].book.Filename,
+				fmt.Sprintf("import batch (%d records): %v", len(batch), err), int64(len(batch)))
+		} else if unidentified {
+			reportError(batch[0].book.BookPath, batch[0].book.Filename, "import batch: unidentified failed records", br.Errors)
 		}
-		res.BooksParsed += br.Created + br.Updated
-		res.BooksCreated += br.Created
-		res.BooksUpdated += br.Updated
-		res.ImportErrors += br.Errors
-		return true
+		fps := make(map[string]store.FileFingerprint)
+		for i, item := range batch {
+			rec := item.record
+			failure, knownFailure := failed[i]
+			if knownFailure && err == nil && !unidentified {
+				reportError(item.book.BookPath, item.book.Filename, fmt.Sprintf("import book: %v", failure), 1)
+			}
+			if err != nil || unidentified || knownFailure {
+				if rec.CatalogType == walk.CatZip {
+					failedArchives[rec.BookPath] = true
+				} else if rec.CatalogType == walk.CatNormal {
+					failedFiles[sourceFile(rec.BookPath, rec.Filename)] = true
+				}
+				continue
+			}
+			if rec.CatalogType == walk.CatNormal && rec.MTime != 0 {
+				key := fingerprintKey(sourceFile(rec.BookPath, rec.Filename))
+				fps[key] = store.FileFingerprint{Size: rec.Size, MTime: rec.MTime}
+			}
+		}
+		saveFingerprints(fps)
+		if err == nil {
+			res.BooksFound += br.RestrictionsUpdated
+			res.BooksParsed += br.Created + br.Updated
+			res.BooksCreated += br.Created
+			res.BooksUpdated += br.Updated
+		}
+		return ctx.Err() == nil
 	}
 
 	emitProgress := func() {
 		if opts.OnProgress == nil {
 			return
 		}
-		mu.Lock()
 		p := Progress{
 			Found:   res.BooksFound,
 			Parsed:  res.BooksParsed,
@@ -225,87 +258,83 @@ func Run(ctx context.Context, st store.Store, opts Options) (Result, error) {
 			Errors:  res.ImportErrors,
 			Skipped: res.Skipped,
 		}
-		mu.Unlock()
 		opts.OnProgress(p)
 	}
 
-	loggedErrs := 0
-
-	// Читатель: построчно разбирает JSON, копит книги в пачку и сбрасывает.
+	// Читатель накапливает и импортирует книги, затем сохраняет отпечатки архивов.
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		r := bufio.NewReaderSize(pr, 256*1024)
-		batch := make([]store.IngestBook, 0, batchSize)
-		fps := make(map[string]store.FileFingerprint, batchSize)
+		batch := make([]pendingBook, 0, batchSize)
 		for {
 			tw := time.Now()
-			line, err := r.ReadBytes('\n')
-			// Ожидание данных от сканера (чтение pipe) — отдельная фаза:
-			// если она доминирует, тормозит разбор/чтение индекса, а не БД.
-			tWait.Add(int64(time.Since(tw)))
-			if len(line) > 0 {
-				var rec meta.Record
-				if jerr := json.Unmarshal(bytes.TrimRight(line, "\r\n"), &rec); jerr == nil {
-					switch rec.Kind {
-					case meta.KindBook:
-						mu.Lock()
-						res.BooksFound++
-						mu.Unlock()
-						batch = append(batch, ingestFromRecord(rec))
-						// Отпечаток отдельного файла (архивы учтём на KindArchiveEnd).
-						if rec.CatalogType != 1 && rec.MTime != 0 {
-							if key := fileFingerprintKey(rec); key != "" {
-								fps[key] = store.FileFingerprint{Size: rec.Size, MTime: rec.MTime}
-							}
-						}
-						if len(batch) >= batchSize {
-							if !flush(batch, fps) {
-								_ = pr.Close()
-								return
-							}
-							batch = batch[:0]
-							fps = make(map[string]store.FileFingerprint, batchSize)
-							emitProgress()
-							reportPhases(false)
-						}
-					case meta.KindArchiveEnd:
-						// Отпечаток архива: если size+mtime не изменятся,
-						// следующий скан пропустит весь zip целиком.
-						if rec.ArchivePath != "" && rec.MTime != 0 {
-							fps[rec.ArchivePath] = store.FileFingerprint{Size: rec.Size, MTime: rec.MTime}
-						}
-					case meta.KindError:
-						mu.Lock()
-						res.ImportErrors++
-						n := loggedErrs
-						loggedErrs++
-						mu.Unlock()
-						if opts.Logger != nil && n < maxLoggedImportErrors {
-							opts.Logger.Warnf("scansvc", "parse error %s/%s: %s", rec.RelPath, rec.Filename, rec.Error)
-						}
-						if opts.OnError != nil {
-							opts.OnError(rec.RelPath, rec.Filename, rec.Error)
-						}
-					case meta.KindStats:
-						// Итоговая статистика walk — только для логов; наши
-						// счётчики импорта уже точны. Берём лишь число
-						// пропущенных (неизменившихся) файлов для отчёта.
-						mu.Lock()
-						res.Skipped = rec.Skipped
-						mu.Unlock()
-					}
-				}
-			}
-			if err != nil {
+			rec, ok := <-records
+			tWait += time.Since(tw)
+			if !ok {
 				break
 			}
+			switch rec.Kind {
+			case meta.KindBook:
+				if !rec.RestrictExistingOnly {
+					res.BooksFound++
+				}
+				batch = append(batch, pendingBook{rec, ingestFromRecord(rec)})
+				if len(batch) >= batchSize {
+					flush(batch)
+					batch = batch[:0]
+					emitProgress()
+					reportPhases(false)
+				}
+			case meta.KindArchiveStart:
+				startedArchives[rec.ArchivePath] = true
+			case meta.KindArchiveEnd:
+				if rec.ArchivePath != "" && rec.MTime != 0 {
+					archives[rec.ArchivePath] = store.FileFingerprint{Size: rec.Size, MTime: rec.MTime}
+				}
+			case meta.KindError:
+				if rec.ArchivePath != "" {
+					failedArchives[rec.ArchivePath] = true
+					if rec.RelPath == "" {
+						rec.RelPath = rec.ArchivePath
+					}
+				} else if rec.Filename != "" {
+					failedFiles[sourceFile(rec.RelPath, rec.Filename)] = true
+				}
+				reportError(rec.RelPath, rec.Filename, rec.Error, 1)
+			case meta.KindStats:
+				res.Skipped += rec.Skipped
+			}
 		}
-		// Остаток пачки.
-		flush(batch, fps)
+		if flush(batch) && ctx.Err() == nil {
+			// A ZIP checkpoint is safe only when the producer, parsers and
+			// importer have all finished processing its entries.
+			completed := make(map[string]store.FileFingerprint, len(archives))
+			for path, fp := range archives {
+				if !failedArchives[path] {
+					completed[fingerprintKey(path)] = fp
+				}
+			}
+			saveFingerprints(completed)
+		}
+		toForget := make([]string, 0, len(failedFiles)+len(failedArchives))
+		for path := range failedFiles {
+			toForget = append(toForget, fingerprintKey(path))
+		}
+		for path := range startedArchives {
+			if _, completed := archives[path]; !completed || failedArchives[path] || ctx.Err() != nil {
+				toForget = append(toForget, fingerprintKey(path))
+			}
+		}
+		if len(toForget) > 0 {
+			cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			err := st.ForgetScanFiles(cleanupCtx, toForget)
+			cancel()
+			if err != nil {
+				reportError("", "", err.Error(), 1)
+			}
+		}
 		emitProgress()
 		reportPhases(true)
-		_ = pr.Close()
 	}()
 
 	// Отпечатки уже прочитанных файлов для инкрементального скана.
@@ -316,78 +345,79 @@ func Run(ctx context.Context, st store.Store, opts Options) (Result, error) {
 			for k, v := range sf {
 				known[k] = meta.Fingerprint{Size: v.Size, MTime: v.MTime}
 			}
-		} else if opts.Logger != nil {
-			opts.Logger.Warnf("scansvc", "load scan files (full rescan): %v", err)
+		} else if ctx.Err() == nil {
+			records <- meta.Record{Kind: meta.KindError, Error: fmt.Sprintf("load scan fingerprints: %v", err)}
 		}
 	}
 
-	// Писатель: сканер шлёт записи в pipe.
+	// Each root is converted to the store's path namespace before import.
 	for _, root := range opts.Roots {
 		if ctx.Err() != nil {
 			break
 		}
-		em := emit.New(pw)
-		func() {
-			defer func() { _ = em.Flush() }()
-			defer func() {
-				// не даём панике воркеров уронить процесс
-				if rec := recover(); rec != nil {
-					mu.Lock()
-					importErr = fmt.Errorf("scansvc: panic in scan: %v", rec)
-					mu.Unlock()
-				}
-			}()
-			var inpxRes inpxadapter.Result
-			if opts.UseINPX {
-				// Режим «INPX, если он есть»: индексы ищутся под корнем.
-				inpxRes, _ = inpxadapter.Run(ctx, inpxadapter.Options{
-					Root:             root,
-					Logger:           opts.Logger,
-					ImportRestricted: opts.ImportRestricted,
-					Emit: func(rec meta.Record) {
-						em.Write(rec)
-					},
-					OnArchive: func(archiveRel string, size, mtime int64) {
-						em.Write(meta.Record{
-							Kind:        meta.KindArchiveEnd,
-							ArchivePath: archiveRel,
-							Size:        size,
-							MTime:       mtime,
-						})
-					},
-				})
-				// Индекс нашёлся и дал книги — файловый обход не нужен.
-				// Иначе (INPX нет/они пусты) не бросаем скан: честно
-				// обходим файлы как обычно, чтобы коллекция не осталась пустой.
-				if inpxRes.BooksDone > 0 {
-					return
-				}
-				if opts.Logger != nil {
-					opts.Logger.Warnf("scansvc",
-						"INPX включён, но индекс не найден или пуст в %s — выполняю обычный обход файлов", root)
-				}
+		scope := func(path string) string { return sourcePath(st.LibraryRoot(), root, path) }
+		// walk and the INPX adapter emit paths relative to their own root.
+		write := func(rec meta.Record) {
+			if rec.BookPath != "" || rec.Kind == meta.KindBook {
+				rec.BookPath = scope(rec.BookPath)
 			}
-			walk.Run(walk.Options{
-				Ctx:        ctx,
-				Root:       root,
-				Workers:    opts.Workers,
-				Zip:        opts.Zip,
-				Exts:       opts.Exts,
-				Logger:     opts.Logger,
-				Emitter:    em,
-				Known:      known,
-				FullRescan: opts.FullRescan,
+			if rec.RelPath != "" {
+				rec.RelPath = scope(rec.RelPath)
+			}
+			if rec.ArchivePath != "" {
+				rec.ArchivePath = scope(rec.ArchivePath)
+			}
+			select {
+			case records <- rec:
+			case <-ctx.Done():
+			}
+		}
+		info, err := os.Stat(root)
+		if err != nil || !info.IsDir() {
+			if err == nil {
+				err = fmt.Errorf("not a directory")
+			}
+			write(meta.Record{Kind: meta.KindError, RelPath: root, Error: err.Error()})
+			continue
+		}
+		if opts.UseINPX {
+			inpxResult, err := inpxadapter.Run(ctx, inpxadapter.Options{
+				Root: root, Logger: opts.Logger, ImportRestricted: opts.ImportRestricted,
+				Emit: write,
+				OnError: func(path string, err error) {
+					write(meta.Record{Kind: meta.KindError, RelPath: path, Error: err.Error()})
+				},
+				OnExcluded: func(rec meta.Record) {
+					rec.RestrictExistingOnly = true
+					write(rec)
+				},
 			})
-		}()
+			if err != nil {
+				write(meta.Record{Kind: meta.KindError, RelPath: root, Error: err.Error()})
+				continue
+			}
+			// A readable index with no eligible books is still authoritative.
+			// A damaged index may leave some books unclassified.
+			if inpxResult.IndexesFound != 0 || inpxResult.Errors != 0 {
+				continue
+			}
+		}
+		walk.Run(walk.Options{
+			Ctx: ctx, Root: root, Workers: opts.Workers, Zip: opts.Zip, Exts: opts.Exts,
+			Logger: opts.Logger, Emitter: emit.NewRecords(write),
+			Known: known, FullRescan: opts.FullRescan,
+			FingerprintKey: func(path string) string { return fingerprintKey(scope(path)) },
+		})
 	}
-	_ = pw.Close()
+	close(records)
 	wg.Wait()
 
 	// Убрать каталоги, пропавшие с диска (без книг и без детей).
 	// Только если скан не был прерван — иначе prune удалит «ещё не дойденные».
-	if ctx.Err() == nil {
+	if ctx.Err() == nil && res.ImportErrors == 0 {
 		if _, err := st.PruneCatalogs(ctx); err != nil {
-			opts.Logger.Warnf("scansvc", "prune catalogs: %v", err)
+			reportError("", "", fmt.Sprintf("prune catalogs: %v", err), 1)
+			emitProgress()
 		}
 	}
 
@@ -395,9 +425,6 @@ func Run(ctx context.Context, st store.Store, opts Options) (Result, error) {
 	// Отмена пользователем — не ошибка, но и не успешное завершение:
 	// вызывающая сторона должна знать, что скан прерван.
 	res.Cancelled = ctx.Err() != nil
-	if importErr != nil {
-		return res, importErr
-	}
 	return res, nil
 }
 
@@ -409,37 +436,62 @@ func ingestFromRecord(rec meta.Record) store.IngestBook {
 		seriesTitle = rec.Series.Title
 		seriesIndex = rec.Series.Index
 	}
+	isINPX := rec.CatalogType == walk.CatINPX
+	parsedFB2 := rec.Format == "fb2"
+	missing := rec.Missing
+	if !isINPX {
+		missing |= meta.MissingLibraryRating
+		if !parsedFB2 {
+			missing |= meta.MissingAuthors | meta.MissingGenres | meta.MissingSeries
+		}
+	}
 	return store.IngestBook{
-		CatalogType: rec.CatalogType,
-		RelPath:     rec.RelPath,
-		BookPath:    rec.BookPath,
-		Filename:    rec.Filename,
-		Format:      rec.Format,
-		Size:        rec.Size,
-		Title:       rec.Title,
-		Lang:        rec.Lang,
-		DocDate:     rec.DocDate,
-		Annotation:  rec.Annotation,
-		Authors:     rec.Authors,
-		Genres:      rec.Genres,
-		SeriesTitle: seriesTitle,
-		SeriesIndex: seriesIndex,
-		LibRate:     rec.LibRate,
+		Missing:               missing,
+		CatalogType:           rec.CatalogType,
+		RelPath:               rec.RelPath,
+		BookPath:              rec.BookPath,
+		Filename:              rec.Filename,
+		LegacyFilename:        rec.LegacyFilename,
+		RestrictionKnown:      isINPX && missing&meta.MissingRestriction == 0,
+		RestrictExistingOnly:  rec.RestrictExistingOnly,
+		Format:                rec.Format,
+		Size:                  rec.Size,
+		Title:                 rec.Title,
+		Lang:                  rec.Lang,
+		DocDate:               rec.DocDate,
+		Annotation:            rec.Annotation,
+		AnnotationUnavailable: isINPX || !parsedFB2,
+		Authors:               rec.Authors,
+		Genres:                rec.Genres,
+		SeriesTitle:           seriesTitle,
+		SeriesIndex:           seriesIndex,
+		LibRate:               rec.LibRate,
 		// Книги, изъятые из публичного каталога (DEL=1 в INPX без живой
 		// копии): карточка видна, скачивание - по праву пользователя.
 		Restricted: rec.Restricted,
 	}
 }
 
-// fileFingerprintKey возвращает ключ отпечатка отдельного файла-книги:
-// RelPath + "/" + Filename (полный путь относительно корня скана).
-// Пустая строка — если ключ не определить.
-func fileFingerprintKey(rec meta.Record) string {
-	if rec.RelPath == "" || rec.RelPath == "." {
-		return rec.Filename
+func sourceFile(dir, name string) string {
+	if dir == "" || dir == "." {
+		return name
 	}
-	if rec.Filename == "" {
-		return rec.RelPath
+	return dir + "/" + name
+}
+
+// A versioned key forces a one-time rescan of files checkpointed by older builds.
+func fingerprintKey(path string) string { return "//v2/" + path }
+
+// sourcePath keeps legacy relative paths under the library base. Books outside
+// it use the explicit double-slash namespace understood by the file store.
+func sourcePath(base, root, local string) string {
+	p := filepath.FromSlash(local)
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(root, p)
 	}
-	return rec.RelPath + "/" + rec.Filename
+	p, _ = filepath.Abs(p)
+	if rel, err := filepath.Rel(base, p); err == nil && filepath.IsLocal(rel) {
+		return filepath.ToSlash(rel)
+	}
+	return "//" + filepath.ToSlash(p)
 }

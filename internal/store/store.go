@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib" // postgres driver "pgx"
@@ -35,6 +36,8 @@ var (
 
 // Store — абстракция хранилища.
 type Store interface {
+	// LibraryRoot returns the fixed base of legacy relative book paths.
+	LibraryRoot() string
 	// SchemaVersion возвращает текущую версию схемы.
 	SchemaVersion(ctx context.Context) (int, error)
 
@@ -139,6 +142,7 @@ type Store interface {
 	ScanFiles(ctx context.Context) (map[string]FileFingerprint, error)
 	// SaveScanFiles сохраняет отпечатки пачки файлов (upsert по path).
 	SaveScanFiles(ctx context.Context, files map[string]FileFingerprint) error
+	ForgetScanFiles(ctx context.Context, paths []string) error
 	// ClearScanFiles удаляет все отпечатки (при очистке библиотеки).
 	ClearScanFiles(ctx context.Context) error
 	// Каталоги.
@@ -278,6 +282,8 @@ type Store interface {
 	SearchBooks(ctx context.Context, q string, page, size int) (LibraryPage, error)
 	// GetBook возвращает книгу со связями по id.
 	GetBook(ctx context.Context, id int64) (LibraryBook, error)
+	// LoadBookMetadata дочитывает и сохраняет недостающую аннотацию и переводчика из FB2.
+	LoadBookMetadata(ctx context.Context, book *LibraryBook) error
 	// BookCover возвращает обложку книги (ленивое извлечение из файла, кэш).
 	BookCover(ctx context.Context, id int64) (Cover, error)
 	// BookAlphabet/AuthorAlphabet/SeriesAlphabet — алфавитные указатели.
@@ -376,10 +382,11 @@ func (u *User) NameForGreeting() string {
 
 // DBStore — реализация Store поверх database/sql.
 type DBStore struct {
-	db       *sql.DB
-	kind     config.DBType
-	libRoot  string // корень коллекции для чтения файлов книг (напр. /books)
-	cacheDir string // каталог кэша обложек (напр. /config/covers)
+	libraryUserID atomic.Int64
+	db            *sql.DB
+	kind          config.DBType
+	libRoot       string // корень коллекции для чтения файлов книг (напр. /books)
+	cacheDir      string // каталог кэша обложек (напр. /config/covers)
 
 	// Кэши импорта на время скана: справочники и каталоги живут дольше
 	// пачки (500 книг) и должны переиспользоваться между пачками.
@@ -514,9 +521,24 @@ func Open(ctx context.Context, cfg config.Config, log migrate.Logger) (Store, er
 		libRoot:  cfg.LibraryRoot(),
 		cacheDir: filepath.Join(cfg.ConfigDir, "covers"),
 	}
+	// Сохраняем базу относительных путей один раз: порядок каталогов
+	// сканирования может измениться между запусками.
+	const libraryRootKey = "scan.library_root"
+	q := st.bind("INSERT INTO settings (key, value) VALUES (%s, %s) ON CONFLICT (key) DO NOTHING", 2)
+	if _, err := db.ExecContext(ctx, q, libraryRootKey, st.libRoot); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("store: initialize library root: %w", err)
+	}
+	st.libRoot, err = st.GetSetting(ctx, libraryRootKey)
+	if err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("store: load library root: %w", err)
+	}
 	st.initIngestCaches()
 	return st, nil
 }
+
+func (s *DBStore) LibraryRoot() string { return s.libRoot }
 
 // applyMigrations применяет миграции под блокировкой.
 func applyMigrations(ctx context.Context, db *sql.DB, kind config.DBType, log migrate.Logger) error {

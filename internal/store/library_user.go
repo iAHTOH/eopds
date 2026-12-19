@@ -5,8 +5,6 @@ import (
 	"database/sql"
 	"fmt"
 	"strconv"
-	"strings"
-	"sync"
 )
 
 // Ключ настройки, под которым хранится id служебного пользователя «library».
@@ -14,13 +12,6 @@ const libraryUserSettingKey = "library.user_id"
 
 // libraryUsername — имя служебной учётной записи.
 const libraryUsername = "library"
-
-// libraryIDCache — кэш id служебного пользователя в пределах процесса:
-// избавляет от лишнего SELECT на каждую импортируемую книгу.
-var (
-	libraryIDMu    sync.Mutex
-	libraryIDValue int64
-)
 
 // EnsureLibraryUser возвращает id служебного пользователя «library»,
 // создавая его при необходимости.
@@ -32,29 +23,19 @@ var (
 // Создание идемпотентно: ищем по имени, иначе вставляем строку и
 // фиксируем id в settings (key=library.user_id).
 func (s *DBStore) EnsureLibraryUser(ctx context.Context) (int64, error) {
-	libraryIDMu.Lock()
-	cached := libraryIDValue
-	libraryIDMu.Unlock()
-	if cached > 0 {
+	if cached := s.libraryUserID.Load(); cached > 0 {
 		return cached, nil
 	}
 
-	// 1. id из настроек (мог быть создан другим процессом/ранее).
-	if raw, err := s.GetSetting(ctx, libraryUserSettingKey); err == nil && raw != "" {
-		if id, perr := strconv.ParseInt(strings.TrimSpace(raw), 10, 64); perr == nil && id > 0 {
-			libraryIDMu.Lock()
-			libraryIDValue = id
-			libraryIDMu.Unlock()
-			return id, nil
-		}
-	}
-
-	// 2. Ищем по имени.
+	// Ищем по имени.
 	var id int64
 	q := fmt.Sprintf("SELECT id FROM users WHERE username = %s", s.ph(1))
 	err := s.db.QueryRowContext(ctx, q, libraryUsername).Scan(&id)
-	if err != nil {
-		// 3. Не нашли — создаём отключённую учётку без пароля.
+	if err != nil && err != sql.ErrNoRows {
+		return 0, fmt.Errorf("store: find library user: %w", err)
+	}
+	if err == sql.ErrNoRows {
+		// Создаём отключённую учётку без пароля.
 		insQ := fmt.Sprintf(
 			"INSERT INTO users (username, email, password_hash, role, is_root, is_active, display_name) "+
 				"VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING id",
@@ -78,18 +59,8 @@ func (s *DBStore) EnsureLibraryUser(ctx context.Context) (int64, error) {
 	}
 	// Кэшируем и фиксируем в настройках (не критично, если не сохранится).
 	_ = s.SetSetting(ctx, libraryUserSettingKey, strconv.FormatInt(id, 10), 0)
-	libraryIDMu.Lock()
-	libraryIDValue = id
-	libraryIDMu.Unlock()
+	s.libraryUserID.Store(id)
 	return id, nil
-}
-
-// ResetLibraryUserCache сбрасывает кэш id служебного пользователя
-// (используется после очистки библиотеки/удаления пользователей).
-func ResetLibraryUserCache() {
-	libraryIDMu.Lock()
-	libraryIDValue = 0
-	libraryIDMu.Unlock()
 }
 
 // setLibraryRating сохраняет оценку библиотеки для книги (score 0..10, 0 — нет).

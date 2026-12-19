@@ -167,17 +167,16 @@ func TestRunImportsRestrictedWithoutLiveCopy(t *testing.T) {
 	zw := zip.NewWriter(f)
 	w, _ := zw.Create("x.inp")
 	sep := string(rune(0x04))
-	// title, size, del
-	mk := func(title, size, del string) string {
+	mk := func(title, file, size, del string) string {
 		return strings.Join([]string{
-			"Автор,И:", "sf:", title, "", "2", "42", size, "42", del,
+			"Автор,И:", "sf:", title, "", "2", file, size, file, del,
 			"fb2", "2020-01-01", "ru", "4", "",
 		}, sep) + "\r\n"
 	}
-	lines := mk("Живая", "500", "0") + // живая книга
-		mk("Живая", "500", "1") + // её точный дубль -> пропустить
-		mk("Изъятая", "900", "1") + // изъятая, копии нет -> импорт с пометкой
-		mk("Другой перевод", "700", "1") // тот же автор, другой размер -> импорт
+	lines := mk("Живая", "42", "500", "0") +
+		mk("Живая", "43", "500", "1") +
+		mk("Изъятая", "44", "900", "1") +
+		mk("Другой перевод", "45", "700", "1")
 	if _, err := io.WriteString(w, lines); err != nil {
 		t.Fatalf("write: %v", err)
 	}

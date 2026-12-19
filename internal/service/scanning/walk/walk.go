@@ -60,7 +60,8 @@ type Options struct {
 
 	// Known — отпечатки ранее прочитанных файлов/архивов (path -> size+mtime).
 	// Если nil — инкрементальность выключена (полный скан).
-	Known map[string]meta.Fingerprint
+	Known          map[string]meta.Fingerprint
+	FingerprintKey func(string) string
 	// FullRescan — игнорировать Known и перечитать всё (например, принудительно).
 	FullRescan bool
 
@@ -258,7 +259,7 @@ func Run(opts Options) {
 	}
 
 	// Производитель: обход дерева.
-	produce(opts, jobs, log, &stats, extSet)
+	produce(opts, jobs, em, log, &stats, extSet)
 
 	close(jobs)
 	wgRead.Wait()
@@ -312,7 +313,7 @@ func Run(opts Options) {
 }
 
 // produce обходит дерево каталогов и отправляет задачи в jobs.
-func produce(opts Options, jobs chan<- job, log *logx.Logger, stats *Stats, extSet map[string]struct{}) {
+func produce(opts Options, jobs chan<- job, em *emit.Emitter, log *logx.Logger, stats *Stats, extSet map[string]struct{}) {
 	root := opts.Root
 	ctx := ctxOf(opts)
 	walkErr := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
@@ -322,6 +323,7 @@ func produce(opts Options, jobs chan<- job, log *logx.Logger, stats *Stats, extS
 		}
 		if err != nil {
 			log.Warnf("walk", "error accessing %s: %v", path, err)
+			em.Write(meta.Record{Kind: meta.KindError, RelPath: path, Error: err.Error()})
 			return nil // не прерываем весь обход из-за одного элемента
 		}
 		if d.IsDir() {
@@ -341,6 +343,7 @@ func produce(opts Options, jobs chan<- job, log *logx.Logger, stats *Stats, extS
 			info, ierr := d.Info()
 			if ierr != nil {
 				log.Warnf("walk", "stat error %s: %v", path, ierr)
+				em.Write(meta.Record{Kind: meta.KindError, RelPath: path, Error: ierr.Error()})
 				return nil
 			}
 			relPath := normalizeRel(relDir, name)
@@ -370,6 +373,7 @@ func produce(opts Options, jobs chan<- job, log *logx.Logger, stats *Stats, extS
 		info, ierr := d.Info()
 		if ierr != nil {
 			log.Warnf("walk", "stat error %s: %v", path, ierr)
+			em.Write(meta.Record{Kind: meta.KindError, RelPath: path, Error: ierr.Error()})
 			return nil
 		}
 		relPath := normalizeRel(relDir, name)
@@ -377,7 +381,8 @@ func produce(opts Options, jobs chan<- job, log *logx.Logger, stats *Stats, extS
 			atomic.AddInt64(&stats.skipped, 1)
 			return nil
 		}
-		jobs <- job{
+		select {
+		case jobs <- job{
 			kind:    jobFile,
 			absPath: path,
 			relDir:  relDir,
@@ -386,11 +391,15 @@ func produce(opts Options, jobs chan<- job, log *logx.Logger, stats *Stats, extS
 			size:    info.Size(),
 			relPath: relPath,
 			mtime:   info.ModTime().UnixNano(),
+		}:
+		case <-ctx.Done():
+			return filepath.SkipAll
 		}
 		return nil
 	})
 	if walkErr != nil {
 		log.Errorf("walk", "tree walk failed: %v", walkErr)
+		em.Write(meta.Record{Kind: meta.KindError, RelPath: root, Error: walkErr.Error()})
 	}
 }
 
@@ -401,11 +410,12 @@ func produce(opts Options, jobs chan<- job, log *logx.Logger, stats *Stats, extS
 // в архиве общая, и два одновременных чтения из одного 15-гигабайтного
 // файла давали столько же, сколько одно (замерено).
 type zipEntry struct {
-	archiveRel string // путь к архиву относительно Root (идёт в БД)
-	name       string // имя файла внутри архива
-	format     string // расширение без точки
-	size       int64  // распакованный размер
-	data       []byte // содержимое книги
+	archiveRel     string // путь к архиву относительно Root (идёт в БД)
+	legacyFilename string
+	name           string // имя файла внутри архива
+	format         string // расширение без точки
+	size           int64  // распакованный размер
+	data           []byte // содержимое книги
 }
 
 // processJob обрабатывает одну задачу (файл или ZIP).
@@ -497,7 +507,16 @@ func processZip(j job, opts Options, em *emit.Emitter, log *logx.Logger, stats *
 	defer func() { addNS(&stats.zipParseNS, time.Since(parseStart)) }()
 
 	ctx := ctxOf(opts)
+	basenames := make(map[string]int, len(zr.File))
 	for _, f := range zr.File {
+		if !f.FileInfo().IsDir() {
+			basenames[strings.ToLower(filepath.Base(f.Name))]++
+		}
+	}
+	for _, f := range zr.File {
+		if ctx.Err() != nil {
+			return
+		}
 		if f.FileInfo().IsDir() {
 			continue
 		}
@@ -529,24 +548,30 @@ func processZip(j job, opts Options, em *emit.Emitter, log *logx.Logger, stats *
 			atomic.AddInt64(&stats.badBooks, 1)
 			log.Warnf("walk", "cannot read %s in %s: %v", f.Name, j.absPath, rerr)
 			em.Write(meta.Record{
-				Kind:     meta.KindError,
-				RelPath:  archiveRel,
-				Filename: filepath.Base(f.Name),
-				Error:    rerr.Error(),
+				Kind:        meta.KindError,
+				RelPath:     archiveRel,
+				ArchivePath: archiveRel,
+				Filename:    f.Name,
+				Error:       rerr.Error(),
 			})
 			continue
 		}
 
+		var legacyFilename string
+		base := filepath.Base(f.Name)
+		if base != f.Name && basenames[strings.ToLower(base)] == 1 {
+			legacyFilename = base
+		}
 		select {
 		case entries <- zipEntry{
-			archiveRel: archiveRel,
-			name:       filepath.Base(f.Name),
-			format:     format,
-			size:       int64(f.UncompressedSize64),
-			data:       data,
+			archiveRel:     archiveRel,
+			name:           f.Name,
+			legacyFilename: legacyFilename,
+			format:         format,
+			size:           int64(f.UncompressedSize64),
+			data:           data,
 		}:
 		case <-ctx.Done():
-			em.Write(meta.Record{Kind: meta.KindArchiveEnd, ArchivePath: archiveRel, Size: j.size, MTime: j.mtime})
 			return
 		}
 	}
@@ -567,10 +592,11 @@ func parseZipEntry(e zipEntry, opts Options, em *emit.Emitter, log *logx.Logger,
 		atomic.AddInt64(&stats.badBooks, 1)
 		log.Warnf("walk", "parse error %s in %s: %v", e.name, e.archiveRel, perr)
 		em.Write(meta.Record{
-			Kind:     meta.KindError,
-			RelPath:  e.archiveRel,
-			Filename: e.name,
-			Error:    perr.Error(),
+			Kind:        meta.KindError,
+			RelPath:     e.archiveRel,
+			ArchivePath: e.archiveRel,
+			Filename:    e.name,
+			Error:       perr.Error(),
 		})
 		return
 	}
@@ -583,20 +609,21 @@ func parseZipEntry(e zipEntry, opts Options, em *emit.Emitter, log *logx.Logger,
 	// по (filename, path) работает с уже проиндексированной БД.
 	emitStart := time.Now()
 	em.Write(meta.Record{
-		Kind:        meta.KindBook,
-		CatalogType: CatZip,
-		RelPath:     e.archiveRel,
-		Filename:    e.name,
-		Format:      e.format,
-		Size:        e.size,
-		Title:       parsed.Title,
-		Lang:        parsed.Lang,
-		DocDate:     parsed.DocDate,
-		Annotation:  parsed.Annotation,
-		Authors:     parsed.Authors,
-		Genres:      parsed.Genres,
-		Series:      parsed.Series,
-		BookPath:    e.archiveRel,
+		Kind:           meta.KindBook,
+		CatalogType:    CatZip,
+		RelPath:        e.archiveRel,
+		Filename:       e.name,
+		LegacyFilename: e.legacyFilename,
+		Format:         e.format,
+		Size:           e.size,
+		Title:          parsed.Title,
+		Lang:           parsed.Lang,
+		DocDate:        parsed.DocDate,
+		Annotation:     parsed.Annotation,
+		Authors:        parsed.Authors,
+		Genres:         parsed.Genres,
+		Series:         parsed.Series,
+		BookPath:       e.archiveRel,
 	})
 	addNS(&stats.emitNS, time.Since(emitStart))
 
@@ -618,6 +645,9 @@ func normalizeRel(relDir, name string) string {
 func unchanged(opts Options, relPath string, info os.FileInfo) bool {
 	if opts.FullRescan || opts.Known == nil {
 		return false
+	}
+	if opts.FingerprintKey != nil {
+		relPath = opts.FingerprintKey(relPath)
 	}
 	fp, ok := opts.Known[relPath]
 	if !ok {

@@ -51,13 +51,15 @@ func loadScanImportRestricted(ctx context.Context, st store.Store) bool {
 
 // ScanSummary — сохранённый итог последнего сканирования (для дашборда).
 type ScanSummary struct {
-	StartedAt    string `json:"started_at"`    // RFC3339
-	ElapsedMS    int64  `json:"elapsed_ms"`    // длительность в мс
-	Found        int64  `json:"found"`         // найдено книг
+	StartedAt    string `json:"started_at"` // RFC3339
+	ElapsedMS    int64  `json:"elapsed_ms"` // длительность в мс
+	Found        int64  `json:"found"`      // найдено книг
+	Parsed       *int64 `json:"parsed,omitempty"`
 	Created      int64  `json:"created"`       // добавлено
 	Updated      int64  `json:"updated"`       // обновлено
 	ImportErrors int64  `json:"import_errors"` // ошибок импорта
 	Skipped      int64  `json:"skipped"`       // пропущено (не изменились)
+	Cancelled    bool   `json:"cancelled,omitempty"`
 }
 
 // loadScanSummary возвращает итог последнего сканирования.
@@ -285,7 +287,11 @@ func (s *Server) settingsData(r *http.Request, data map[string]any) {
 			data["Found"] = sum.Found
 			data["Created"] = sum.Created
 			data["Updated"] = sum.Updated
-			data["Parsed"] = sum.Found - sum.ImportErrors
+			data["Parsed"] = sum.Created + sum.Updated
+			if sum.Parsed != nil {
+				data["Parsed"] = *sum.Parsed
+			}
+			data["ScanCancelled"] = sum.Cancelled
 			data["Errors"] = sum.ImportErrors
 			data["Skipped"] = sum.Skipped
 			if t, perr := time.Parse(time.RFC3339, sum.StartedAt); perr == nil {

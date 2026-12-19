@@ -29,6 +29,8 @@ import (
 	"path"
 	"strconv"
 	"strings"
+
+	meta "github.com/iAHTOH/eopds/internal/media/metadata"
 )
 
 // Поле — код поля в структуре индекса.
@@ -68,6 +70,7 @@ const (
 
 // Entry — одна запись индекса (книга).
 type Entry struct {
+	Missing  meta.MissingFields
 	Authors  []string // полные имена авторов
 	Genres   []string // коды жанров
 	Title    string
@@ -141,7 +144,8 @@ func ParseStructure(r io.Reader) (*Structure, error) {
 // ParseEntry разбирает одну строку индекса в Entry по заданной структуре.
 // Строка не должна содержать завершающих \r\n.
 func ParseEntry(line []byte, st *Structure) (Entry, error) {
-	var e Entry
+	e := Entry{Missing: meta.MissingAuthors | meta.MissingGenres | meta.MissingSeries |
+		meta.MissingRestriction | meta.MissingLibraryRating}
 	raw := splitBytes(line, fieldSep)
 	if len(raw) == 0 {
 		return e, errors.New("inpx: empty entry")
@@ -153,12 +157,15 @@ func ParseEntry(line []byte, st *Structure) (Entry, error) {
 		val := string(raw[i])
 		switch code {
 		case FieldAuthor:
+			e.Missing &^= meta.MissingAuthors
 			e.Authors = splitValues(val)
 		case FieldGenre:
+			e.Missing &^= meta.MissingGenres
 			e.Genres = splitValues(val)
 		case FieldTitle:
 			e.Title = strings.TrimSpace(val)
 		case FieldSeries:
+			e.Missing &^= meta.MissingSeries
 			e.Series = strings.TrimSpace(val)
 		case FieldSerno:
 			e.SeqNo = parseSeqNo(val)
@@ -169,7 +176,11 @@ func ParseEntry(line []byte, st *Structure) (Entry, error) {
 		case FieldLibID:
 			e.LibID = strings.TrimSpace(val)
 		case FieldDel:
-			e.Deleted = strings.TrimSpace(val) == "1"
+			flag := strings.TrimSpace(val)
+			if flag == "0" || flag == "1" || flag == "" {
+				e.Missing &^= meta.MissingRestriction
+			}
+			e.Deleted = flag == "1"
 		case FieldExt:
 			e.Ext = strings.ToLower(strings.TrimSpace(val))
 		case FieldDate:
@@ -177,6 +188,7 @@ func ParseEntry(line []byte, st *Structure) (Entry, error) {
 		case FieldLang:
 			e.Lang = strings.TrimSpace(val)
 		case FieldLibRate:
+			e.Missing &^= meta.MissingLibraryRating
 			e.LibRate = parseLibRate(val)
 		case FieldKeywords:
 			e.Keywords = strings.TrimSpace(val)
@@ -290,12 +302,17 @@ func Open(file string) (*Reader, error) {
 		base := strings.ToLower(path.Base(f.Name))
 		if base == "structure.info" {
 			rc, oerr := f.Open()
-			if oerr == nil {
-				if st, perr := ParseStructure(rc); perr == nil {
-					r.st = st
-				}
-				_ = rc.Close()
+			if oerr != nil {
+				_ = r.Close()
+				return nil, fmt.Errorf("inpx: open structure.info: %w", oerr)
 			}
+			st, perr := ParseStructure(rc)
+			_ = rc.Close()
+			if perr != nil {
+				_ = r.Close()
+				return nil, fmt.Errorf("inpx: read structure.info: %w", perr)
+			}
+			r.st = st
 			continue
 		}
 		if strings.HasSuffix(base, ".inp") {
@@ -327,6 +344,10 @@ func (r *Reader) Next() (Entry, error) {
 			r.br = bufio.NewReaderSize(rc, 256*1024)
 		}
 		line, err := r.br.ReadBytes('\n')
+		if err != nil && !errors.Is(err, io.EOF) {
+			r.closeCur()
+			return Entry{}, err
+		}
 		if len(line) > 0 {
 			line = trimEOL(line)
 			if len(line) == 0 {

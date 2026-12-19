@@ -11,7 +11,9 @@ package charset
 
 import (
 	"bufio"
+	"bytes"
 	"io"
+	"regexp"
 	"strings"
 	"unicode/utf8"
 )
@@ -91,21 +93,44 @@ func DecodeReader(input io.Reader) io.Reader {
 	switch {
 	case len(head) >= 2 && head[0] == 0xFF && head[1] == 0xFE:
 		_, _ = br.Discard(2)
-		return buffered(newUTF16ReaderFromBuffered(stripUTF16Decl(br, false), false))
+		br = buffered(newUTF16ReaderFromBuffered(stripUTF16Decl(br, false), false))
 	case len(head) >= 2 && head[0] == 0xFE && head[1] == 0xFF:
 		_, _ = br.Discard(2)
-		return buffered(newUTF16ReaderFromBuffered(stripUTF16Decl(br, true), true))
+		br = buffered(newUTF16ReaderFromBuffered(stripUTF16Decl(br, true), true))
 	case len(head) >= 3 && head[0] == 0xEF && head[1] == 0xBB && head[2] == 0xBF:
 		_, _ = br.Discard(3)
-		return br
 	case len(head) >= 2 && head[0] != 0 && head[1] == 0:
 		// Похоже на UTF-16LE без BOM: "<\u0000?\u0000x\u0000" — ASCII через нули.
-		return buffered(newUTF16ReaderFromBuffered(stripUTF16Decl(br, false), false))
+		br = buffered(newUTF16ReaderFromBuffered(stripUTF16Decl(br, false), false))
 	case len(head) >= 2 && head[0] == 0 && head[1] != 0:
 		// UTF-16BE без BOM: "\u0000<\u0000?"
-		return buffered(newUTF16ReaderFromBuffered(stripUTF16Decl(br, true), true))
+		br = buffered(newUTF16ReaderFromBuffered(stripUTF16Decl(br, true), true))
 	}
-	return br
+	return normalizeXMLVersion(br)
+}
+
+var xmlVersion101 = regexp.MustCompile(`^<\?xml[ \t\r\n]+version[ \t\r\n]*=[ \t\r\n]*("1\.01"|'1\.01')`)
+
+// normalizeXMLVersion исправляет опечатку 1.01 в объявлениях старых FB2.
+// Меняем только значение версии, сохраняя исходную кодировку документа.
+func normalizeXMLVersion(src *bufio.Reader) *bufio.Reader {
+	prefix, _ := src.Peek(len("<?xml"))
+	if !bytes.Equal(prefix, []byte("<?xml")) {
+		return src
+	}
+	head, _ := src.Peek(128)
+	if !bytes.Contains(head, []byte("1.01")) {
+		return src
+	}
+	match := xmlVersion101.FindSubmatchIndex(head)
+	if match == nil {
+		return src
+	}
+
+	versionEnd := match[3] - 1 // закрывающая кавычка
+	fixed := bytes.Clone(head[:versionEnd-1])
+	_, _ = src.Discard(versionEnd)
+	return buffered(io.MultiReader(bytes.NewReader(fixed), src))
 }
 
 // buffered оборачивает транслятор в bufio.Reader.
@@ -115,10 +140,7 @@ func DecodeReader(input io.Reader) io.Reader {
 // последний обратно (UnreadByte). Поток без io.ByteScanner он читает
 // заново с середины — корневой элемент теряется, и FB2 приходит как
 // «мусорный текст» вместо <FictionBook>.
-func buffered(r io.Reader) io.Reader {
-	if _, ok := r.(*bufio.Reader); ok {
-		return r
-	}
+func buffered(r io.Reader) *bufio.Reader {
 	return bufio.NewReaderSize(r, 4096)
 }
 

@@ -1,10 +1,13 @@
 package web
 
 import (
+	"context"
 	"net/http"
 	"os"
 	"strconv"
 	"time"
+
+	"github.com/iAHTOH/eopds/internal/store"
 )
 
 // defaultScanExts — расширения книг по умолчанию для веб-сканирования.
@@ -38,7 +41,8 @@ func (s *Server) handleScanRun(w http.ResponseWriter, r *http.Request) {
 	// Пути хранятся как ввёл пользователь (обычно абсолютные пути на хосте);
 	// для доступа из контейнера резолвим их в контейнерный корень.
 	var roots []string
-	missing := ""
+	missing := make(map[string]string)
+	available := 0
 	for _, p := range paths {
 		p = s.cfg.ResolveLibraryPath(p)
 		if p == "" {
@@ -46,21 +50,30 @@ func (s *Server) handleScanRun(w http.ResponseWriter, r *http.Request) {
 		}
 		// Проверяем, что каталог существует и доступен — иначе скан соберёт 0 книг.
 		fi, statErr := os.Stat(p)
-		if statErr != nil || !fi.IsDir() {
-			missing = p
-			continue
+		if statErr != nil {
+			missing[p] = statErr.Error()
+		} else if !fi.IsDir() {
+			missing[p] = "not a directory"
+		} else {
+			available++
 		}
 		roots = append(roots, p)
 	}
-	if len(roots) == 0 {
+	if available == 0 {
 		// Ни одного существующего каталога — предупреждаем и не запускаем.
 		s.log.Warn("scan: нет доступных каталогов", "missing", missing)
+		for path, message := range missing {
+			s.logEventUser(r.Context(), currentUser(r), store.EventError, "scan.error",
+				map[string]string{"path": path, "error": message})
+		}
 		http.Redirect(w, r, back+"&scan_err=no_dir", http.StatusSeeOther)
 		return
 	}
 
-	// Атомарный старт: если уже идёт — просто вернуть на страницу.
-	if !s.scan.begin() {
+	// Устанавливаем функцию отмены одновременно с признаком запуска.
+	ctx, cancel := context.WithCancel(context.Background())
+	if !s.scan.begin(cancel) {
+		cancel()
 		http.Redirect(w, r, back, http.StatusSeeOther)
 		return
 	}
@@ -72,12 +85,11 @@ func (s *Server) handleScanRun(w http.ResponseWriter, r *http.Request) {
 	// Режим «INPX, если он есть»: индексы читаются вместо обхода ZIP.
 	// Отсутствие .inpx не ошибка — скан автоматически пойдёт по файлам.
 	useINPX := loadScanUseINPX(r.Context(), st)
-	// Сохранённые каталоги — источник истины для этого запуска.
-	paths, _ = loadScanPaths(r.Context(), st)
+	importRestricted := useINPX && loadScanImportRestricted(r.Context(), st)
 
 	s.log.Info("сканирование запущено (фон)", "roots", roots, "user", uid,
 		"full_rescan", fullRescan, "use_inpx", useINPX)
-	go s.runScanBg(roots, uid, fullRescan, useINPX)
+	go s.runScanBg(ctx, cancel, roots, uid, fullRescan, useINPX, importRestricted)
 
 	http.Redirect(w, r, back, http.StatusSeeOther)
 }

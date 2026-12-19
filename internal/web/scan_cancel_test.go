@@ -13,11 +13,11 @@ import (
 func TestScanCancelStopsRunning(t *testing.T) {
 	srv, _ := newTestServer(t)
 
-	if !srv.scan.begin() {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if !srv.scan.begin(cancel) {
 		t.Fatalf("begin: скан уже идёт")
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	srv.scan.trackCancel(cancel)
 
 	tok, sess, csrfC := adminSession(t, srv)
 	form := url.Values{csrfFormField: {tok}}
@@ -57,5 +57,19 @@ func TestScanCancelWhenIdle(t *testing.T) {
 	}
 	if srv.scan.wasCancelled() {
 		t.Fatalf("отмена без активного скана не должна помечать состояние")
+	}
+}
+
+func TestCancelledScanPersistsSummary(t *testing.T) {
+	srv, st := newTestServer(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	if !srv.scan.begin(cancel) {
+		t.Fatal("scan is already running")
+	}
+	srv.scan.cancelScan()
+	srv.runScanBg(ctx, cancel, []string{t.TempDir()}, 0, false, false, false)
+	summary, ok := loadScanSummary(context.Background(), st)
+	if !ok || !summary.Cancelled {
+		t.Fatalf("missing cancelled scan summary: %+v", summary)
 	}
 }

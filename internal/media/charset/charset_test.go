@@ -181,3 +181,42 @@ func TestDecodeReaderPlainPassthrough(t *testing.T) {
 		t.Errorf("получено %q", got)
 	}
 }
+
+func TestDecodeReaderXMLVersion101(t *testing.T) {
+	const cp1251Text = "\xcf\xf0\xe8\xe2\xe5\xf2"
+	tests := []struct {
+		name string
+		raw  []byte
+	}{
+		{"UTF-8", []byte(`<?xml version="1.01" encoding="UTF-8"?><FictionBook>Привет</FictionBook>`)},
+		{"Windows-1251", []byte(`<?xml version='1.01' encoding="windows-1251" standalone="yes"?><FictionBook>` + cp1251Text + `</FictionBook>`)},
+		{"UTF-16", encodeUTF16(`<?xml version="1.01" encoding="utf-16"?><FictionBook>Привет</FictionBook>`, true)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dec := xml.NewDecoder(DecodeReader(bytes.NewReader(tt.raw)))
+			dec.CharsetReader = Reader
+			var book struct {
+				Text string `xml:",chardata"`
+			}
+			if err := dec.Decode(&book); err != nil {
+				t.Fatal(err)
+			}
+			if book.Text != "Привет" {
+				t.Fatalf("текст = %q, ожидался Привет", book.Text)
+			}
+		})
+	}
+}
+
+func TestDecodeReaderPreservesOtherVersionValues(t *testing.T) {
+	for _, src := range []string{
+		`<?xml version="1.1"?><FictionBook version="1.01"/>`,
+		`<?xml-stylesheet version="1.01"?><FictionBook/>`,
+		`<FictionBook version="1.01"/>`,
+	} {
+		if got := readAll(t, DecodeReader(strings.NewReader(src))); got != src {
+			t.Errorf("документ изменился: %q, ожидался %q", got, src)
+		}
+	}
+}

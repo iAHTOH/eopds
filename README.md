@@ -49,10 +49,10 @@ differ**, and this is a deliberate trade-off rather than an omission:
   carry no deletion flag. With the index they are skipped by default. The
   **"Import removed books"** switch brings them back with a *Restricted* badge;
   exact duplicates of books already present are still not imported twice.
-- **How books look.** The index has neither annotations nor covers. Cards built
-  from an INPX scan look barer: the annotation and the cover appear once the
-  book is opened for the first time — at that point the file is read anyway.
-  Search suggestions carry no annotation either.
+- **How books look.** The index has neither annotations nor covers. A repeat
+  INPX scan keeps annotations already in the database. The book page loads a
+  missing annotation from the FB2 file, and the cover is extracted on the
+  first image request. Search suggestions show annotations already in the database.
 
 In short: enable INPX for large collections where walking files takes hours.
 For a small library, regular file walking gives more complete book cards.
@@ -63,8 +63,8 @@ Books marked *Restricted* are those removed from the public catalogue (in the
 index that is `DEL=1` without a live copy). Such a book is visible to everyone:
 title, authors, series, cover. But downloading and in-browser reading are
 allowed only to users granted the right in their profile (administrators and
-moderators always have it). With the import of removed books disabled, no such
-records appear in the catalogue at all.
+moderators always have it). Disabling import skips new removed books. Books
+already in the catalogue remain there with restricted access.
 
 ## Quick start (Docker Compose)
 
