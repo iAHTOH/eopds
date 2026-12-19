@@ -57,6 +57,7 @@ func TestReaderTemplateParses(t *testing.T) {
 
 	data := map[string]any{
 		"Book":         store.LibraryBook{ID: 42, Title: "Книга", Format: "fb2"},
+		"ReaderMode":   true,
 		"StartPercent": 12.5,
 	}
 	var buf bytes.Buffer
@@ -65,8 +66,11 @@ func TestReaderTemplateParses(t *testing.T) {
 	}
 	html := buf.String()
 	for _, want := range []string{
+		`<body class="reader-page">`,
+		`class="reader-viewport"`,
 		`id="reader-body"`,
 		`data-book-id="42"`,
+		`data-start="12.50"`,
 		`/html`,
 		`/progress`,
 	} {

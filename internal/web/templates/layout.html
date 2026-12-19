@@ -11,13 +11,15 @@
   <link rel="stylesheet" href="/static/css/library.css">
   <link rel="stylesheet" href="/static/css/messages.css">
 </head>
-<body>
+<body{{if .ReaderMode}} class="reader-page"{{end}}>
+  {{if .ReaderMode}}<div class="reader-viewport">{{end}}
   {{template "site_top" .}}
 
   <main class="page">
     {{if .Breadcrumbs}}{{template "lib_breadcrumbs" .}}{{end}}
     {{template "content" .}}
   </main>
+  {{if .ReaderMode}}</div>{{end}}
 
   {{template "site_footer" .}}
 </body>

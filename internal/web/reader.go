@@ -46,6 +46,7 @@ func (s *Server) handleBookRead(w http.ResponseWriter, r *http.Request) {
 
 	data := s.libData(r, "books")
 	data["MobileSearch"] = false
+	data["ReaderMode"] = true
 	data["Book"] = book
 
 	// Открытие читалки кладёт книгу на полку пользователя (как и скачивание)
