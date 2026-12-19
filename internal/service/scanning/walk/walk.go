@@ -432,6 +432,11 @@ func processJob(j job, opts Options, em *emit.Emitter, log *logx.Logger, stats *
 // emitFileBook парсит отдельный файл книги и отправляет Record.
 func emitFileBook(j job, opts Options, em *emit.Emitter, log *logx.Logger, stats *Stats, catalogType int, relPath, name, absPath string, size int64) {
 	atomic.AddInt64(&stats.booksFound, 1)
+	if size == 0 {
+		log.Warnf("walk", "skipping empty file %s (0 bytes)", absPath)
+		em.Write(meta.Record{Kind: meta.KindEmptyFile, RelPath: relPath, Filename: name, MTime: j.mtime})
+		return
+	}
 
 	format := strings.ToLower(filepath.Ext(name))
 	format = strings.TrimPrefix(format, ".")
@@ -554,6 +559,11 @@ func processZip(j job, opts Options, em *emit.Emitter, log *logx.Logger, stats *
 				Filename:    f.Name,
 				Error:       rerr.Error(),
 			})
+			continue
+		}
+		if len(data) == 0 {
+			log.Warnf("walk", "skipping empty file %s/%s (0 bytes)", archiveRel, f.Name)
+			em.Write(meta.Record{Kind: meta.KindEmptyFile, RelPath: archiveRel, ArchivePath: archiveRel, Filename: f.Name})
 			continue
 		}
 

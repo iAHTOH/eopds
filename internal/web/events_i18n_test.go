@@ -37,6 +37,7 @@ var knownEventCategories = []string{
 	"profile.password",
 	"profile.update",
 	"profile.verify_request",
+	"scan.empty_file",
 	"scan.end",
 	"scan.error",
 	"scan.start",

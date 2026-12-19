@@ -195,6 +195,9 @@ func (s *Server) runScanBg(ctx context.Context, cancel context.CancelFunc, roots
 			s.logEventUser(ctx, runUser, store.EventError, "scan.error",
 				map[string]string{"path": path, "error": errmsg})
 		},
+		OnEmptyFile: func(path string) {
+			s.logEventUser(ctx, runUser, store.EventWarn, "scan.empty_file", map[string]string{"path": path})
+		},
 	})
 	summaryCtx, cancelSummary := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancelSummary()

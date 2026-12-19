@@ -177,9 +177,9 @@ func (s *DBStore) importBookCore(ctx context.Context, tx *sql.Tx, cache *ingestC
 		}
 		return false, nil
 	}
-	title := strings.TrimSpace(b.Title)
+	title := truncateImportName(strings.TrimSpace(b.Title))
 	if title == "" {
-		title = b.Filename
+		title = truncateImportName(b.Filename)
 	}
 	searchTitle := strings.ToLower(title)
 
@@ -224,7 +224,7 @@ func (s *DBStore) importBookCore(ctx context.Context, tx *sql.Tx, cache *ingestC
 	// а связи пишутся одним запросом на книгу.
 	authorLinks := make([]any, 0, 8)
 	for _, name := range b.Authors {
-		name = strings.TrimSpace(name)
+		name = truncateImportName(strings.TrimSpace(name))
 		if name == "" {
 			continue
 		}
@@ -242,7 +242,7 @@ func (s *DBStore) importBookCore(ctx context.Context, tx *sql.Tx, cache *ingestC
 	}
 
 	// Серия (кэш title -> id).
-	if st := strings.TrimSpace(b.SeriesTitle); st != "" {
+	if st := truncateImportName(strings.TrimSpace(b.SeriesTitle)); st != "" {
 		seriesID, err := s.selectOrInsertCached(ctx, tx, cache, "series", st,
 			"INSERT INTO series (title, search_title) VALUES (%s, %s) RETURNING id",
 			"SELECT id FROM series WHERE title = %s",
@@ -260,7 +260,7 @@ func (s *DBStore) importBookCore(ctx context.Context, tx *sql.Tx, cache *ingestC
 	// Жанры (кэш code -> id). Связи — одним запросом на книгу.
 	genreLinks := make([]any, 0, 12)
 	for _, code := range b.Genres {
-		code = strings.TrimSpace(code)
+		code = truncateImportName(strings.TrimSpace(code))
 		if code == "" {
 			continue
 		}
@@ -289,6 +289,19 @@ func (s *DBStore) importBookCore(ctx context.Context, tx *sql.Tx, cache *ingestC
 	}
 
 	return created, nil
+}
+
+// truncateImportName limits indexed metadata without cutting a UTF-8 character.
+func truncateImportName(value string) string {
+	const maxCharacters = 254
+	count := 0
+	for i := range value {
+		if count == maxCharacters {
+			return value[:i]
+		}
+		count++
+	}
+	return value
 }
 
 // selectOrInsertCached — как selectOrInsert, но с кэшем id по ключу в пачке.

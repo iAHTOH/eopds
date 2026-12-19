@@ -21,6 +21,8 @@ const (
 	KindArchiveEnd RecordKind = "archive_end"
 	// KindError — некритичная ошибка по конкретному файлу/архиву.
 	KindError RecordKind = "error"
+	// KindEmptyFile — файл книги размером 0 байт, пропущенный при сканировании.
+	KindEmptyFile RecordKind = "empty_file"
 	// KindStats — итоговая статистика по завершении сканирования.
 	KindStats RecordKind = "stats"
 )

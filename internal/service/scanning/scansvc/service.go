@@ -32,6 +32,8 @@ type Options struct {
 
 	// OnError сообщает об ошибках чтения, разбора и записи в БД.
 	OnError func(relpath, filename, errmsg string)
+	// OnEmptyFile сообщает о пропущенном пустом файле книги.
+	OnEmptyFile func(path string)
 
 	// BatchSize — размер пачки книг для пакетной записи в БД (0 = 500).
 	BatchSize int
@@ -151,7 +153,7 @@ func Run(ctx context.Context, st store.Store, opts Options) (Result, error) {
 			wa.Round(time.Millisecond), pct(wa))
 	}
 
-	// The importer is the only writer of results, fingerprints and error reports.
+	// The importer is the only writer of results, fingerprints and reports.
 	archives := make(map[string]store.FileFingerprint)
 	failedArchives := make(map[string]bool)
 	startedArchives := make(map[string]bool)
@@ -266,6 +268,7 @@ func Run(ctx context.Context, st store.Store, opts Options) (Result, error) {
 	go func() {
 		defer wg.Done()
 		batch := make([]pendingBook, 0, batchSize)
+		completed := make(map[string]store.FileFingerprint)
 		for {
 			tw := time.Now()
 			rec, ok := <-records
@@ -301,6 +304,14 @@ func Run(ctx context.Context, st store.Store, opts Options) (Result, error) {
 					failedFiles[sourceFile(rec.RelPath, rec.Filename)] = true
 				}
 				reportError(rec.RelPath, rec.Filename, rec.Error, 1)
+			case meta.KindEmptyFile:
+				path := sourceFile(rec.RelPath, rec.Filename)
+				if opts.OnEmptyFile != nil {
+					opts.OnEmptyFile(path)
+				}
+				if rec.ArchivePath == "" && rec.MTime != 0 {
+					completed[fingerprintKey(path)] = store.FileFingerprint{Size: rec.Size, MTime: rec.MTime}
+				}
 			case meta.KindStats:
 				res.Skipped += rec.Skipped
 			}
@@ -308,7 +319,6 @@ func Run(ctx context.Context, st store.Store, opts Options) (Result, error) {
 		if flush(batch) && ctx.Err() == nil {
 			// A ZIP checkpoint is safe only when the producer, parsers and
 			// importer have all finished processing its entries.
-			completed := make(map[string]store.FileFingerprint, len(archives))
 			for path, fp := range archives {
 				if !failedArchives[path] {
 					completed[fingerprintKey(path)] = fp

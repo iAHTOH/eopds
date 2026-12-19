@@ -2,10 +2,33 @@ package store
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/iAHTOH/eopds/internal/platform/config"
 )
+
+func TestImportTruncatesIndexedNames(t *testing.T) {
+	st := newTestStore(t)
+	ctx := context.Background()
+	want := strings.Repeat("я", 253) + "📖"
+	long := want + strings.Repeat("я", 9000)
+	source := IngestBook{RelPath: ".", Filename: "source.fb2", Format: "fb2",
+		Title: long, Authors: []string{long}, SeriesTitle: long, Genres: []string{long}}
+	result, err := st.ImportBook(ctx, source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	book, err := st.GetBook(ctx, result.BookID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if book.Title != want || len(book.Authors) != 1 || book.Authors[0].Name != want ||
+		len(book.Series) != 1 || book.Series[0].Title != want ||
+		len(book.Genres) != 1 || book.Genres[0].Code != want || book.Filename != source.Filename {
+		t.Fatalf("unexpected imported names or source path")
+	}
+}
 
 // nopLogger — пустой логгер для миграций в тестах.
 type nopLogger struct{}
