@@ -20,13 +20,15 @@
     <div class="topbar-search" id="site-search">
       <form class="searchbar" method="get" action="/library/search" role="search" autocomplete="off"
             data-empty="{{T "suggest.empty"}}">
-        <input type="search" name="q" value="{{.Query}}" placeholder="{{T "search.ph_title"}}" aria-label="{{T "search.placeholder"}}" minlength="1">
+        <input type="search" name="q" value="{{.Query}}" placeholder="{{T "search.ph_title"}}" aria-label="{{T "search.placeholder"}}" minlength="1"
+               role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="site-suggestions">
         <select class="mobile-search-type" name="by" aria-label="{{T "search.type"}}">
           <option value="title" data-ph="{{T "search.ph_title"}}">{{T "search.mode_title"}}</option>
           <option value="author" data-ph="{{T "search.ph_author"}}">{{T "search.mode_author"}}</option>
           <option value="series" data-ph="{{T "search.ph_series"}}">{{T "search.mode_series"}}</option>
         </select>
-        <div class="suggest" hidden aria-live="polite"></div>
+        <div class="suggest" id="site-suggestions" role="listbox" aria-label="{{T "suggest.label"}}" hidden></div>
+        <div class="suggest suggest-empty" id="site-suggest-empty" role="status" hidden></div>
         <div class="catnav-item has-sub search-type">
           <button type="submit" class="search-submit" aria-label="{{T "search.submit"}}">
             <span class="desktop-search-label">{{T "search.submit"}}</span>

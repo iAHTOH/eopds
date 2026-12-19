@@ -1,10 +1,13 @@
 package web
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/url"
 	"strings"
 	"testing"
+
+	"github.com/iAHTOH/eopds/internal/store"
 )
 
 func TestMobileNavigationRolesAndSingleSearch(t *testing.T) {
@@ -46,5 +49,26 @@ func TestSearchFormRoutesBySelectedType(t *testing.T) {
 				t.Fatalf("search by %s returned HTTP %d, redirect %v (err %v)", by, w.Code, target, err)
 			}
 		})
+	}
+}
+
+func TestSeriesSuggestionsIncludeTheSeriesName(t *testing.T) {
+	srv, st := newTestServer(t)
+	book, err := st.ImportBook(t.Context(), store.IngestBook{
+		RelPath: ".", Filename: "sea.fb2", Format: "fb2", Title: "Across the ocean",
+		SeriesTitle: "Путешествия",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := do(t, srv, http.MethodGet, "/library/suggest?by=series&q="+url.QueryEscape("утеше"), nil, nil)
+	var response struct{ Items []suggestItem }
+	err = json.Unmarshal(w.Body.Bytes(), &response)
+	if w.Code != http.StatusOK || err != nil || len(response.Items) != 1 {
+		t.Fatalf("series suggestions HTTP %d = %s (%v)", w.Code, w.Body, err)
+	}
+	item := response.Items[0]
+	if item.ID != book.BookID || len(item.Series) != 1 || item.Series[0] != "Путешествия" {
+		t.Fatalf("suggestion = %+v, want the book and its series name", item)
 	}
 }

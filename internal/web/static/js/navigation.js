@@ -56,30 +56,64 @@
   const input = form.elements.q;
   const type = form.elements.by;
   const menu = form.querySelector('.search-type-menu');
-  const results = form.querySelector('.suggest');
+  const results = document.getElementById('site-suggestions');
+  const empty = document.getElementById('site-suggest-empty');
   let timer;
   let generation = 0;
+  let active = -1;
 
   function hideSuggestions() {
     clearTimeout(timer);
     generation++;
+    results.children[active]?.setAttribute('aria-selected', 'false');
+    active = -1;
+    input.setAttribute('aria-expanded', 'false');
+    input.removeAttribute('aria-activedescendant');
     results.hidden = true;
+    empty.hidden = true;
+    empty.textContent = '';
   }
 
-  function appendText(parent, className, value) {
+  function appendText(parent, className, value, pattern) {
     const item = document.createElement('div');
     item.className = className;
-    item.textContent = value;
+    let offset = 0;
+    for (const match of value.matchAll(pattern)) {
+      item.append(value.slice(offset, match.index));
+      const mark = document.createElement('mark');
+      mark.textContent = match[0];
+      item.append(mark);
+      offset = match.index + match[0].length;
+    }
+    item.append(value.slice(offset));
     parent.append(item);
   }
 
-  function showSuggestions(items) {
+  function selectSuggestion(index) {
+    results.children[active]?.setAttribute('aria-selected', 'false');
+    active = index;
+    const option = results.children[index];
+    option.setAttribute('aria-selected', 'true');
+    input.setAttribute('aria-activedescendant', option.id);
+    option.scrollIntoView({block: 'nearest', inline: 'nearest'});
+  }
+
+  function showSuggestions(items, query, direction) {
     results.replaceChildren();
-    if (!items.length) appendText(results, 'suggest-empty', form.dataset.empty);
-    for (const book of items) {
+    if (!items.length) {
+      empty.hidden = false;
+      empty.textContent = form.dataset.empty;
+      return;
+    }
+    const pattern = new RegExp(query.replace(/[.*+?^$(){}|[\]\\]/g, '\\$&'), 'giu');
+    for (const [index, book] of items.entries()) {
       const link = document.createElement('a');
+      link.id = 'site-suggestion-' + index;
       link.className = 'suggest-item';
       link.href = '/library/book/' + encodeURIComponent(book.id);
+      link.tabIndex = -1;
+      link.setAttribute('role', 'option');
+      link.setAttribute('aria-selected', 'false');
       const image = document.createElement('img');
       image.className = 'suggest-cover';
       image.src = link.href + '/cover';
@@ -88,16 +122,19 @@
       image.addEventListener('error', () => { image.src = '/static/img/eopds_nocover.webp'; }, {once: true});
       const body = document.createElement('div');
       body.className = 'suggest-body';
-      appendText(body, 'suggest-title', book.title);
-      if (book.authors?.length) appendText(body, 'suggest-authors', book.authors.join(', '));
-      if (book.annotation) appendText(body, 'suggest-annot', book.annotation);
+      appendText(body, 'suggest-title', book.title, pattern);
+      if (book.authors?.length) appendText(body, 'suggest-authors', book.authors.join(', '), pattern);
+      if (book.series?.length) appendText(body, 'suggest-series', book.series.join(', '), pattern);
+      if (book.annotation) appendText(body, 'suggest-annot', book.annotation, pattern);
       link.append(image, body);
       results.append(link);
     }
     results.hidden = false;
+    input.setAttribute('aria-expanded', 'true');
+    if (direction) selectSuggestion(direction > 0 ? 0 : items.length - 1);
   }
 
-  function suggest(delay) {
+  function suggest(delay, direction) {
     hideSuggestions();
     const query = input.value.trim();
     if (Array.from(query).length < 2) return;
@@ -108,7 +145,7 @@
         const response = await fetch('/library/suggest?' + params);
         if (!response.ok) return;
         const data = await response.json();
-        if (current === generation) showSuggestions(data.items || []);
+        if (current === generation) showSuggestions(data.items || [], query, direction);
       } catch {
         if (current === generation) results.hidden = true;
       }
@@ -129,6 +166,29 @@
   type.addEventListener('change', changeType);
   input.addEventListener('input', () => suggest(220));
   input.addEventListener('focus', () => suggest(0));
+  input.addEventListener('keydown', event => {
+    if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (event.key === 'Escape' && (!results.hidden || !empty.hidden)) {
+      event.preventDefault();
+      hideSuggestions();
+    } else if (event.key === 'Tab') {
+      hideSuggestions();
+    } else if (event.key === 'Enter' && active >= 0) {
+      event.preventDefault();
+      window.location.assign(results.children[active].href);
+    } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      if (Array.from(input.value.trim()).length < 2) return;
+      event.preventDefault();
+      const direction = event.key === 'ArrowDown' ? 1 : -1;
+      const size = results.children.length;
+      if (results.hidden || !size) {
+        suggest(0, direction);
+        return;
+      }
+      const next = active < 0 ? (direction > 0 ? 0 : size - 1) : active + direction;
+      selectSuggestion(Math.max(0, Math.min(size - 1, next)));
+    }
+  });
   document.addEventListener('click', event => {
     if (!form.contains(event.target)) hideSuggestions();
   });

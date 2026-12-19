@@ -175,7 +175,7 @@ func (s *Server) handleLibraryIndex(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleLibrarySuggest — JSON-подсказки для живого поиска (autocomplete).
-// GET /library/suggest?q=...&by=title|author|series → [{id,title,authors,annotation,format}]
+// GET /library/suggest?q=...&by=title|author|series
 func (s *Server) handleLibrarySuggest(w http.ResponseWriter, r *http.Request) {
 	empty := struct {
 		Items []suggestItem `json:"items"`
@@ -205,10 +205,17 @@ func (s *Server) handleLibrarySuggest(w http.ResponseWriter, r *http.Request) {
 		for _, a := range b.Authors {
 			names = append(names, a.Name)
 		}
+		var series []string
+		if by == "series" {
+			for _, entry := range b.Series {
+				series = append(series, entry.Title)
+			}
+		}
 		out.Items = append(out.Items, suggestItem{
 			ID:         b.ID,
 			Title:      b.Title,
 			Authors:    names,
+			Series:     series,
 			Annotation: trimText(b.Annotation, 240),
 			Format:     b.Format,
 		})
@@ -221,6 +228,7 @@ type suggestItem struct {
 	ID         int64    `json:"id"`
 	Title      string   `json:"title"`
 	Authors    []string `json:"authors,omitempty"`
+	Series     []string `json:"series,omitempty"`
 	Annotation string   `json:"annotation,omitempty"`
 	Format     string   `json:"format,omitempty"`
 }
