@@ -122,12 +122,6 @@ a:hover {
   margin-left: -12px;
 }
 .topbar-main > .catnav a { padding: 3px 12px; }
-/* На узких экранах поиск в шапке скрываем, чтобы не теснить
-   бренд и меню аккаунта (как ранее скрывалось горизонтальное меню). */
-@media (max-width: 900px) {
-  .topbar-search { display: none; }
-}
-
 /* Выбор языка */
 .lang-picker {
   display: flex;
@@ -1350,13 +1344,12 @@ input[type=file]:focus-visible::file-selector-button {
   gap: 18px;
   align-items: start;
 }
-@media (max-width: 760px) {
-  .settings-wrap { grid-template-columns: 1fr; }
-}
 .settings-nav {
   position: sticky;
   top: 12px;
   padding: 12px 10px;
+}
+.settings-nav-links {
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -1644,3 +1637,226 @@ input[type=file]:focus-visible::file-selector-button {
 
 /* Длинное название сайта в шапке не должно ломать вёрстку. */
 .brand-name { max-width: 42ch; overflow-wrap: anywhere; }
+
+.mobile-menu-toggle,
+.mobile-login-label,
+.mobile-search-type,
+.mobile-search-icon,
+.mobile-search-slot,
+.mobile-menu,
+.settings-nav-summary { display: none; }
+
+@media (max-width: 900px) {
+  .topbar-inner {
+    display: grid;
+    grid-template-columns: 44px minmax(0, 1fr) max-content;
+    min-height: 56px;
+    padding: 6px 12px;
+    gap: 8px;
+  }
+  .topbar-main,
+  .topbar-actions .desktop-action,
+  .topbar-actions .usermenu.has-sub .usermenu-sub { display: none; }
+  .topbar .brand { min-width: 0; gap: 8px; }
+  .topbar .brand-logo {
+    flex: none;
+    max-width: 40px;
+    max-height: 28px;
+    object-fit: contain;
+  }
+  .topbar .brand-text { min-width: 0; }
+  .topbar .brand-name {
+    max-width: none;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 16px;
+    letter-spacing: 0;
+  }
+  .topbar .brand-sub { display: none; }
+  .mobile-menu-toggle,
+  .mobile-close,
+  .topbar .usermenu-toggle,
+  .topbar .topbar-login {
+    display: inline-flex;
+    min-width: 44px;
+    min-height: 44px;
+    justify-content: center;
+    align-items: center;
+  }
+  .mobile-menu-toggle,
+  .mobile-close {
+    position: relative;
+    cursor: pointer;
+    font: inherit;
+  }
+  .mobile-menu-toggle .menu-icon {
+    width: 18px;
+    height: 2px;
+    border-radius: 2px;
+    background: currentColor;
+    box-shadow: 0 -6px currentColor, 0 6px currentColor;
+  }
+  .mobile-login-label { display: inline; }
+  .topbar .topbar-login { width: auto; padding: 0 9px; }
+  .topbar-login svg { display: none; }
+
+  .mobile-search-slot:not(:empty) {
+    display: block;
+    position: relative;
+    z-index: 45;
+    padding: 8px 12px;
+    background: var(--header-bg);
+    border-bottom: 1px solid var(--border);
+  }
+  .mobile-search-slot .searchbar { min-width: 0; }
+  .mobile-search-slot .searchbar input[type="search"],
+  .mobile-search-type {
+    min-width: 0;
+    min-height: 44px;
+    font-size: 16px;
+  }
+  .mobile-search-slot .searchbar input[type="search"] { padding-inline: 8px; }
+  .mobile-search-type {
+    display: block;
+    flex: 0 0 8rem;
+    width: 8rem;
+    max-width: 45%;
+    padding: 4px 6px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--input-bg);
+    color: var(--text);
+  }
+  .mobile-search-slot .search-type::after,
+  .mobile-search-slot .search-type .search-type-menu,
+  .mobile-search-slot .desktop-search-label { display: none; }
+  .mobile-search-slot .search-submit {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    border: 1px solid var(--border);
+  }
+  .mobile-search-icon {
+    display: block;
+    position: relative;
+    width: 13px;
+    height: 13px;
+    margin: -2px 3px 0 0;
+    border: 2px solid currentColor;
+    border-radius: 50%;
+  }
+  .mobile-search-icon::after {
+    content: "";
+    position: absolute;
+    width: 7px;
+    height: 2px;
+    top: 9px;
+    left: 8px;
+    border-radius: 2px;
+    background: currentColor;
+    transform: rotate(45deg);
+    transform-origin: left center;
+  }
+
+  .mobile-menu[open] {
+    position: fixed;
+    inset: 0 auto 0 0;
+    display: flex;
+    flex-direction: column;
+    width: min(86vw, 320px);
+    height: 100%;
+    max-width: none;
+    max-height: none;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-right: 1px solid var(--border);
+    background: var(--card);
+    color: var(--text);
+  }
+  .mobile-menu::backdrop { background: rgb(0 0 0 / .55); }
+  html.mobile-menu-open { overflow: hidden; }
+  .mobile-menu-head,
+  .mobile-menu-preferences {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 12px;
+  }
+  .mobile-menu-head { border-bottom: 1px solid var(--border); }
+  .mobile-menu-head form { margin: 0; }
+  .mobile-menu-head .mobile-close { font-size: 24px; }
+  .mobile-menu-body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 8px;
+  }
+  .mobile-menu-links { display: grid; }
+  .mobile-menu-account { border-top: 1px solid var(--border); margin-top: 8px; padding-top: 8px; }
+  .mobile-menu-links a,
+  .mobile-menu-links button {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    min-height: 44px;
+    padding: 8px 12px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--text);
+    font: inherit;
+    text-align: left;
+  }
+  .mobile-menu-links button { cursor: pointer; }
+  .mobile-menu-links a:hover,
+  .mobile-menu-links button:hover,
+  .mobile-menu-links a[aria-current] {
+    color: var(--accent);
+    background: var(--active-bg);
+  }
+  .mobile-unread {
+    margin-left: auto;
+    padding: 0 6px;
+    border-radius: 8px;
+    background: var(--active-bg);
+    color: var(--accent);
+    font-size: 12px;
+  }
+  .mobile-menu-preferences { flex-wrap: wrap; border-top: 1px solid var(--border); }
+  .mobile-menu-language { display: flex; align-items: center; gap: 6px; font-size: 13px; }
+  .mobile-menu-language select,
+  .mobile-menu-preferences .btn { min-height: 44px; }
+
+  .page { padding: 16px 12px 32px; }
+  .settings-wrap { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .settings-nav { position: static; padding: 4px 10px; }
+  .settings-nav-title { display: none; }
+  .settings-nav-summary {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 44px;
+    padding: 4px 8px;
+    list-style: none;
+    cursor: pointer;
+  }
+  .settings-nav-summary::-webkit-details-marker { display: none; }
+  .settings-nav-summary strong {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .settings-nav-summary::after { content: "▾"; margin-left: auto; }
+  .settings-nav[open] .settings-nav-summary::after { content: "▴"; }
+  .settings-nav-item { min-height: 44px; }
+  .settings-content { min-width: 0; overflow-wrap: anywhere; }
+  .settings-content .table { display: block; max-width: 100%; overflow-x: auto; }
+}

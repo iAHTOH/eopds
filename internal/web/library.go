@@ -35,6 +35,7 @@ func (s *Server) libData(r *http.Request, section string) map[string]any {
 	data := s.baseData(r)
 	data["Nav"] = "library"
 	data["LibSection"] = section
+	data["MobileSearch"] = true
 	data["LangMenu"] = langMenu
 	return data
 }
@@ -479,7 +480,7 @@ func (s *Server) handleLibraryBook(w http.ResponseWriter, r *http.Request) {
 	s.render(w, r, "library_book", data)
 }
 
-// handleLibrarySearch — быстрый поиск по названию (?q=).
+// handleLibrarySearch — поиск по названию или переход к указателю по префиксу.
 func (s *Server) handleLibrarySearch(w http.ResponseWriter, r *http.Request) {
 	st := s.getStore()
 	if st == nil {
@@ -487,6 +488,16 @@ func (s *Server) handleLibrarySearch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	if q != "" {
+		switch r.URL.Query().Get("by") {
+		case "author":
+			http.Redirect(w, r, "/library/authors?prefix="+url.QueryEscape(q), http.StatusSeeOther)
+			return
+		case "series":
+			http.Redirect(w, r, "/library/series?prefix="+url.QueryEscape(q), http.StatusSeeOther)
+			return
+		}
+	}
 	data := s.libData(r, "books")
 	data["Query"] = q
 	data["ShowList"] = true

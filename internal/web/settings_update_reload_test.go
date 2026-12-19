@@ -61,7 +61,7 @@ func TestUpdatesPageWithCacheBustKeepsCSS(t *testing.T) {
 		}
 		// Тело страницы действительно отрисовано, а не ошибка/заглушка:
 		// активный пункт навигации «Обновления» и общая шапка на месте.
-		if !strings.Contains(html, `class="settings-nav-item active">`) ||
+		if !strings.Contains(html, `class="settings-nav-item active" aria-current="page"`) ||
 			!strings.Contains(html, "/settings?sec=updates") {
 			t.Fatalf("GET %s: страница настроек не отрисована", target)
 		}
