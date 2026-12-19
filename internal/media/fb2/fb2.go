@@ -40,7 +40,7 @@ type result struct {
 // Возвращает ErrNotFB2, если это не FB2. Иные ошибки XML не фатальны —
 // возвращается то, что удалось распарсить (или ошибку, если вообще ничего).
 func Parse(r io.Reader) (meta.BookData, error) {
-	dec := xml.NewDecoder(r)
+	dec := xml.NewDecoder(charset.DecodeReader(r))
 	// Разрешаем работу с картинками/бинарниками как с текстом — они нас
 	// не интересуют, но не должны валить декодер.
 	dec.Strict = false

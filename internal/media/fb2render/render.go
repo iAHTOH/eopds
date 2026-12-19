@@ -112,7 +112,7 @@ type doc struct {
 }
 
 func parse(r io.Reader) (*doc, error) {
-	dec := xml.NewDecoder(r)
+	dec := xml.NewDecoder(charset.DecodeReader(r))
 	dec.Strict = false
 	// Поддержка кириллических кодировок (windows-1251 и др.).
 	dec.CharsetReader = charset.Reader

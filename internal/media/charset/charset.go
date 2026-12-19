@@ -10,6 +10,7 @@
 package charset
 
 import (
+	"bufio"
 	"io"
 	"strings"
 	"unicode/utf8"
@@ -36,24 +37,89 @@ var cp1251High = [128]rune{
 	0x0448, 0x0449, 0x044A, 0x044B, 0x044C, 0x044D, 0x044E, 0x044F,
 }
 
-// Reader преобразует поток байтов из указанной однобайтовой кодировки
-// в UTF-8. Возвращает исходный reader, если кодировка не распознана
-// (в этом случае содержимое читается как есть — «терпимое» поведение).
+// Reader преобразует поток байтов из указанной кодировки в UTF-8.
 //
-// Реализация простая и небуферизованная по потоку: читаем всё имеющееся
-// и транслируем. Для FB2-файлов (метаданные в начале файла) этого достаточно,
-// а объём метаданных невелик.
+// Порядок определения:
+//  1. BOM (метка порядка байтов) — физический признак, он важнее
+//     объявления: в библиотеке Flibusta встречаются файлы, лежащие в
+//     UTF-16, но объявляющие "UTF-8". Такому файлу верить нельзя.
+//  2. Объявленная кодировка (windows-1251, utf-8, utf-16 ...).
+//
+// Неизвестная кодировка не считается ошибкой: поток отдаётся как есть
+// («терпимое» поведение — разбор метаданных не должен падать из-за неё).
 func Reader(label string, input io.Reader) (io.Reader, error) {
 	enc := normalizeLabel(label)
+	// BOM читаем из небольшой головы потока и возвращаем её обратно
+	// (или отрезаем, если это BOM UTF-8).
+	r, bom := readBOM(input)
+	if bom == BOMUTF16LE || bom == BOMUTF16BE {
+		return buffered(newUTF16Reader(r, bom)), nil
+	}
+	if br, ok := r.(*bufio.Reader); ok {
+		switch enc {
+		case "utf-16", "utf16", "utf-16le", "utf-16be", "ucs-2", "unicode":
+			// Объявление снимаем: иначе декодер применит свой UTF-16 поверх нашего.
+			return buffered(newUTF16ReaderNoBOM(stripUTF16DeclByName(br, enc), enc)), nil
+		}
+	}
 	switch enc {
 	case "windows-1251", "cp1251", "win-1251", "x-cp1251":
-		return &cp1251Reader{src: input}, nil
+		return buffered(&cp1251Reader{src: r}), nil
 	case "utf-8", "utf8", "us-ascii", "ascii", "":
-		return input, nil
+		return r, nil
 	default:
 		// Неизвестная кодировка — читаем как есть (best effort).
-		return input, nil
+		return r, nil
 	}
+}
+
+// DecodeReader — то же, что Reader, но для потока, который передаётся
+// в encoding/xml как есть (dec.CharsetReader не вызывается, если файл
+// объявлен как UTF-8 и BOM не изменил этого решения).
+//
+// Причина существования: encoding/xml смотрит ТОЛЬКО на объявление
+// кодировки и не проверяет BOM. Файл в UTF-16 с BOM, объявивший себя
+// "UTF-8" (реальные книги из Flibusta), падает с ошибкой
+// "invalid UTF-8". Поэтому поток проверяет BOM ещё до разбора XML.
+//
+// Для распространённых "хороших" случаев (нет BOM и ISO-8859-1/UTF-8)
+// возвращается исходный reader: декодер XML умеет работать с ними сам,
+// и лишний буфер не нужен — на скане 700 тыс. книг это существенно.
+func DecodeReader(input io.Reader) io.Reader {
+	br := bufio.NewReaderSize(input, 4096)
+	head, _ := br.Peek(3)
+	switch {
+	case len(head) >= 2 && head[0] == 0xFF && head[1] == 0xFE:
+		_, _ = br.Discard(2)
+		return buffered(newUTF16ReaderFromBuffered(stripUTF16Decl(br, false), false))
+	case len(head) >= 2 && head[0] == 0xFE && head[1] == 0xFF:
+		_, _ = br.Discard(2)
+		return buffered(newUTF16ReaderFromBuffered(stripUTF16Decl(br, true), true))
+	case len(head) >= 3 && head[0] == 0xEF && head[1] == 0xBB && head[2] == 0xBF:
+		_, _ = br.Discard(3)
+		return br
+	case len(head) >= 2 && head[0] != 0 && head[1] == 0:
+		// Похоже на UTF-16LE без BOM: "<\u0000?\u0000x\u0000" — ASCII через нули.
+		return buffered(newUTF16ReaderFromBuffered(stripUTF16Decl(br, false), false))
+	case len(head) >= 2 && head[0] == 0 && head[1] != 0:
+		// UTF-16BE без BOM: "\u0000<\u0000?"
+		return buffered(newUTF16ReaderFromBuffered(stripUTF16Decl(br, true), true))
+	}
+	return br
+}
+
+// buffered оборачивает транслятор в bufio.Reader.
+//
+// Это не оптимизация, а требование encoding/xml: при разборе объявления
+// кодировки декодер читает байты по одному (ReadByte) и возвращает
+// последний обратно (UnreadByte). Поток без io.ByteScanner он читает
+// заново с середины — корневой элемент теряется, и FB2 приходит как
+// «мусорный текст» вместо <FictionBook>.
+func buffered(r io.Reader) io.Reader {
+	if _, ok := r.(*bufio.Reader); ok {
+		return r
+	}
+	return bufio.NewReaderSize(r, 4096)
 }
 
 // cp1251Reader — потоковый транскодер cp1251 -> UTF-8.

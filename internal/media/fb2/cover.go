@@ -39,7 +39,7 @@ func (c Cover) Ext() string {
 // Извлечение требует чтения всего файла (binary в конце документа), поэтому
 // вызывать стоит лениво — только когда обложка реально нужна.
 func ExtractCover(r io.Reader) (Cover, error) {
-	dec := xml.NewDecoder(r)
+	dec := xml.NewDecoder(charset.DecodeReader(r))
 	dec.Strict = false
 	dec.CharsetReader = charset.Reader
 
