@@ -11,3 +11,34 @@
 </nav>
 {{end}}
 {{end}}
+
+{{define "lib_book_list"}}
+  <ul class="book-list">
+  {{range .Page.Items}}
+    <li class="book-row">
+      <div class="book-card">
+        <a class="book-card-cover" href="/library/book/{{.ID}}" aria-label="{{.Title}}">
+          <img src="/library/book/{{.ID}}/cover" width="80" alt="" loading="lazy" onerror="this.onerror=null;this.src='/static/img/eopds_nocover.webp'">
+        </a>
+        <div class="book-card-content">
+          <p class="book-main">
+            <a class="book-title" href="/library/book/{{.ID}}"><b>{{.Title}}</b></a>
+          </p>
+          {{if .Authors}}<p class="muted small">{{T "lib.field_authors"}}: {{range $i, $a := .Authors}}{{if $i}}, {{end}}<a href="/library/books?author={{$a.ID}}">{{$a.Name}}</a>{{end}}</p>{{end}}
+          {{if .Genres}}<p class="muted small">{{T "lib.field_genres"}}: {{range $i, $g := .Genres}}{{if $i}}, {{end}}<a href="/library/books?genre={{$g.ID}}">{{$g.Code}}</a>{{end}}</p>{{end}}
+          {{if .Series}}<p class="muted small">{{T "lib.field_series"}}: {{range $i, $s := .Series}}{{if $i}}, {{end}}<a href="/library/books?series={{$s.ID}}">{{$s.Title}}</a>{{if $s.Seq}} #{{$s.Seq}}{{end}}{{end}}</p>{{end}}
+          <p class="muted small">{{T "lib.field_size"}}: {{kb .SizeBytes}} {{T "lib.kb"}}{{if .DocDate}} · {{T "lib.field_date"}}: {{.DocDate}}{{end}}</p>
+          {{if .Annotation}}<div class="annotation small">{{trim .Annotation 400}}</div>{{end}}
+          {{if $.ShelfMode}}
+          <form method="post" action="/library/shelf/{{.ID}}/remove" class="shelf-remove-form">
+  {{csrfField}}
+            <button type="submit" class="dl-link shelf-remove-btn">{{T "lib.shelf_remove"}}</button>
+          </form>
+          {{end}}
+        </div>
+      </div>
+    </li>
+  {{end}}
+  </ul>
+  {{template "lib_pager" .Pagination}}
+{{end}}

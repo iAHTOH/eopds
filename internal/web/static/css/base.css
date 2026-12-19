@@ -814,6 +814,7 @@ input[type=file]:focus-visible::file-selector-button {
 .random-body {
   flex: 1 1 auto;
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .random-title {
@@ -896,7 +897,9 @@ input[type=file]:focus-visible::file-selector-button {
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
+  max-width: 100%;
   overflow: hidden;
+  overflow-wrap: anywhere;
   line-height: 1.3;
 }
 
@@ -996,24 +999,6 @@ input[type=file]:focus-visible::file-selector-button {
   padding: 1px 6px;
   border-radius: 4px;
   background: rgba(128, 128, 128, .18);
-}
-
-.book-card {
-  width: 100%;
-  border-collapse: collapse;
-  margin: 8px 0;
-}
-
-.book-card th {
-  text-align: left;
-  width: 160px;
-  vertical-align: top;
-  padding: 6px 8px 6px 0;
-  font-weight: 600;
-}
-
-.book-card td {
-  padding: 6px 0;
 }
 
 .annotation p {
