@@ -801,21 +801,25 @@ input[type=file]:focus-visible::file-selector-button {
 }
 
 .footer-random .random-card {
-  display: flex;
-  gap: 14px;
-  align-items: flex-start;
+  display: grid;
+  grid-template-columns: 80px minmax(0, 1fr);
+  grid-template-rows: auto 1fr;
+  grid-template-areas:
+    "cover details"
+    "cover annotation";
+  column-gap: 14px;
+  align-items: start;
+  overflow-wrap: anywhere;
 }
+
+.random-cover { grid-area: cover; }
 
 .random-cover img {
   border-radius: 8px;
   display: block;
 }
 
-.random-body {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
+.random-body { grid-area: details; }
 
 .random-title {
   font-weight: 600;
@@ -831,6 +835,7 @@ input[type=file]:focus-visible::file-selector-button {
 }
 
 .random-annot {
+  grid-area: annotation;
   font-size: 12px;
   line-height: 1.5;
   color: var(--muted);
@@ -850,6 +855,19 @@ input[type=file]:focus-visible::file-selector-button {
 }
 
 @media (max-width: 640px) {
+  .footer-random .random-card {
+    grid-template-rows: auto auto;
+    grid-template-areas:
+      "cover details"
+      "annotation annotation";
+  }
+
+  .random-cover img {
+    max-height: 150px;
+    object-fit: contain;
+    object-position: top left;
+  }
+
   .footer-bottom {
     grid-template-columns: 1fr;
   }
