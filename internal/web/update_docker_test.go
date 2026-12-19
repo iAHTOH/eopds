@@ -16,11 +16,12 @@ func TestHelperScript(t *testing.T) {
 	}
 	script := env.helperScript(env.ComposeFile, "/docker/eopds_test/.ota-status", "/docker/eopds_test/.ota-helper.log", true)
 	for _, want := range []string{
-		"echo prepared >",
-		"docker compose -f '/root/eopds/docker-compose.hnas.yml' pull 'eopds-go'",
+		"write_status pulling",
+		"write_status prepared",
+		"COMPOSE_PROGRESS=json COMPOSE_ANSI=never docker compose -f '/root/eopds/docker-compose.hnas.yml' pull 'eopds-go'",
 		"docker compose -f '/root/eopds/docker-compose.hnas.yml' up -d --no-deps 'eopds-go'",
-		"echo done >",
-		"echo failed >",
+		"write_status done",
+		"write_status failed",
 	} {
 		if !strings.Contains(script, want) {
 			t.Errorf("скрипт не содержит %q:\n%s", want, script)
@@ -29,11 +30,29 @@ func TestHelperScript(t *testing.T) {
 	// Порядок: prepared пишется ПОСЛЕ pull и ДО up -d. Если писать prepared
 	// раньше pull, watcher оборвёт helper во время скачивания образа.
 	pullAt := strings.Index(script, " pull ")
-	prepAt := strings.Index(script, "echo prepared")
+	prepAt := strings.Index(script, "write_status prepared")
 	upAt := strings.Index(script, " up -d --no-deps ")
 	if !(pullAt < prepAt && prepAt < upAt) {
 		t.Errorf("порядок должен быть pull < prepared < up, получено pull=%d prepared=%d up=%d:\n%s",
 			pullAt, prepAt, upAt, script)
+	}
+}
+
+func TestOTADownloadTracksOnlyCompressedLayerBytes(t *testing.T) {
+	first := `{"id":"a","text":"Downloading","current":25,"total":100}
+{"id":"b","text":"Waiting"}
+{"id":"cached","text":"Already exists"}
+`
+	if got := parseOTADownload(strings.NewReader(first)); got == nil || got.Current != 25 || got.Total != 0 {
+		t.Fatalf("download with unknown size = %+v", got)
+	}
+	all := first + `{"id":"a","text":"Extracting","current":500,"total":1000}
+{"id":"b","text":"Downloading","current":100,"total":200}
+{"id":"service","status":"Working","text":"Pulling"}
+incomplete plain log entry
+`
+	if got := parseOTADownload(strings.NewReader(all)); got == nil || got.Current != 200 || got.Total != 300 {
+		t.Fatalf("download progress = %+v, want 200/300", got)
 	}
 }
 

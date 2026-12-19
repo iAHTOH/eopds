@@ -1527,6 +1527,13 @@ input[type=file]:focus-visible::file-selector-button {
 /* Строки статуса и команда обновления. Команда не должна вылезать за
    карточку: переносим длинную строку, при необходимости — скролл. */
 .upd-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 2px 0; }
+.upd-progress progress {
+  width: min(100%, 22rem);
+  height: .75rem;
+  vertical-align: middle;
+  accent-color: var(--accent);
+}
+.upd-progress progress[hidden] { display: none; }
 .upd-cmd {
   max-width: 100%;
   overflow-x: auto;

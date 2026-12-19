@@ -27,6 +27,7 @@ package web
 //     показываем ошибку и завершаем helper.
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -36,7 +37,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -463,34 +464,44 @@ func (e *dockerEnv) helperScript(composeFile, statusPath, logPath string, pull b
 	var b strings.Builder
 	b.WriteString("#!/bin/sh\n")
 	b.WriteString("set -u\n")
-	b.WriteString("cd " + shellQuote(e.WorkingDir) + "\n")
+	b.WriteString("umask 022\n")
+	b.WriteString("status=" + shellQuote(statusPath) + "\n")
+	b.WriteString("write_status() {\n")
+	b.WriteString("  printf '%s\\n' \"$1\" " + shellQuote(instanceID) + " > \"$status.$$\" && mv -f \"$status.$$\" \"$status\"\n")
+	b.WriteString("}\n")
 	b.WriteString("{\n")
+	b.WriteString("  cd " + shellQuote(e.WorkingDir) + " || { write_status failed; exit 1; }\n")
 	if pull {
-		b.WriteString("  docker compose -f " + shellQuote(composeFile) + " pull " + shellQuote(e.Service) + "\n")
+		b.WriteString("  write_status pulling || exit 1\n")
+		b.WriteString("  COMPOSE_PROGRESS=json COMPOSE_ANSI=never docker compose -f " + shellQuote(composeFile) + " pull " + shellQuote(e.Service) + "\n")
 		b.WriteString("  rc=$?\n")
-		b.WriteString("  if [ $rc -ne 0 ]; then echo \"compose pull failed (rc=$rc)\"; echo failed > " +
-			shellQuote(statusPath) + "; exit 0; fi\n")
+		b.WriteString("  if [ $rc -ne 0 ]; then echo \"compose pull failed (rc=$rc)\"; write_status failed; exit 1; fi\n")
 	}
-	// prepared пишем непосредственно перед up -d: только тогда основной
-	// процесс закрывает БД и готовится к остановке. Писать его раньше
-	// нельзя — watcher воспримет это как «сейчас пересоздадут» и оборвёт
-	// helper прямо во время pull.
-	b.WriteString("  echo prepared > " + shellQuote(statusPath) + "\n")
+	// prepared marks the transition from pulling the image to replacing the container.
+	b.WriteString("  write_status prepared || exit 1\n")
 	b.WriteString("  docker compose -f " + shellQuote(composeFile) + " up -d --no-deps " + shellQuote(e.Service) + "\n")
 	b.WriteString("  rc=$?\n")
-	b.WriteString("  if [ $rc -ne 0 ]; then echo \"compose up failed (rc=$rc)\"; echo failed > " +
-		shellQuote(statusPath) + "; exit 0; fi\n")
+	b.WriteString("  if [ $rc -ne 0 ]; then echo \"compose up failed (rc=$rc)\"; write_status failed; exit 1; fi\n")
 	b.WriteString("} > " + shellQuote(logPath) + " 2>&1\n")
-	b.WriteString("echo done > " + shellQuote(statusPath) + "\n")
+	b.WriteString("write_status done\n")
 	return b.String()
 }
 
 // otaStatus — состояние OTA-операции для UI/API.
 type otaStatus struct {
-	// Phase: idle, starting, prepared, done, failed.
-	Phase string `json:"phase"`
-	// Message — пояснение/хвост журнала helper'а.
-	Message string `json:"message,omitempty"`
+	Phase    string       `json:"phase"`
+	Origin   string       `json:"origin_instance,omitempty"`
+	Message  string       `json:"message,omitempty"`
+	Download *otaDownload `json:"download,omitempty"`
+}
+
+func (st otaStatus) active() bool {
+	return st.Phase == "starting" || st.Phase == "pulling" || st.Phase == "prepared"
+}
+
+type otaDownload struct {
+	Current int64 `json:"current"`
+	Total   int64 `json:"total,omitempty"`
 }
 
 // Пути файлов статуса, как их видит наш процесс: каталог конфигурации
@@ -507,35 +518,140 @@ func (e *dockerEnv) otaHelperPaths() (string, string) {
 	return e.ConfigHostDir + "/.ota-status", e.ConfigHostDir + "/.ota-helper.log"
 }
 
-// readOTAStatus читает файл статуса из каталога конфигурации.
+// readOTAStatus accepts both the old one-line status and the current status
+// with the instance that launched the update on the second line.
 func readOTAStatus() otaStatus {
 	statusFile, logFile := otaLocalPaths()
 	b, err := os.ReadFile(statusFile)
 	if err != nil {
 		return otaStatus{Phase: "idle"}
 	}
-	phase := strings.TrimSpace(string(b))
-	switch phase {
-	case "prepared", "done", "failed":
-		st := otaStatus{Phase: phase}
-		if phase == "failed" {
-			if lg, err := os.ReadFile(logFile); err == nil {
-				st.Message = tailLines(string(lg), 8)
-			}
+	fields := strings.SplitN(strings.TrimSpace(string(b)), "\n", 3)
+	st := otaStatus{Phase: fields[0]}
+	if len(fields) > 1 {
+		st.Origin = strings.TrimSpace(fields[1])
+	}
+	switch st.Phase {
+	case "starting", "pulling", "prepared", "done":
+	case "failed":
+		if len(fields) == 3 {
+			st.Message = strings.TrimSpace(fields[2])
+		} else {
+			st.Message = otaLogTail(logFile)
 		}
-		return st
 	default:
 		return otaStatus{Phase: "idle"}
 	}
+	return st
 }
 
-// writeOTAStatus записывает фазу (используется перед запуском helper'а).
-func writeOTAStatus(phase, message string) {
-	statusFile, logFile := otaLocalPaths()
-	_ = os.WriteFile(statusFile, []byte(phase+"\n"), 0o644)
-	if message != "" {
-		_ = os.WriteFile(logFile, []byte(message+"\n"), 0o644)
+// Only UI polling needs the helper's progress stream.
+func readOTAStatusWithProgress() otaStatus {
+	st := readOTAStatus()
+	if st.Phase == "pulling" {
+		_, logFile := otaLocalPaths()
+		st.Download = readOTADownload(logFile)
 	}
+	return st
+}
+
+// writeOTAStatus replaces the shared file even if the previous helper owned it.
+func writeOTAStatus(phase, message string) error {
+	statusFile, _ := otaLocalPaths()
+	f, err := os.CreateTemp(filepath.Dir(statusFile), ".ota-status-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	_, writeErr := fmt.Fprintf(f, "%s\n%s\n%s\n", phase, instanceID, message)
+	if err := errors.Join(writeErr, f.Close()); err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), statusFile)
+}
+
+func otaLogTail(path string) string {
+	f, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return ""
+	}
+	const logTailBytes = 16 << 10
+	if _, err := f.Seek(max(0, info.Size()-logTailBytes), io.SeekStart); err != nil {
+		return ""
+	}
+	b, _ := io.ReadAll(io.LimitReader(f, logTailBytes))
+	return tailLines(string(b), 8)
+}
+
+func readOTADownload(path string) *otaDownload {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	// Use a complete history to retain sizes for already downloaded layers.
+	const maxProgressLogBytes = 4 << 20
+	info, err := f.Stat()
+	if err != nil || info.Size() > maxProgressLogBytes {
+		return nil
+	}
+	return parseOTADownload(io.LimitReader(f, maxProgressLogBytes))
+}
+
+func parseOTADownload(r io.Reader) *otaDownload {
+	type layer struct {
+		current, total int64
+		complete       bool
+	}
+	layers := make(map[string]layer)
+	scanner := bufio.NewScanner(r)
+	for scanner.Scan() {
+		var event struct {
+			ID      string `json:"id"`
+			Text    string `json:"text"`
+			Current int64  `json:"current"`
+			Total   int64  `json:"total"`
+		}
+		if json.Unmarshal(scanner.Bytes(), &event) != nil || event.ID == "" {
+			continue
+		}
+		l := layers[event.ID]
+		switch event.Text {
+		case "Pulling fs layer", "Waiting", "Preparing":
+		case "Downloading", "Verifying Checksum":
+			if event.Total > 0 && !l.complete {
+				l.total = event.Total
+				l.current = min(max(l.current, event.Current), l.total)
+			}
+		case "Download complete", "Already exists", "Pull complete", "Extracting":
+			l.complete = true
+			l.current = l.total
+		default:
+			continue
+		}
+		layers[event.ID] = l
+	}
+	if scanner.Err() != nil || len(layers) == 0 {
+		return nil
+	}
+	result := &otaDownload{}
+	knownTotal := true
+	for _, l := range layers {
+		result.Current += l.current
+		result.Total += l.total
+		if l.total == 0 && !l.complete {
+			knownTotal = false
+		}
+	}
+	if !knownTotal {
+		result.Total = 0
+	}
+	return result
 }
 
 // tailLines возвращает последние n строк.
@@ -623,7 +739,10 @@ func (s *Server) startDockerOTA(ctx context.Context, pull bool) (*dockerEnv, err
 	// env.ComposeFile, полученный из метки compose, доступен как есть.
 	script := env.helperScript(env.ComposeFile, statusPath, logPath, pull)
 
-	writeOTAStatus("starting", "")
+	if err := writeOTAStatus("starting", ""); err != nil {
+		s.otaMu.Unlock()
+		return nil, fmt.Errorf("OTA: write status: %w", err)
+	}
 	req := &dockerCreateRequest{
 		Image: helperImage,
 		Cmd:   []string{"sh", "-c", script},

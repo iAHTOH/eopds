@@ -626,6 +626,9 @@ func (s *Server) handleSection(nav string) http.HandlerFunc {
 		data["Nav"] = nav
 		if nav == "settings" {
 			s.settingsData(r, data)
+			if data["Sec"] == "updates" {
+				w.Header().Set("Cache-Control", "no-store")
+			}
 		}
 		s.render(w, r, nav, data)
 	}

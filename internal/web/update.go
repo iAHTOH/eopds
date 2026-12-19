@@ -154,7 +154,7 @@ func (s *Server) handleUpdateStatus(w http.ResponseWriter, r *http.Request) {
 	if ota {
 		resp["can_self_update"] = true
 		resp["update_mode"] = "docker"
-		resp["ota"] = readOTAStatus()
+		resp["ota"] = readOTAStatusWithProgress()
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -176,7 +176,7 @@ func updateStatusWithOTA(st selfupdater.Status, ota bool) map[string]any {
 	}
 	if ota {
 		resp["update_mode"] = "docker"
-		resp["ota"] = readOTAStatus()
+		resp["ota"] = readOTAStatusWithProgress()
 	} else if st.InContainer {
 		resp["update_mode"] = "container"
 	}

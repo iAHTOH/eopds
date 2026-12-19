@@ -894,14 +894,7 @@
   {{end}}
 </div>
 
-{{/* Ход операции обновления контейнера через Docker.
-     «starting/prepared» — операция идёт. «failed» — незавершённая
-     неудачная попытка (процесс не пересоздался, страницу отдаёт он же):
-     показываем спокойной строкой «прошлая попытка», а не ошибкой, будто
-     действие произошло только что. */}}
-{{if eq .UpdOTA.Phase "starting"}}
-<div class="alert alert-info" role="status">{{T "upd.ota_progress"}}</div>
-{{else if and (eq .UpdOTA.Phase "failed") .UpdOTAAttempt}}
+{{if and (eq .UpdOTA.Phase "failed") .UpdOTAAttempt}}
 <div class="alert alert-warn" role="status">{{T "upd.ota_failed_old"}} {{.UpdOTAAttempt}}</div>
 {{end}}
 
@@ -964,96 +957,21 @@
   {{end}}
 </section>
 
-<script>
-(function(){
-  // Раскрытие панели «Что нового» обычной кнопкой.
-  var toggle = document.getElementById('upd-notes-toggle');
-  var panel = document.getElementById('upd-notes');
-  if (toggle && panel) {
-    toggle.addEventListener('click', function(){
-      var open = panel.classList.toggle('is-open');
-      toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
-      if (open) panel.scrollIntoView({block: 'nearest', behavior: 'smooth'});
-    });
-  }
-  // После запроса обновления кнопка блокируется, чтобы не нажать дважды.
-  var form = document.getElementById('upd-apply-form');
-  if (form) {
-    var btn = document.getElementById('upd-apply-btn');
-    form.addEventListener('submit', function(){
-      if (btn) { btn.disabled = true; btn.classList.add('is-busy'); }
-    });
-  }
-})();
-</script>
-{{if eq $flash "applied"}}
-<div class="alert alert-info" id="upd-restart" role="status"
-     data-updated="{{T "upd.updated"}}" data-timeout="{{T "upd.timeout"}}">{{T "upd.restarting"}}</div>
-<script>
-(function(){
-  // После применения обновления ждём подъёма НОВОГО процесса и затем
-  // перезагружаем страницу ЦЕЛИКОМ. Переписать только текст плашки
-  // недостаточно: «Текущая версия», список релизов и прочие поля отрисованы
-  // на сервере СТАРЫМ процессом и меняются лишь при полной перезагрузке.
-  //
-  // Маркер «нового процесса» — instance из /api/health: случайный id,
-  // генерируется при старте и меняется при любом пересоздании контейнера.
-  // (Раньше маркером был commit, но у образов из Dockerfile он «unknown».)
-  var box = document.getElementById('upd-restart');
-  var beforeInstance = {{printf "%q" .CurrentInstance}};
-  var beforeCommit = {{printf "%q" .CurrentCommit}};
-  var tries = 0;
-  var MAX = 150; // ~5 минут при шаге 2с (pull может быть долгим)
-
-  // reloadNow — полная перезагрузка с обходом кеша (?v=<время>).
-  function reloadNow(){
-    try {
-      var u = new URL(window.location.href);
-      u.searchParams.delete('upd');
-      u.searchParams.set('v', String(Date.now()));
-      window.location.replace(u.toString());
-    } catch (e) {
-      location.reload();
-    }
-  }
-
-  // isNew — ответил уже новый процесс (а не тот, что отрисовал страницу).
-  function isNew(st){
-    if (!st) return false;
-    if (beforeInstance && st.instance && st.instance !== beforeInstance) return true;
-    // Запасной путь для сборок без instance (старые версии): смена commit.
-    return !!(st.commit && st.commit !== 'unknown' && st.commit !== beforeCommit);
-  }
-
-  function timedOut(){
-    if (box) {
-      box.className = 'alert alert-warn';
-      box.textContent = box.dataset.timeout;
-    }
-  }
-
-  function poll(){
-    tries++;
-    fetch('/api/health', {credentials: 'same-origin', cache: 'no-store',
-                          headers: {'Accept': 'application/json'}})
-      .then(function(r){ return r.ok ? r.json() : null; })
-      .then(function(st){
-        if (isNew(st)) { reloadNow(); return; }
-        if (tries > MAX) { timedOut(); return; }
-        setTimeout(poll, 2000);
-      })
-      .catch(function(){
-        // Сервис недоступен — идёт пересоздание контейнера. Это ожидаемо,
-        // просто ждём. По таймауту просим обновить страницу вручную.
-        if (tries > MAX) { timedOut(); return; }
-        setTimeout(poll, 2000);
-      });
-  }
-  setTimeout(poll, 2000);
-})();
-</script>
 {{end}}
-{{end}}
+
+<div class="alert alert-info upd-progress" id="upd-restart"
+     {{if not .UpdWaitOrigin}}hidden{{end}}
+     data-origin="{{.UpdWaitOrigin}}" data-docker="{{.UpdDockerOTA}}"
+     data-phase="{{.UpdOTA.Phase}}"
+     data-starting="{{T "upd.preparing"}}" data-pulling="{{T "upd.pulling"}}"
+     data-restarting="{{T "upd.restarting"}}" data-timeout="{{T "upd.timeout"}}"
+     data-failed="{{T "upd.flash.failed"}}" data-same-container="{{T "upd.same_container"}}"
+     data-mib="{{T "upd.mib"}}">
+  <div id="upd-phase" role="status">{{T "upd.preparing"}}</div>
+  <progress id="upd-download" max="100" aria-label="{{T "upd.pulling"}}"></progress>
+  <span id="upd-download-count" class="small" hidden></span>
+</div>
+<script src="/static/js/update.js" defer></script>
 {{end}}
 
 {{define "settings_log"}}

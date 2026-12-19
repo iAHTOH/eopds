@@ -1,9 +1,14 @@
 package web
 
 import (
+	"encoding/json"
 	"net/http"
+	"os"
 	"strings"
 	"testing"
+
+	"github.com/iAHTOH/eopds/internal/platform/config"
+	"github.com/iAHTOH/eopds/internal/platform/version"
 )
 
 // TestUpdatesPageWithCacheBustKeepsCSS — регрессия к багу «страница без CSS
@@ -30,6 +35,9 @@ func TestUpdatesPageWithCacheBustKeepsCSS(t *testing.T) {
 		w := do(t, srv, http.MethodGet, target, nil, hdr)
 		if w.Code != http.StatusOK {
 			t.Fatalf("GET %s: код %d, ожидался 200", target, w.Code)
+		}
+		if got := w.Header().Get("Cache-Control"); got != "no-store" {
+			t.Errorf("GET %s: Cache-Control = %q, want no-store", target, got)
 		}
 		html := w.Body.String()
 		// Абсолютные ссылки: с ними ?v= в адресе страницы не ломает
@@ -60,6 +68,48 @@ func TestUpdatesPageWithCacheBustKeepsCSS(t *testing.T) {
 		if !strings.Contains(html, `class="topbar"`) {
 			t.Fatalf("GET %s: в ответе нет шапки — страница отдана не целиком", target)
 		}
+	}
+}
+
+func TestUpdateProgressSurvivesPageReload(t *testing.T) {
+	srv := newUpdateTestServer(t, config.DefaultUpdateCheckInterval)
+	t.Setenv("EOPDS_CONFIG_DIR", srv.cfg.ConfigDir)
+	t.Setenv("IN_CONTAINER", "1")
+	t.Setenv("EOPDS_UPDATE_DOCKER", "1")
+	t.Setenv("DOCKER_HOST", "tcp://127.0.0.1:1")
+	t.Setenv("EOPDS_SELF_CONTAINER_ID", "0123456789ab")
+	if err := writeOTAStatus("pulling", ""); err != nil {
+		t.Fatal(err)
+	}
+	path, log := otaLocalPaths()
+	if err := os.WriteFile(log, []byte(`{"id":"layer","text":"Downloading","current":100,"total":200}`+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	hdr := map[string]string{"Authorization": "Basic " + basicAuth("root", "password")}
+	w := do(t, srv, http.MethodGet, "/api/admin/update", nil, hdr)
+	var status struct {
+		OTA otaStatus `json:"ota"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &status); err != nil || w.Code != http.StatusOK ||
+		status.OTA.Origin != instanceID || status.OTA.Phase != "pulling" ||
+		status.OTA.Download == nil || status.OTA.Download.Current != 100 || status.OTA.Download.Total != 200 {
+		t.Fatalf("update status HTTP %d = %+v (%v)", w.Code, status.OTA, err)
+	}
+	page := do(t, srv, http.MethodGet, "/settings?sec=updates", nil, hdr)
+	if !strings.Contains(page.Body.String(), `data-origin="`+instanceID+`"`) {
+		t.Fatal("opening the page during a pull did not resume watching the update")
+	}
+
+	// The first request after replacement can reach the new process before
+	// Compose has written its final status.
+	if err := os.WriteFile(path, []byte("prepared\nprevious-process\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	page = do(t, srv, http.MethodGet, "/settings?sec=updates&upd=applied&from=previous-process", nil, hdr)
+	html := page.Body.String()
+	if page.Code != http.StatusOK || strings.Contains(html, `data-origin="`+instanceID+`"`) ||
+		!strings.Contains(html, `data-current-version="`+version.String()+`"`) || !strings.Contains(html, "Update applied.") {
+		t.Fatal("the replacement process did not render the completed update and its current version")
 	}
 }
 

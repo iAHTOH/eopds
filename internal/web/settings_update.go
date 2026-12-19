@@ -27,8 +27,6 @@ import (
 //   - иначе (не в контейнере, но бинарник недоступен для записи) — просим
 //     обновиться вручную (скачать релиз).
 func (s *Server) updateData(r *http.Request, data map[string]any) {
-	// Эта функция вызывается на каждый рендер раздела «Обновления» — здесь
-	// единственное место доступа к файлам OTA.
 	ota := readOTAStatus()
 	flash := r.URL.Query().Get("upd")
 
@@ -49,12 +47,17 @@ func (s *Server) updateData(r *http.Request, data map[string]any) {
 	data["UpdEnabled"] = enabled
 	data["UpdStatus"] = st
 	data["CurrentVersion"] = version.String()
-	// Короткий git-хеш — сведения о сборке (у образов из Dockerfile может
-	// быть «unknown», поэтому маркером свежести процесса служит instance).
-	data["CurrentCommit"] = version.Commit
-	// Уникальный id текущего процесса: страница обновления ждёт его смены
-	// после пересоздания контейнера (см. settings.html, блок «upd-restart»).
-	data["CurrentInstance"] = instanceID
+	// A redirect can land on the replacement process if it starts quickly.
+	// Wait only when this process is the one that accepted the update.
+	origin := r.URL.Query().Get("from")
+	if origin == "" {
+		origin = instanceID
+	}
+	watching := (flash == "applied" && origin == instanceID) ||
+		(ota.active() && ota.Origin == instanceID)
+	if watching {
+		data["UpdWaitOrigin"] = instanceID
+	}
 	data["UpdInterval"] = s.cfg.UpdateCheckInterval.String()
 	data["UpdPrerelease"] = s.cfg.UpdatePrerelease
 	// Обновление контейнера через Docker (helper пересоздаёт контейнер).
@@ -68,7 +71,7 @@ func (s *Server) updateData(r *http.Request, data map[string]any) {
 		data["UpdCheckedAt"] = st.LastCheckedAt.Local().Format("02.01.2006 15:04:05")
 	}
 	// Код результата предыдущего действия (?upd=…) — для плашки.
-	if flash != "" {
+	if flash != "" && !(flash == "applied" && watching) {
 		data["UpdFlash"] = flash
 	}
 	// Успешное действие: прошлая неудача больше не актуальна.
@@ -212,7 +215,7 @@ func (s *Server) handleUpdatePageApply(w http.ResponseWriter, r *http.Request) {
 		_ = storeOTAAttemptDetail("")
 		// Helper запущен: страница опрашивает /api/admin/update и ждёт
 		// перезапуска сервиса (см. шаблон settings_updates).
-		http.Redirect(w, r, back+"applied#version", http.StatusSeeOther)
+		http.Redirect(w, r, back+"applied&from="+instanceID+"#version", http.StatusSeeOther)
 		return
 	}
 	upd := s.getUpdater()
@@ -231,7 +234,7 @@ func (s *Server) handleUpdatePageApply(w http.ResponseWriter, r *http.Request) {
 		map[string]string{"version": upd.Status().LatestVersion})
 	// Бинарник подменён; перезапуск произойдёт через ~0.5 с. Отдаём страницу,
 	// которая дождётся подъёма сервиса (см. шаблон settings_updates).
-	http.Redirect(w, r, back+"applied#version", http.StatusSeeOther)
+	http.Redirect(w, r, back+"applied&from="+instanceID+"#version", http.StatusSeeOther)
 }
 
 // otaErrorCode переводит ошибку запуска Docker OTA в машинный код для UI.
