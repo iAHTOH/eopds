@@ -75,10 +75,7 @@ func (s *DBStore) ImportBook(ctx context.Context, b IngestBook) (IngestResult, e
 	if err != nil {
 		return IngestResult{}, err
 	}
-	path := b.BookPath
-	if path == "" {
-		path = b.RelPath
-	}
+	path := b.importPath()
 	var bookID int64
 	selQ := fmt.Sprintf("SELECT id FROM books WHERE path = %s AND filename = %s", s.ph(1), s.ph(2))
 	if err := tx.QueryRowContext(ctx, selQ, path, b.Filename).Scan(&bookID); err != nil {

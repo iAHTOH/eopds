@@ -48,8 +48,8 @@ func newIngestCache() *ingestCache {
 //
 // Зачем: при первичном сканировании больших коллекций (тысячи книг) одна
 // транзакция на книгу даёт лишний round-trip на BEGIN/COMMIT. Здесь все книги
-// пачки пишутся одной транзакцией, а каждая книга обёрнута в SAVEPOINT:
-// ошибка одной книги откатывает только её, остальные сохраняются.
+// пачки пишутся одной транзакцией. PostgreSQL сначала пробует групповые
+// операции, а при ошибке повторяет пачку с SAVEPOINT на каждую книгу.
 //
 // Возвращает число созданных/обновлённых книг и книг с ошибками. Ошибка —
 // только при сбое самой транзакции (BEGIN/COMMIT) или отмене ctx; ошибки
@@ -88,6 +88,41 @@ func (s *DBStore) ImportBooks(ctx context.Context, books []IngestBook) (BatchRes
 	defer func() { _ = tx.Rollback() }()
 
 	cache := newIngestCache()
+	grouped := false
+	if keys := s.postgresBatchKeys(books); keys != nil {
+		if _, err := tx.ExecContext(ctx, "SAVEPOINT import_group"); err != nil {
+			return BatchResult{}, fmt.Errorf("store: savepoint import group: %w", err)
+		}
+		res, err = s.importPostgresBooks(ctx, tx, cache, books, keys)
+		grouped = err == nil
+		if !grouped {
+			if ctx.Err() != nil {
+				return BatchResult{}, ctx.Err()
+			}
+			if _, rollbackErr := tx.ExecContext(ctx, "ROLLBACK TO SAVEPOINT import_group"); rollbackErr != nil {
+				return BatchResult{}, fmt.Errorf("store: rollback import group after %v: %w", err, rollbackErr)
+			}
+			cache = newIngestCache()
+		}
+		if _, err := tx.ExecContext(ctx, "RELEASE SAVEPOINT import_group"); err != nil {
+			return BatchResult{}, fmt.Errorf("store: release import group: %w", err)
+		}
+	}
+	if !grouped {
+		res, err = s.importBooksIndividually(ctx, tx, cache, books)
+		if err != nil {
+			return BatchResult{}, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return BatchResult{}, fmt.Errorf("store: commit batch: %w", err)
+	}
+	s.publishIngestCache(cache)
+	return res, nil
+}
+
+func (s *DBStore) importBooksIndividually(ctx context.Context, tx *sql.Tx, cache *ingestCache, books []IngestBook) (BatchResult, error) {
+	var res BatchResult
 	for i, b := range books {
 		if err := ctx.Err(); err != nil {
 			return BatchResult{}, err
@@ -105,7 +140,7 @@ func (s *DBStore) ImportBooks(ctx context.Context, books []IngestBook) (BatchRes
 			}
 			// IDs allocated since this savepoint may no longer exist. Previously
 			// committed IDs stay in the shared cache.
-			cache = newIngestCache()
+			*cache = *newIngestCache()
 			res.Errors++
 			res.Failures = append(res.Failures, BookImportFailure{Index: i, Err: err})
 		case created:
@@ -121,10 +156,6 @@ func (s *DBStore) ImportBooks(ctx context.Context, books []IngestBook) (BatchRes
 		}
 	}
 
-	if err := tx.Commit(); err != nil {
-		return BatchResult{}, fmt.Errorf("store: commit batch: %w", err)
-	}
-	s.publishIngestCache(cache)
 	return res, nil
 }
 
@@ -155,10 +186,7 @@ func (c *ingestCache) dictionary(kind string) map[string]int64 {
 // importBookCore — тело вставки одной книги в уже открытой транзакции.
 // Возвращает created=true, если книга добавлена (а не обновлена).
 func (s *DBStore) importBookCore(ctx context.Context, tx *sql.Tx, cache *ingestCache, b IngestBook) (bool, error) {
-	path := b.BookPath
-	if path == "" {
-		path = b.RelPath
-	}
+	path := b.importPath()
 	if b.RestrictExistingOnly {
 		legacy := b.LegacyFilename
 		if legacy == "" {
@@ -177,21 +205,9 @@ func (s *DBStore) importBookCore(ctx context.Context, tx *sql.Tx, cache *ingestC
 		}
 		return false, nil
 	}
-	title := truncateImportName(strings.TrimSpace(b.Title))
-	if title == "" {
-		title = truncateImportName(b.Filename)
-	}
+	title := b.importTitle()
 	searchTitle := strings.ToLower(title)
-
-	// Для ZIP используется папка архива, для обычной книги — её каталог.
-	catalogPath := path
-	if strings.HasSuffix(strings.ToLower(path), ".zip") {
-		catalogPath = b.RelPath
-		if i := strings.LastIndex(path, "/"); i > 0 {
-			catalogPath = path[:i]
-		}
-	}
-	catalogID, err := s.ensureCatalogTreeCached(ctx, tx, cache, catalogPath, b.CatalogType)
+	catalogID, err := s.ensureCatalogTreeCached(ctx, tx, cache, b.importCatalogPath(path), b.CatalogType)
 	if err != nil {
 		return false, err
 	}
@@ -289,6 +305,32 @@ func (s *DBStore) importBookCore(ctx context.Context, tx *sql.Tx, cache *ingestC
 	}
 
 	return created, nil
+}
+
+func (b IngestBook) importPath() string {
+	if b.BookPath != "" {
+		return b.BookPath
+	}
+	return b.RelPath
+}
+
+func (b IngestBook) importTitle() string {
+	title := truncateImportName(strings.TrimSpace(b.Title))
+	if title == "" {
+		return truncateImportName(b.Filename)
+	}
+	return title
+}
+
+// Для ZIP используется папка архива, для обычной книги — её каталог.
+func (b IngestBook) importCatalogPath(path string) string {
+	if !strings.HasSuffix(strings.ToLower(path), ".zip") {
+		return path
+	}
+	if i := strings.LastIndex(path, "/"); i > 0 {
+		return path[:i]
+	}
+	return b.RelPath
 }
 
 // truncateImportName limits indexed metadata without cutting a UTF-8 character.

@@ -1,0 +1,133 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"os"
+	"testing"
+
+	meta "github.com/iAHTOH/eopds/internal/media/metadata"
+	"github.com/iAHTOH/eopds/internal/platform/config"
+)
+
+// Use a migrated PostgreSQL database. The test only writes to session-local tables.
+func newPostgresImportTestStore(t testing.TB) *DBStore {
+	t.Helper()
+	dsn := os.Getenv("EOPDS_TEST_POSTGRES_DSN")
+	if dsn == "" {
+		t.Skip("EOPDS_TEST_POSTGRES_DSN is not set")
+	}
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	db.SetMaxOpenConns(1)
+	for _, table := range []string{"catalogs", "books", "authors", "genres", "series",
+		"book_authors", "book_genres", "book_series", "book_ratings", "users", "settings"} {
+		if _, err := db.ExecContext(t.Context(), "CREATE TEMP TABLE "+table+" (LIKE public."+table+" INCLUDING ALL)"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// LIKE copies indexes and CHECK constraints, but does not copy foreign keys.
+	for _, fk := range []struct{ table, column, target string }{
+		{"catalogs", "parent_id", "catalogs"},
+		{"books", "catalog_id", "catalogs"},
+		{"book_authors", "book_id", "books"},
+		{"book_authors", "author_id", "authors"},
+		{"book_genres", "book_id", "books"},
+		{"book_genres", "genre_id", "genres"},
+		{"book_series", "book_id", "books"},
+		{"book_series", "series_id", "series"},
+		{"book_ratings", "book_id", "books"},
+		{"book_ratings", "user_id", "users"},
+	} {
+		if _, err := db.ExecContext(t.Context(), "ALTER TABLE pg_temp."+fk.table+
+			" ADD FOREIGN KEY ("+fk.column+") REFERENCES pg_temp."+fk.target+"(id)"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := db.ExecContext(t.Context(), "SET search_path = pg_temp"); err != nil {
+		t.Fatal(err)
+	}
+	st := &DBStore{db: db, kind: config.DBPostgres}
+	st.initIngestCaches()
+	return st
+}
+
+func TestPostgresGroupImport(t *testing.T) {
+	st := newPostgresImportTestStore(t)
+	ctx := t.Context()
+	statements := []string{
+		"CREATE TEMP TABLE book_insert_sizes (count bigint)",
+		`CREATE FUNCTION pg_temp.count_book_insert() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN INSERT INTO book_insert_sizes SELECT count(*) FROM added; RETURN NULL; END $$`,
+		`CREATE TRIGGER count_book_insert AFTER INSERT ON books
+		REFERENCING NEW TABLE AS added FOR EACH STATEMENT EXECUTE FUNCTION pg_temp.count_book_insert()`,
+		"ALTER TABLE book_series ADD CHECK (seq_no >= 0)",
+	}
+	for _, statement := range statements {
+		if _, err := st.db.ExecContext(ctx, statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	book := func(name string) IngestBook {
+		return IngestBook{RelPath: ".", Filename: name, Format: "fb2", Title: name, Annotation: "From FB2",
+			Restricted: true, Authors: []string{"Author"}, Genres: []string{"sf"}, SeriesTitle: "Series", SeriesIndex: 2}
+	}
+	first, second := book("one.fb2"), book("two.fb2")
+	first.LibRate = 7
+	if res, err := st.ImportBooks(ctx, []IngestBook{first, second}); err != nil || res.Created != 2 || res.Errors != 0 {
+		t.Fatalf("group insert = %+v, %v", res, err)
+	}
+	var grouped int64
+	if err := st.db.QueryRowContext(ctx, "SELECT max(count) FROM book_insert_sizes").Scan(&grouped); err != nil || grouped != 2 {
+		t.Fatalf("group insert statement wrote %d books, want 2 (%v)", grouped, err)
+	}
+	var id int64
+	if err := st.db.QueryRowContext(ctx, "SELECT id FROM books WHERE filename = $1", first.Filename).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+
+	first.Annotation, first.AnnotationUnavailable = "", true
+	first.Restricted = false
+	first.LibRate = 0
+	first.Missing = meta.MissingAuthors | meta.MissingLibraryRating
+	first.Authors = nil
+	first.Genres = []string{"new"}
+	first.SeriesTitle, first.SeriesIndex = "Another series", 4
+	if res, err := st.ImportBooks(ctx, []IngestBook{first, book("three.fb2")}); err != nil || res.Created != 1 || res.Updated != 1 || res.Errors != 0 {
+		t.Fatalf("mixed import = %+v, %v", res, err)
+	}
+	saved, err := st.GetBook(ctx, id)
+	if err != nil || saved.Annotation != "From FB2" || !saved.Restricted ||
+		len(saved.Authors) != 1 || saved.Authors[0].Name != "Author" ||
+		len(saved.Genres) != 1 || saved.Genres[0].Code != "new" ||
+		len(saved.Series) != 1 || saved.Series[0].Title != "Another series" {
+		t.Fatalf("updated book = %+v, %v", saved, err)
+	}
+	assertPostgresCount(t, ctx, st, "SELECT COUNT(*) FROM book_ratings JOIN books ON books.id = book_id WHERE filename = 'one.fb2' AND score = 7", 1)
+
+	bad, good := book("bad.fb2"), book("good.fb2")
+	bad.SeriesIndex = -1
+	bad.Authors = []string{"Author of rejected book"}
+	good.SeriesTitle = "Series created after rollback"
+	if res, err := st.ImportBooks(ctx, []IngestBook{bad, good}); err != nil || res.Created != 1 || res.Errors != 1 ||
+		len(res.Failures) != 1 || res.Failures[0].Index != 0 {
+		t.Fatalf("group fallback = %+v, %v", res, err)
+	}
+	assertPostgresCount(t, ctx, st, "SELECT COUNT(*) FROM books WHERE filename = 'bad.fb2'", 0)
+	assertPostgresCount(t, ctx, st, "SELECT COUNT(*) FROM authors WHERE full_name = 'Author of rejected book'", 0)
+	assertPostgresCount(t, ctx, st, "SELECT COUNT(*) FROM book_series JOIN series ON series.id = series_id WHERE title = 'Series created after rollback'", 1)
+	if err := st.verifyBatchIntegrity(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func assertPostgresCount(t *testing.T, ctx context.Context, st *DBStore, query string, want int64) {
+	t.Helper()
+	var got int64
+	if err := st.db.QueryRowContext(ctx, query).Scan(&got); err != nil || got != want {
+		t.Fatalf("%s = %d, want %d (%v)", query, got, want, err)
+	}
+}
