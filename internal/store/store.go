@@ -330,6 +330,13 @@ type Store interface {
 	// PurgeExpiredSessions удаляет истёкшие сессии.
 	PurgeExpiredSessions(ctx context.Context) error
 
+	// Привязка Telegram к учётной записи EOPDS.
+	TelegramID(ctx context.Context, userID int64) (int64, error)
+	SaveTelegramLink(ctx context.Context, userID int64, hash string, expiresAt time.Time) error
+	ClaimTelegramLink(ctx context.Context, telegramID int64, hash string) error
+	UnlinkTelegram(ctx context.Context, userID int64) error
+	TelegramUser(ctx context.Context, telegramID int64) (*User, error)
+
 	// Ping проверяет соединение с БД.
 	Ping(ctx context.Context) error
 

@@ -40,6 +40,13 @@ docker run -d --name eopds -p 8080:8080 \
 В мастере выберите SQLite и путь `/config/eopds.db`. Файл базы и
 конфигурация сохраняются на хосте. [Мастер установки](../go/install.md)
 
+## Бот Telegram
+
+Задайте `EOPDS_TELEGRAM_BOT_TOKEN` в `.env` и выполните
+`docker compose up -d eopds`. Для установки через `docker run` передайте
+переменную из окружения с помощью `--env EOPDS_TELEGRAM_BOT_TOKEN` при
+создании контейнера. [Настройка и проверка бота](../go/telegram.md)
+
 ## Доступ и обновление
 
 Для внешнего доступа используйте HTTPS через обратный прокси.

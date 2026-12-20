@@ -148,6 +148,7 @@ func (s *Server) profileData(r *http.Request, data map[string]any) {
 			data["NotifyNewBooks"] = subs[store.SubscriptionNewBooks]
 		}
 	}
+	s.telegramProfileData(r, u, data)
 }
 
 // handleProfileSave сохраняет имя, email и предпочтения (POST /settings/profile).

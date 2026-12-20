@@ -135,6 +135,8 @@ func serve() error {
 	if !srv.StartUpdater(ctxUpdate) {
 		log.Info("самообновление неактивно", "interval", cfg.UpdateCheckInterval.String())
 	}
+	stopTelegram := srv.StartTelegram(ctxUpdate)
+	defer stopTelegram()
 
 	httpSrv := &http.Server{
 		Addr:              cfg.Addr,

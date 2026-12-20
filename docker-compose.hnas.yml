@@ -35,6 +35,7 @@ services:
       EOPDS_HOST_LIB: /srv/dev-disk-by-uuid-e831fb0d-2bba-40eb-813f-ea2c8df2b113/e-Book
       EOPDS_ROOT_LIB: /books
       EOPDS_SERVER_ADDR: ":8080"
+      EOPDS_TELEGRAM_BOT_TOKEN: "${EOPDS_TELEGRAM_BOT_TOKEN:-}"
       TZ: Europe/Moscow
     volumes:
       - /docker/eopds_test:/config

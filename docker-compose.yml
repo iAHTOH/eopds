@@ -46,6 +46,7 @@ services:
       EOPDS_CONFIG_DIR: /config
       EOPDS_ROOT_LIB: /books
       EOPDS_SERVER_ADDR: ":8080"
+      EOPDS_TELEGRAM_BOT_TOKEN: "${EOPDS_TELEGRAM_BOT_TOKEN:-}"
     volumes:
       - ./config:/config
       - ${EOPDS_BOOKS_DIR:-./books}:/books:ro

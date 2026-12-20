@@ -11,7 +11,7 @@ EOPDS работает одним Go-процессом и использует 
 | `internal/service/scanning` | обход файлов, разбор INPX и импорт в БД |
 | `internal/service/discovery/opds` | представление каталога в OPDS 1.2 и 2.0 |
 | `internal/media` | FB2, кодировки, HTML читалки и EPUB |
-| `internal/account/auth`, `internal/comms` | пароли, отправка писем и проверка адресов |
+| `internal/account/auth`, `internal/comms` | пароли, отправка писем, проверка адресов и клиент Telegram Bot API |
 | `internal/platform`, `internal/events/emit` | конфигурация, миграции, переводы, версии, логирование и записи сканера |
 
 Маршруты регистрируются в `internal/web/server.go`. Веб-скан передаёт записи

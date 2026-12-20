@@ -1,6 +1,6 @@
 # Хранилище EOPDS
 
-Версия схемы в EOPDS `0.1.41` — **6**. Определения таблиц и индексов находятся
+Текущая версия схемы EOPDS — **7**. Определения таблиц и индексов находятся
 в SQL-миграциях [PostgreSQL](../internal/platform/migrate/migrations/pg) и
 [SQLite](../internal/platform/migrate/migrations/sqlite).
 
@@ -15,6 +15,7 @@
 | 4 | Статус ограниченного доступа книги |
 | 5 | Переводчик |
 | 6 | Отметка чтения аннотации из файла |
+| 7 | Привязка аккаунтов Telegram (`telegram_accounts`) |
 
 ## Основные данные
 
@@ -22,7 +23,7 @@
 | --- | --- |
 | Каталог | `catalogs`, `books`, `authors`, `genres`, `series` и таблицы связей книг |
 | Сканирование | `scan_files` для отпечатков, `settings` для путей, режима и итогов (`scan.last`) |
-| Пользователи | `users`, `sessions`, `invites`, `email_tokens` |
+| Пользователи | `users`, `sessions`, `invites`, `email_tokens`, `telegram_accounts` |
 | Чтение | `bookshelf`, `bookmarks`, `downloads`, `book_ratings`, `book_comments` |
 | Метаданные | Аннотация, отметка её чтения и переводчик в `books`. Метаданные обложки в `book_covers`, изображение в каталоге `covers` рядом с конфигом |
 | Почта и сообщения | `mail_smtp`, `mail_sent`, `dm_conversations`, `dm_participants`, `dm_messages`, `dm_notifications`, `user_subscriptions` |

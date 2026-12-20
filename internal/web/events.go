@@ -65,23 +65,22 @@ func (s *Server) logEvent(ctx context.Context, level, category string, args map[
 }
 
 // recordDownload фиксирует скачивание: таблицу downloads (аналитика) и
-// сообщение системы (book.download). bookID — id книги, fmt — запрошенный формат.
-func (s *Server) recordDownload(r *http.Request, book store.LibraryBook, bookID int64, format string) {
+// сообщение системы (book.download).
+func (s *Server) recordDownload(ctx context.Context, book store.LibraryBook, format string) {
 	st := s.getStore()
 	if st == nil {
 		return
 	}
 	var uid int64
-	if u := currentUser(r); u != nil {
+	if u, _ := ctx.Value(userCtxKey).(*store.User); u != nil {
 		uid = u.ID
 	}
-	ctx := context.WithoutCancel(r.Context())
-	if err := st.AddDownload(ctx, bookID, uid, format); err != nil {
-		s.log.Warn("record download", "book", bookID, "err", err)
+	if err := st.AddDownload(ctx, book.ID, uid, format); err != nil {
+		s.log.Warn("record download", "book", book.ID, "err", err)
 	}
 	s.logEvent(ctx, store.EventInfo, "book.download", map[string]string{
 		"book":     book.Title,
-		"_book_id": strconv.FormatInt(bookID, 10),
+		"_book_id": strconv.FormatInt(book.ID, 10),
 	})
 }
 

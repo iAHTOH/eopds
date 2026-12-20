@@ -5,7 +5,8 @@
 A self-hosted ebook library in a single Go executable. EOPDS scans FB2 files
 and ZIP archives, serves OPDS 1.2 and 2.0, and lets you read books in a browser.
 Downloads can convert FB2 to EPUB 2, EPUB 3, or Kobo EPUB. The web interface
-includes search, a bookshelf, ratings, and reviews.
+includes search, a bookshelf, ratings, and reviews. Registered users can
+also search for books and receive files in a private Telegram chat.
 
 ![EOPDS main page](docs/img/main-page.jpg)
 
@@ -26,6 +27,10 @@ the administrator and scan `/books` from Settings.
 See the [Docker guide](docs/deploy/docker.md) for SQLite, networking, and
 building from source. Add the `/opds` URL and your EOPDS credentials to
 your reading app. [OPDS guide](docs/go/opds.md)
+
+To enable the optional bot, set `EOPDS_TELEGRAM_BOT_TOKEN` for the server.
+Users link their account under **Profile → Telegram**.
+[Telegram setup guide (Russian)](docs/go/telegram.md)
 
 ## Scanning
 

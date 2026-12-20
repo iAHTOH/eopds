@@ -152,6 +152,30 @@
 
 {{/* Отдельные модули: каждый — самостоятельная карточка .card рядом с
      профилем (не внутри его рамки). */}}
+{{if .TelegramEnabled}}
+<div class="card settings-content">
+  <section class="form-section">
+    <h2 class="section-title" id="telegram">Telegram</h2>
+    {{if .TelegramLinked}}
+    <p class="muted small">{{T "telegram.already_linked"}}</p>
+    <form class="form-actions" method="post" action="/settings/profile/telegram/unlink">
+      {{csrfField}}
+      {{if .TelegramUsername}}<a class="btn" href="https://t.me/{{.TelegramUsername}}">{{T "telegram.open"}}</a>{{end}}
+      <button type="submit" class="btn">{{T "telegram.unlink"}}</button>
+    </form>
+    {{else if .TelegramUsername}}
+    <p class="muted small">{{T "telegram.profile_hint"}}</p>
+    <form class="form-actions" method="post" action="/settings/profile/telegram/link">
+      {{csrfField}}
+      <button type="submit" class="btn btn-accent">{{T "telegram.link"}}</button>
+    </form>
+    {{else}}
+    <p class="muted small">{{T "telegram.unavailable"}}</p>
+    {{end}}
+  </section>
+</div>
+{{end}}
+
 <div class="card settings-content">
   <section class="form-section">
     <h2 class="section-title" id="password">{{T "profile.section_password"}}</h2>

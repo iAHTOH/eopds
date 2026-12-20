@@ -86,6 +86,7 @@ type Config struct {
 	UpdateCheckInterval time.Duration
 	UpdatePrerelease    bool
 	GitHubToken         string
+	TelegramBotToken    string // EOPDS_TELEGRAM_BOT_TOKEN, читается только из ENV
 
 	// Логирование (см. docs/go/logging.md).
 	//
@@ -266,6 +267,7 @@ func Load() (Config, error) {
 	// Обновления читаются из ENV всегда (независимо от того, сконфигурирована
 	// ли БД): проверка версий не требует хранилища.
 	cfg.applyUpdateEnv()
+	cfg.TelegramBotToken = strings.TrimSpace(os.Getenv("EOPDS_TELEGRAM_BOT_TOKEN"))
 	// Логи тоже читаются всегда: журнал нужен и до подключения к БД
 	// (например, чтобы диагностировать саму проблему подключения).
 	cfg.applyLogEnv()

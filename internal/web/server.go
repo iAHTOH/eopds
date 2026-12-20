@@ -24,6 +24,7 @@ import (
 	selfupdater "github.com/iAHTOH/go-selfupdater"
 
 	"github.com/iAHTOH/eopds/internal/comms/emailcheck"
+	"github.com/iAHTOH/eopds/internal/comms/telegram"
 	"github.com/iAHTOH/eopds/internal/platform/config"
 	"github.com/iAHTOH/eopds/internal/platform/i18n"
 	"github.com/iAHTOH/eopds/internal/platform/version"
@@ -55,6 +56,10 @@ type Server struct {
 	// Наборы шаблонов: каждая страница = layout + страница (изолированно).
 	pages map[string]*template.Template
 	i18n  *i18n.Bundle
+
+	telegram         telegramAPI
+	telegramUsername string // защищено mu
+	stopTelegram     func() // защищено mu
 
 	scan  *scanState  // состояние единственного фонового сканирования
 	clear *clearState // состояние фоновой очистки библиотеки
@@ -99,6 +104,9 @@ func New(cfg config.Config, log *slog.Logger) (*Server, error) {
 		resetByEmail: newRateLimiter(resetPerEmailLimit, resetPerEmailWindow),
 		resetByIP:    newRateLimiter(resetPerIPLimit, resetPerIPWindow)}
 	s.mail = newMailService(s)
+	if cfg.TelegramBotToken != "" {
+		s.telegram = telegram.New(cfg.TelegramBotToken)
+	}
 	// Самообновление: апдейтер создаётся сразу (статус нужен разделу
 	// «Обновления»), фоновая проверка стартует из main через StartUpdater.
 	s.initUpdater()
@@ -281,6 +289,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /settings/profile/password", s.requireAuth(s.handlePasswordChange))
 	mux.HandleFunc("POST /settings/profile/avatar", s.requireAuth(s.handleAvatarUpload))
 	mux.HandleFunc("POST /settings/profile/logout-others", s.requireAuth(s.handleLogoutOthers))
+	mux.HandleFunc("POST /settings/profile/telegram/link", s.requireTelegramProfile(s.handleTelegramLink))
+	mux.HandleFunc("POST /settings/profile/telegram/unlink", s.requireTelegramProfile(s.handleTelegramUnlink))
 	mux.HandleFunc("POST /settings/profile/verify", s.requireAuth(s.handleResendVerification))
 	// Подтверждение адреса 6-значным кодом из письма (вводится в профиле).
 	mux.HandleFunc("POST /settings/profile/verify/code", s.requireAuth(s.handleVerifyCode))
