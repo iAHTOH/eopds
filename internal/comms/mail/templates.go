@@ -275,3 +275,55 @@ This message was sent automatically; please do not reply.`,
 		html.EscapeString(libraryName), html.EscapeString(link), html.EscapeString(ttl))
 	return Letter{Subject: subject, Text: text, HTML: htmlBody}
 }
+
+// EmailConfirmed welcomes the reader and shows how to connect to OPDS.
+func EmailConfirmed(lang, name, username, opdsURL, profileURL string) Letter {
+	nameHTML := html.EscapeString(name)
+	usernameHTML := html.EscapeString(username)
+	opdsHTML := html.EscapeString(opdsURL)
+	profileHTML := html.EscapeString(profileURL)
+	if Lang(lang) == "ru" {
+		return Letter{
+			Subject: "Адрес подтверждён — добро пожаловать в EOPDS",
+			Text: fmt.Sprintf(`Здравствуйте, %s!
+
+Ваш адрес подтверждён. Добро пожаловать в библиотеку EOPDS!
+
+Чтобы получать книги в читалке, добавьте сетевой каталог OPDS.
+Адрес каталога: %s
+Логин: %s
+Используйте пароль от своего аккаунта EOPDS.
+
+Инструкция и выбор формата книг доступны в профиле:
+%s`, name, opdsURL, username, profileURL),
+			HTML: fmt.Sprintf(`<p>Здравствуйте, %s!</p>
+<p>Ваш адрес подтверждён. Добро пожаловать в библиотеку EOPDS!</p>
+<p>Чтобы получать книги в читалке, добавьте сетевой каталог OPDS.</p>
+<p>Адрес каталога: <a href="%s">%s</a><br>Логин: <strong>%s</strong><br>
+Используйте пароль от своего аккаунта EOPDS.</p>
+<p><a href="%s">Инструкция и выбор формата книг в профиле</a></p>`,
+				nameHTML, opdsHTML, opdsHTML, usernameHTML, profileHTML),
+		}
+	}
+	return Letter{
+		Subject: "Email confirmed — welcome to EOPDS",
+		Text: fmt.Sprintf(`Hello %s,
+
+Your email address is confirmed. Welcome to EOPDS!
+
+To get books in your reading app, add an OPDS catalogue.
+Catalogue URL: %s
+Username: %s
+Use your EOPDS account password.
+
+See your profile for setup instructions and download formats:
+%s`, name, opdsURL, username, profileURL),
+		HTML: fmt.Sprintf(`<p>Hello %s,</p>
+<p>Your email address is confirmed. Welcome to EOPDS!</p>
+<p>To get books in your reading app, add an OPDS catalogue.</p>
+<p>Catalogue URL: <a href="%s">%s</a><br>Username: <strong>%s</strong><br>
+Use your EOPDS account password.</p>
+<p><a href="%s">Setup instructions and download formats in your profile</a></p>`,
+			nameHTML, opdsHTML, opdsHTML, usernameHTML, profileHTML),
+	}
+}

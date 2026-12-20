@@ -90,14 +90,15 @@ type Store interface {
 	// UpdateProfile обновляет редактируемые поля профиля (имя, email,
 	// предпочтения). Логин, роль и allow_adult здесь не меняются.
 	UpdateProfile(ctx context.Context, p ProfileUpdate) error
+	SetOPDSFormat(ctx context.Context, id int64, format string) error
 
 	// SetUserAvatar устанавливает имя файла аватара ('' — удалить).
 	SetUserAvatar(ctx context.Context, id int64, avatar string) error
 
 	// SetEmailVerified помечает текущий адрес пользователя подтверждённым
 	// (ts — время подтверждения, unix ms). Привязка к адресу: если адрес
-	// успел смениться, отметка не ставится.
-	SetEmailVerified(ctx context.Context, id int64, email string, ts int64) error
+	// успел смениться, отметка не ставится. true означает новое подтверждение.
+	SetEmailVerified(ctx context.Context, id int64, email string, ts int64) (bool, error)
 	// ClearEmailVerified сбрасывает отметку подтверждения адреса.
 	ClearEmailVerified(ctx context.Context, id int64) error
 
@@ -393,6 +394,7 @@ type User struct {
 	// Предпочтения по умолчанию ('' — из запроса/сессии).
 	PrefLang     string // ru/en
 	PrefTheme    string // light/dark
+	OPDSFormat   string // preferred acquisition format for OPDS
 	ReadFont     string // шрифт читалки
 	ReadFontSize int    // размер, % (0 — по умолчанию)
 	// CreatedAt — строка в формате RFC3339 (одинаково для PG/SQLite).

@@ -95,7 +95,7 @@ func (s *Server) startEmailVerification(r *http.Request, u *store.User, email st
 		return 0
 	}
 
-	link := s.resetBaseURL(r) + "/verify?token=" + url.QueryEscape(token)
+	link := s.requestBaseURL(r) + "/verify?token=" + url.QueryEscape(token)
 	// Язык письма — по языку интерфейса пользователя (см. langForMail).
 	lang := langForMail(r, u)
 	// Одно письмо содержит и ссылку, и 6-значный код. Код — отдельный токен
@@ -227,9 +227,19 @@ func (s *Server) handleVerifyConfirm(w http.ResponseWriter, r *http.Request) {
 	}
 
 	now := time.Now().UTC().UnixMilli()
-	if err := st.SetEmailVerified(r.Context(), u.ID, tok.Email, now); err != nil {
+	confirmed, err := st.SetEmailVerified(r.Context(), u.ID, tok.Email, now)
+	if err != nil {
 		s.log.Error("подтверждение адреса: сохранение", "err", err)
 		render(false, "verify.bad_token")
+		return
+	}
+	if !confirmed {
+		fresh, err := st.GetUserByID(r.Context(), u.ID)
+		if err == nil && fresh.IsActive && fresh.EmailVerifiedAt > 0 && fresh.Email != nil && strings.EqualFold(*fresh.Email, tok.Email) {
+			render(true, "verify.already")
+		} else {
+			render(false, "verify.email_changed")
+		}
 		return
 	}
 	_ = st.UseEmailToken(r.Context(), tok.ID)
@@ -241,7 +251,27 @@ func (s *Server) handleVerifyConfirm(w http.ResponseWriter, r *http.Request) {
 	s.logEventUser(r.Context(), u, store.EventInfo, "mail.email_verified", map[string]string{
 		"email": maskEmail(tok.Email),
 	})
+	s.sendEmailConfirmed(st, r, u, tok.Email)
 	render(true, "verify.done")
+}
+
+// sendEmailConfirmed welcomes a reader after the verification update succeeds.
+func (s *Server) sendEmailConfirmed(st store.Store, r *http.Request, u *store.User, email string) {
+	raw, err := st.GetMailSettings(r.Context())
+	if err != nil || !raw.Enabled {
+		return
+	}
+	settings := toMailSettings(raw)
+	if !settings.Configured() {
+		return
+	}
+	lang := langForMail(r, u)
+	base := s.requestBaseURL(r)
+	letter := mail.EmailConfirmed(lang, u.NameForGreeting(), u.Username, base+"/opds", base+"/settings/profile#opds")
+	s.mail.sendAsync(settings, mail.Message{
+		To: email, ToName: u.NameForGreeting(), Subject: letter.Subject, Text: letter.Text, HTML: letter.HTML,
+		Template: mail.TemplateEmailConfirmed, Lang: lang, UserID: u.ID,
+	})
 }
 
 // verifyCode — шестизначный код подтверждения адреса из письма.
@@ -384,8 +414,13 @@ func (s *Server) handleVerifyCode(w http.ResponseWriter, r *http.Request) {
 	}
 
 	now := time.Now().UTC().UnixMilli()
-	if err := st.SetEmailVerified(r.Context(), fresh.ID, tok.Email, now); err != nil {
+	confirmed, err := st.SetEmailVerified(r.Context(), fresh.ID, tok.Email, now)
+	if err != nil {
 		s.log.Error("подтверждение адреса кодом: сохранение", "err", err)
+		fail("verify.err.bad_code")
+		return
+	}
+	if !confirmed {
 		fail("verify.err.bad_code")
 		return
 	}
@@ -401,6 +436,7 @@ func (s *Server) handleVerifyCode(w http.ResponseWriter, r *http.Request) {
 		"email":  maskEmail(tok.Email),
 		"method": "code",
 	})
+	s.sendEmailConfirmed(st, r, fresh, tok.Email)
 	s.flash(w, r, "profile", "ok", "verify.ok_code")
 	s.redirect(w, r, back)
 }

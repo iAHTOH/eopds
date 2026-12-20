@@ -67,7 +67,7 @@ func (s *Server) replyWhatsApp(ctx context.Context, st store.Store, msg whatsapp
 	if errors.Is(err, store.ErrNotFound) {
 		if command == "/start" || command == "/help" {
 			text := tr("whatsapp.link_required")
-			if base := s.mailPublicURL(ctx, st); base != "" {
+			if base := s.configuredBaseURL(ctx, st); base != "" {
 				text += "\n" + base + "/settings/profile#whatsapp"
 			}
 			return reply(ctx, text)

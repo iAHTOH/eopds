@@ -47,12 +47,13 @@ const (
 
 // Имена шаблонов писем (mail_sent.template).
 const (
-	TemplateTest          = "test"
-	TemplatePasswordReset = "password_reset"
-	TemplateVerifyEmail   = "verify_email"
-	TemplateInvite        = "invite"
-	TemplateDirectMessage = "direct_message"
-	TemplateNewBooks      = "new_books"
+	TemplateTest           = "test"
+	TemplatePasswordReset  = "password_reset"
+	TemplateVerifyEmail    = "verify_email"
+	TemplateEmailConfirmed = "email_confirmed"
+	TemplateInvite         = "invite"
+	TemplateDirectMessage  = "direct_message"
+	TemplateNewBooks       = "new_books"
 )
 
 // Ошибки пакета.

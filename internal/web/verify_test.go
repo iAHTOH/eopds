@@ -120,6 +120,11 @@ func TestEmailVerificationByCode(t *testing.T) {
 	if !hasFlash(w.Result(), "profile", "ok", "verify.ok_code") {
 		t.Fatal("ожидалось сообщение verify.ok_code")
 	}
+	waitFor(t, 2*time.Second, func() bool {
+		letter, _ := rec.last()
+		return letter.Template == mail.TemplateEmailConfirmed && letter.To == "code@example.com"
+	})
+
 	u, _ := st.GetUserByID(context.Background(), uid)
 	if u.EmailVerifiedAt == 0 {
 		t.Fatal("адрес не подтверждён по коду")
@@ -169,6 +174,9 @@ func TestEmailVerificationLinkStillWorks(t *testing.T) {
 func TestEmailVerificationFlow(t *testing.T) {
 	srv, st, uid := seedVerifyEnv(t)
 	rec := srv.mail.sender().(*recordingSender)
+	if err := st.SetSetting(context.Background(), settingBaseURL, "https://library.example.com", 0); err != nil {
+		t.Fatal(err)
+	}
 	hdr := map[string]string{"Authorization": "Basic " + basicAuth("reader", "password")}
 
 	// 1. Сохранение профиля с новым адресом.
@@ -222,6 +230,19 @@ func TestEmailVerificationFlow(t *testing.T) {
 	w = do(t, srv, http.MethodGet, "/verify?token="+url.QueryEscape(token), nil, nil)
 	if w.Code != http.StatusOK {
 		t.Fatalf("повторный переход: %d", w.Code)
+	}
+
+	waitFor(t, 2*time.Second, func() bool {
+		letter, _ := rec.last()
+		return letter.Template == mail.TemplateEmailConfirmed
+	})
+	welcome, _ := rec.last()
+	if welcome.To != "new@example.com" || !strings.Contains(welcome.HTML, "https://library.example.com/opds") || !strings.Contains(welcome.Text, "https://library.example.com/settings/profile#opds") {
+		t.Fatalf("welcome letter does not contain the OPDS setup: %+v", welcome)
+	}
+	sent, err := st.ListMailSent(context.Background(), 10)
+	if err != nil || len(sent) != 2 {
+		t.Fatalf("one verification and one welcome letter expected: %d, %v", len(sent), err)
 	}
 
 	// 5. В журнале есть событие подтверждения.

@@ -660,6 +660,19 @@
 <div class="alert alert-ok" role="status">{{T (printf "brand.%s" .BrandFlash)}}</div>
 {{else if .BrandError}}<div class="alert" role="alert">{{T (printf "brand.%s" .BrandError)}}</div>{{end}}
 
+<section class="form-section" id="base-url">
+  {{if .BaseURLNotice}}<div class="alert alert-ok" role="status">{{T .BaseURLNotice}}</div>{{end}}
+  {{if .BaseURLError}}<div class="alert" role="alert">{{T .BaseURLError}}</div>{{end}}
+  <form method="post" action="/settings/general/base-url">
+    {{csrfField}}
+    <label class="row"><span>{{T "general.base_url"}}</span>
+      <input name="public_url" type="url" value="{{.BaseURL}}" spellcheck="false"
+             placeholder="https://library.example.com" maxlength="2048" aria-describedby="base-url-hint"></label>
+    <p class="hint" id="base-url-hint">{{T "general.base_url_hint"}}</p>
+    <div class="form-actions"><button type="submit" class="btn">{{T "settings.save"}}</button></div>
+  </form>
+</section>
+
 {{/* Название, подпись и текст главной. Пользовательский контент:
      показывается как введён, без переводов. */}}
 <h2 class="section-title" id="brand">{{T "brand.group_texts"}}</h2>
@@ -788,12 +801,6 @@
     <input name="from_name" value="{{$s.FormFromName}}"></label>
   <label class="row"><span>{{T "mail.reply_to"}}</span>
     <input name="reply_to" type="email" value="{{$s.FormReplyTo}}" spellcheck="false"></label>
-
-  <h2 class="section-title">{{T "mail.group_links"}}</h2>
-  <label class="row"><span>{{T "mail.public_url"}}</span>
-    <input name="public_url" type="url" value="{{$s.FormPublicURL}}" spellcheck="false"
-           placeholder="https://library.example.com"></label>
-  <p class="muted small">{{T "mail.public_url_hint"}}</p>
 
   <h2 class="section-title">{{T "mail.group_test"}}</h2>
   <!-- Переключатель включения отправки — как «Полный скан» в разделе

@@ -275,6 +275,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /settings/genres", s.requireAuth(s.requireMinRole("moderator", s.handleSaveGenre)))
 	mux.HandleFunc("POST /library/book/{id}/genres", s.requireAuth(s.requireMinRole("moderator", s.handleSaveBookGenres)))
 	// Брендирование сайта (Настройки → Общие): только admin.
+	mux.HandleFunc("POST /settings/general/base-url", s.requireAuth(s.requireRole("admin", s.handleSaveBaseURL)))
 	mux.HandleFunc("POST /settings/general", s.requireAuth(s.requireRole("admin", s.handleBrandingAbout)))
 	mux.HandleFunc("POST /settings/log", s.requireAuth(s.requireRole("admin", s.handleSaveLogSettings)))
 	mux.HandleFunc("POST /settings/general/logo", s.requireAuth(s.requireRole("admin", s.handleBrandingLogo)))
@@ -297,6 +298,7 @@ func (s *Server) Handler() http.Handler {
 	// Приглашения: модератор и выше (роль ограничивается в обработчике).
 	mux.HandleFunc("POST /settings/users/invite", s.requireAuth(s.requireMinRole("moderator", s.handleUserInvite)))
 	mux.HandleFunc("GET /settings/profile", s.requireAuth(s.handleProfile))
+	mux.HandleFunc("POST /settings/profile/opds", s.requireAuth(s.handleProfileOPDS))
 	mux.HandleFunc("POST /settings/profile", s.requireAuth(s.handleProfileSave))
 	mux.HandleFunc("POST /settings/profile/password", s.requireAuth(s.handlePasswordChange))
 	mux.HandleFunc("POST /settings/profile/avatar", s.requireAuth(s.handleAvatarUpload))
@@ -637,6 +639,10 @@ func (s *Server) handleSection(nav string) http.HandlerFunc {
 		if nav == "settings" {
 			s.settingsData(r, data)
 			switch data["Sec"] {
+			case "general":
+				data["BaseURL"] = s.configuredBaseURL(r.Context(), s.getStore())
+				data["BaseURLNotice"] = takeFlash(w, r, "base-url", "ok")
+				data["BaseURLError"] = takeFlash(w, r, "base-url", "err")
 			case "updates":
 				w.Header().Set("Cache-Control", "no-store")
 			case "telegram":

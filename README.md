@@ -25,7 +25,8 @@ open it at full size.
 
 ## Features
 
-- **Read on a phone or computer.** The FB2 reader saves your place and supports footnotes, illustrations, and jumping to a page. The web interface has light and dark themes.
+- **Read on a phone or computer.** The FB2 reader saves your place and supports footnotes, illustrations, and jumping to a page.
+- **Personalize the interface.** Switch between light and dark themes with one button. Switch between English and Russian from the header or mobile menu.
 - **Browse large collections.** Search by title, author, or series, browse FictionBook genres and new arrivals, and keep a personal bookshelf. A book can belong to several genres. Book pages show covers, descriptions, ratings, and reviews.
 - **Use OPDS and download books.** Connect a reading app over OPDS 1.2 or 2.0. Download original files or convert FB2 to EPUB 2, EPUB 3, or Kobo EPUB.
 - **Get books and notifications in chat.** Registered readers can search and receive files in a private bot chat. Readers can opt in to new-arrival digests and private message notifications in their profiles.
@@ -47,8 +48,10 @@ File scans skip unchanged FB2 files and ZIP archives. EOPDS can import
 metadata from an INPX index when available, and loads covers and missing
 descriptions on demand. [Scanner guide](docs/go/scanner.md)
 
-To use an external reading app, add your server's `/opds` URL and EOPDS
-credentials. For OPDS 2.0, you can use `/opds?format=json`.
+In **Settings → General**, set the base URL readers use to reach your
+library. **Profile → OPDS** shows the catalogue URL, setup instructions,
+and available download preferences. With SMTP configured, readers also
+receive the instructions after confirming their email address.
 [OPDS guide](docs/go/opds.md)
 
 [Docker and SQLite setup](docs/deploy/docker.md) · [Updating from the web interface](docs/go/self-update.md)

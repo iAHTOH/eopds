@@ -44,11 +44,6 @@ type mailView struct {
 	FormReplyTo  string
 	FormEnabled  bool
 
-	// PublicURL — сохранённый публичный адрес портала ('' — не задан);
-	// FormPublicURL — что показывать в поле формы.
-	PublicURL     string
-	FormPublicURL string
-
 	// PasswordInput — параметры поля пароля для общего шаблона pw_input
 	// (кнопка «глазик» показа/скрытия).
 	PasswordInput pwInput
@@ -106,17 +101,6 @@ func (s *Server) mailData(r *http.Request, data map[string]any, st store.Store) 
 	v.PasswordInput = pwInput{
 		ID: "smtp-password", Name: "password",
 		Placeholder: s.i18n.Translator(resolveLang(r))(phKey), Autocomplete: "new-password",
-	}
-	// Публичный адрес портала — отдельная настройка (settings), но
-	// редактируется в этой же форме, чтобы администратор видел, что от него
-	// зависят ссылки в письмах.
-	v.PublicURL = s.mailPublicURL(r.Context(), st)
-	v.FormPublicURL = v.PublicURL
-	// Ошибка/проверка пришли POST-ом — показываем введённое, а не сохранённое.
-	// После редиректа (GET) r.PostForm пуст, поэтому введённые значения
-	// переносятся в URL: короткий параметр pu для публичного адреса.
-	if pu := r.URL.Query().Get("pu"); pu != "" {
-		v.FormPublicURL = pu
 	}
 	settings := toMailSettings(raw)
 	v.Configured = settings.Configured()
@@ -275,7 +259,6 @@ func mailErrorText(r *http.Request, code string) string {
 		{"from", "Некорректный адрес отправителя (From)."},
 		{"reply_to", "Некорректный адрес Reply-To."},
 		{"nocrypt", "Пароль нельзя использовать без шифрования: выберите SMTPS или STARTTLS."},
-		{"public_url", "Некорректный публичный адрес: нужен вид https://библиотека.пример (без параметров и решётки)."},
 		{"invalid", "Настройки не сохранены: проверьте поля."},
 	}
 	en := []struct{ code, text string }{
@@ -286,7 +269,6 @@ func mailErrorText(r *http.Request, code string) string {
 		{"from", "Invalid From address."},
 		{"reply_to", "Invalid Reply-To address."},
 		{"nocrypt", "A password cannot be used without encryption: choose SMTPS or STARTTLS."},
-		{"public_url", "Invalid public URL: expected something like https://library.example (no query or fragment)."},
 		{"invalid", "Settings were not saved: please check the fields."},
 	}
 	list := ru

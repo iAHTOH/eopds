@@ -224,7 +224,7 @@ func (s *Server) sendNewBooksDigest(ctx context.Context, st store.Store) int {
 // publicBaseURL — абсолютный базовый адрес портала без запроса (для фоновых
 // задач): сначала настройка «публичный адрес», иначе локальный адрес сервера.
 func (s *Server) publicBaseURL(ctx context.Context, st store.Store) string {
-	if v := s.mailPublicURL(ctx, st); v != "" {
+	if v := s.configuredBaseURL(ctx, st); v != "" {
 		return v
 	}
 	if s.cfg.Addr != "" {

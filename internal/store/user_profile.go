@@ -66,17 +66,27 @@ func (s *DBStore) UpdateProfile(ctx context.Context, p ProfileUpdate) error {
 	return nil
 }
 
-// SetEmailVerified помечает текущий адрес пользователя подтверждённым
-// (ts — время подтверждения, unix ms). Значение привязывается к адресу:
-// если адрес успел смениться, отметка не ставится.
-func (s *DBStore) SetEmailVerified(ctx context.Context, id int64, email string, ts int64) error {
-	q := fmt.Sprintf("UPDATE users SET email_verified_at = %s "+
-		"WHERE id = %s AND LOWER(COALESCE(email, '')) = LOWER(%s)",
-		s.ph(1), s.ph(2), s.ph(3))
-	if _, err := s.db.ExecContext(ctx, q, ts, id, strings.TrimSpace(email)); err != nil {
-		return fmt.Errorf("store: set email verified: %w", err)
+// SetOPDSFormat updates the reader's preferred acquisition format.
+func (s *DBStore) SetOPDSFormat(ctx context.Context, id int64, format string) error {
+	q := "UPDATE users SET opds_format = " + s.ph(1) + " WHERE id = " + s.ph(2)
+	if _, err := s.db.ExecContext(ctx, q, format, id); err != nil {
+		return fmt.Errorf("store: set OPDS format: %w", err)
 	}
 	return nil
+}
+
+// SetEmailVerified returns true only for the transition to verified.
+func (s *DBStore) SetEmailVerified(ctx context.Context, id int64, email string, ts int64) (bool, error) {
+	q := fmt.Sprintf("UPDATE users SET email_verified_at = %s "+
+		"WHERE id = %s AND is_active AND LOWER(COALESCE(email, '')) = LOWER(%s) "+
+		"AND COALESCE(email_verified_at, 0) = 0",
+		s.ph(1), s.ph(2), s.ph(3))
+	result, err := s.db.ExecContext(ctx, q, ts, id, strings.TrimSpace(email))
+	if err != nil {
+		return false, fmt.Errorf("store: set email verified: %w", err)
+	}
+	n, err := result.RowsAffected()
+	return n == 1, err
 }
 
 // ClearEmailVerified сбрасывает отметку подтверждения (адрес изменён).

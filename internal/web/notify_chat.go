@@ -34,7 +34,7 @@ func (n chatNotifier) sendText(ctx context.Context, address, text string) error 
 }
 
 func (s *Server) sendChatNotifications(ctx context.Context, st store.Store, delivery chatNotifier) int {
-	base := strings.TrimRight(s.mailPublicURL(ctx, st), "/")
+	base := strings.TrimRight(s.configuredBaseURL(ctx, st), "/")
 	return s.sendChatDMs(ctx, st, delivery, base) + s.sendChatDigests(ctx, st, delivery, base)
 }
 

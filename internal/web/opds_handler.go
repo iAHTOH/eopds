@@ -66,8 +66,49 @@ func (s *Server) writeOPDS(w http.ResponseWriter, r *http.Request, f opds.Feed) 
 
 func nowRFC() string { return time.Now().UTC().Format(time.RFC3339) }
 
+type opdsDownloadFormat struct {
+	Format string
+	Label  string
+	MIME   string
+}
+
+var opdsDownloadFormats = []opdsDownloadFormat{
+	{Format: "fb2", Label: "FB2", MIME: "application/x-fictionbook+xml"},
+	{Format: "fb2+zip", Label: "FB2 + ZIP", MIME: "application/zip"},
+	{Format: "epub", Label: "EPUB 3", MIME: "application/epub+zip"},
+	{Format: "epub2", Label: "EPUB 2", MIME: "application/epub+zip"},
+	{Format: "kepub", Label: "Kobo EPUB", MIME: "application/epub+zip"},
+}
+
+func acquisitionLink(base string, format opdsDownloadFormat) opds.Link {
+	return opds.Link{
+		Rel:   opds.RelAcquisition,
+		Href:  base + "?fmt=" + url.QueryEscape(format.Format),
+		Type:  format.MIME,
+		Title: format.Label,
+	}
+}
+
+func bookAcquisitions(base, source, preference string) []opds.Link {
+	original := opdsDownloadFormat{Format: source, Label: strings.ToUpper(source), MIME: mimeForFormat(source)}
+	if !strings.EqualFold(source, "fb2") {
+		return []opds.Link{acquisitionLink(base, original)}
+	}
+	for _, format := range opdsDownloadFormats {
+		if format.Format == preference {
+			return []opds.Link{acquisitionLink(base, format)}
+		}
+	}
+	// Preserve the menu offered to existing readers without a preference.
+	return []opds.Link{
+		acquisitionLink(base, original),
+		acquisitionLink(base, opdsDownloadFormat{Format: "fb2+zip", Label: "FB2 (zip)", MIME: "application/zip"}),
+		acquisitionLink(base, opdsDownloadFormat{Format: "epub", Label: "EPUB", MIME: "application/epub+zip"}),
+	}
+}
+
 // bookEntry формирует OPDS-запись книги с acquisition-ссылками.
-func bookEntry(b store.LibraryBook) opds.Entry {
+func bookEntry(b store.LibraryBook, preference string) opds.Entry {
 	id := "urn:eopds:book:" + strconv.FormatInt(b.ID, 10)
 	e := opds.Entry{
 		ID:      id,
@@ -87,30 +128,7 @@ func bookEntry(b store.LibraryBook) opds.Entry {
 		opds.Link{Rel: opds.RelThumbnail, Href: "/library/book/" + strconv.FormatInt(b.ID, 10) + "/cover", Type: "image/jpeg"},
 	)
 	base := "/library/book/" + strconv.FormatInt(b.ID, 10) + "/download"
-	// Исходный файл.
-	e.Links = append(e.Links, opds.Link{
-		Rel:   opds.RelAcquisition,
-		Href:  base + "?fmt=" + b.Format,
-		Type:  mimeForFormat(b.Format),
-		Title: strings.ToUpper(b.Format),
-	})
-	// ZIP и EPUB для fb2.
-	if strings.EqualFold(b.Format, "fb2") {
-		e.Links = append(e.Links,
-			opds.Link{
-				Rel:   opds.RelAcquisition,
-				Href:  base + "?fmt=fb2%2Bzip",
-				Type:  "application/zip",
-				Title: "FB2 (zip)",
-			},
-			opds.Link{
-				Rel:   opds.RelAcquisition,
-				Href:  base + "?fmt=epub",
-				Type:  "application/epub+zip",
-				Title: "EPUB",
-			},
-		)
-	}
+	e.Links = append(e.Links, bookAcquisitions(base, b.Format, preference)...)
 	for _, c := range b.Genres {
 		e.Categories = append(e.Categories, opds.Category{Term: c.Code, Label: c.Code})
 	}
@@ -187,7 +205,7 @@ func (s *Server) handleOPDSNew(w http.ResponseWriter, r *http.Request) {
 		Start:   "/opds",
 		Self:    opds.Link{Rel: opds.RelSelf, Href: "/opds/new", Type: opds.TypeAcquisition},
 	}
-	feed.Entries = booksToEntries(pg.Items)
+	feed.Entries = booksToEntries(pg.Items, currentUser(r).OPDSFormat)
 	feed.Next = pgNext(r, pg)
 	feed.Prev = pgPrev(r, pg)
 	s.writeOPDS(w, r, feed)
@@ -218,7 +236,7 @@ func (s *Server) handleOPDSBooks(w http.ResponseWriter, r *http.Request) {
 		Start:   "/opds",
 		Self:    opds.Link{Rel: opds.RelSelf, Href: "/opds/books", Type: opds.TypeAcquisition},
 	}
-	feed.Entries = booksToEntries(pg.Items)
+	feed.Entries = booksToEntries(pg.Items, currentUser(r).OPDSFormat)
 	feed.Next = pgNext(r, pg)
 	feed.Prev = pgPrev(r, pg)
 	s.writeOPDS(w, r, feed)
@@ -250,7 +268,7 @@ func (s *Server) handleOPDSSearch(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			s.log.Error("opds: search", "err", err)
 		}
-		feed.Entries = booksToEntries(pg.Items)
+		feed.Entries = booksToEntries(pg.Items, currentUser(r).OPDSFormat)
 		feed.Next = pgNext(r, pg)
 		feed.Prev = pgPrev(r, pg)
 	}
@@ -369,10 +387,10 @@ func (s *Server) handleOPDSSearchDescription(w http.ResponseWriter, r *http.Requ
 }
 
 // booksToEntries конвертирует книги в OPDS-записи.
-func booksToEntries(items []store.LibraryBook) []opds.Entry {
+func booksToEntries(items []store.LibraryBook, preference string) []opds.Entry {
 	out := make([]opds.Entry, 0, len(items))
 	for _, b := range items {
-		out = append(out, bookEntry(b))
+		out = append(out, bookEntry(b, preference))
 	}
 	return out
 }

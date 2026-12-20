@@ -80,7 +80,7 @@ func (s *Server) handleUserInvite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	link := s.resetBaseURL(r) + "/invite?token=" + url.QueryEscape(token)
+	link := s.requestBaseURL(r) + "/invite?token=" + url.QueryEscape(token)
 	lang := mail.Lang(resolveLang(r))
 	ttlText := "7 дней"
 	if lang == "en" {
@@ -187,7 +187,12 @@ func (s *Server) handleInvite(w http.ResponseWriter, r *http.Request) {
 	_ = st.MarkInviteAccepted(r.Context(), inv.ID)
 	// Адрес, на который пришло приглашение, считаем подтверждённым.
 	if u, err := st.GetUserByUsername(r.Context(), username); err == nil && u != nil {
-		_ = st.SetEmailVerified(r.Context(), u.ID, inv.Email, time.Now().UnixMilli())
+		confirmed, err := st.SetEmailVerified(r.Context(), u.ID, inv.Email, time.Now().UnixMilli())
+		if err != nil {
+			s.log.Warn("invite: verify address", "err", err)
+		} else if confirmed {
+			s.sendEmailConfirmed(st, r, u, inv.Email)
+		}
 	}
 	s.log.Info("пользователь зарегистрирован по приглашению", "user", username)
 	s.logEvent(r.Context(), store.EventInfo, "user.invite_accepted", map[string]string{

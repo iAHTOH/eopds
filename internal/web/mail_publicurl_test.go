@@ -22,6 +22,8 @@ func adminHdr() map[string]string {
 // normalizePublicURL: каноничный вид и отказы.
 func TestNormalizePublicURL(t *testing.T) {
 	good := []struct{ in, want string }{
+		{"", ""},
+		{"   ", ""},
 		{"https://library.example.com", "https://library.example.com"},
 		{"https://library.example.com/", "https://library.example.com"},
 		{"  https://library.example.com/  ", "https://library.example.com"},
@@ -41,15 +43,15 @@ func TestNormalizePublicURL(t *testing.T) {
 	}
 
 	bad := []string{
-		"",
-		"   ",
 		"library.example.com",       // без схемы
 		"ftp://library.example.com", // не http(s)
 		"https://",                  // без хоста
 		"https://example.com/?a=1",  // query
-		"https://example.com/#top",  // fragment
-		"https://exa mple.com",      // пробел внутри
-		"javascript:alert(1)",       // не тот протокол
+		"https://example.com/?",
+		"https://user:password@example.com",
+		"https://example.com/#top", // fragment
+		"https://exa mple.com",     // пробел внутри
+		"javascript:alert(1)",      // не тот протокол
 	}
 	for _, c := range bad {
 		if got, err := normalizePublicURL(c); err == nil {
@@ -58,91 +60,51 @@ func TestNormalizePublicURL(t *testing.T) {
 	}
 }
 
-// Сохранение публичного адреса через форму раздела «Почта».
-func TestSaveMailPublicURL(t *testing.T) {
+func TestSaveBaseURL(t *testing.T) {
 	srv, st := newTestServer(t)
 	ctx := context.Background()
-
-	w := do(t, srv, http.MethodPost, "/settings/mail", url.Values{
-		"host": {"smtp.example.com"}, "port": {"587"}, "security": {"starttls"},
-		"from_addr":  {"lib@example.com"},
-		"enabled":    {"1"},
-		"public_url": {"https://library.example.com/"},
-	}, adminHdr())
-	if w.Code != http.StatusSeeOther {
-		t.Fatalf("save: %d: %s", w.Code, w.Body.String())
+	const previous = "https://previous.example.com"
+	if err := st.SetSetting(ctx, "mail.public_url", previous, 0); err != nil {
+		t.Fatal(err)
 	}
-	if loc := w.Header().Get("Location"); strings.Contains(loc, "err=") {
-		t.Fatalf("неожиданная ошибка: %q", loc)
+	general := "/settings?sec=general"
+	w := do(t, srv, http.MethodGet, general, nil, adminHdr())
+	if !strings.Contains(w.Body.String(), `name="public_url" type="url" value="`+previous+`"`) {
+		t.Fatal("address from existing installation missing in general settings")
 	}
-	got, err := st.GetSetting(ctx, settingMailPublicURL)
-	if err != nil {
-		t.Fatalf("get setting: %v", err)
+	cases := []struct {
+		submitted, stored, flashKind, flashKey string
+	}{
+		{"not-a-url", previous, "err", "general.base_url_invalid"},
+		{"https://library.example.com/", "https://library.example.com", "ok", "general.base_url_saved"},
+		{"", "", "ok", "general.base_url_saved"},
 	}
-	// Завершающая косая черта обрезана при сохранении.
-	if got != "https://library.example.com" {
-		t.Fatalf("сохранено %q", got)
+	for _, tc := range cases {
+		w = do(t, srv, http.MethodPost, "/settings/general/base-url", url.Values{"public_url": {tc.submitted}}, adminHdr())
+		if w.Code != http.StatusSeeOther || !hasFlash(w.Result(), "base-url", tc.flashKind, tc.flashKey) {
+			t.Fatalf("save %q: status=%d, flash=%q", tc.submitted, w.Code, w.Header().Get("Set-Cookie"))
+		}
+		if got, err := st.GetSetting(ctx, settingBaseURL); err != nil || got != tc.stored {
+			t.Fatalf("saved URL = %q, err=%v, want %q", got, err, tc.stored)
+		}
 	}
 }
 
-// Неверный адрес: err=public_url, адрес не сохраняется, а валидные настройки
-// SMTP — сохраняются.
-func TestSaveMailPublicURLInvalid(t *testing.T) {
+func TestSaveMailKeepsBaseURL(t *testing.T) {
 	srv, st := newTestServer(t)
 	ctx := context.Background()
-
-	w := do(t, srv, http.MethodPost, "/settings/mail", url.Values{
-		"host": {"smtp.example.com"}, "port": {"587"}, "security": {"starttls"},
-		"from_addr":  {"lib@example.com"},
-		"public_url": {"not-a-url"},
-	}, adminHdr())
-	if w.Code != http.StatusSeeOther {
-		t.Fatalf("save: %d", w.Code)
-	}
-	if loc := w.Header().Get("Location"); !strings.Contains(loc, "err=public_url") {
-		t.Fatalf("ожидалась err=public_url, получено %q", loc)
-	}
-	if v, _ := st.GetSetting(ctx, settingMailPublicURL); v != "" {
-		t.Fatalf("некорректный адрес не должен сохраняться: %q", v)
-	}
-	if got, _ := st.GetMailSettings(ctx); got.Host != "smtp.example.com" {
-		t.Fatalf("настройки SMTP должны сохраниться: %+v", got)
-	}
-
-	// В форме есть поле public_url, и введённое значение перенесено
-	// в него через параметр pu (после редиректа тела POST уже нет).
-	// Фрагмент (#smtp) к серверу не уходит — отбрасываем его, как браузер.
-	loc := w.Header().Get("Location")
-	if i := strings.IndexByte(loc, '#'); i >= 0 {
-		loc = loc[:i]
-	}
-	w = do(t, srv, http.MethodGet, loc, nil, adminHdr())
-	body := w.Body.String()
-	if !strings.Contains(body, `name="public_url"`) {
-		t.Fatal("в форме нет поля public_url")
-	}
-	if !strings.Contains(body, `value="not-a-url"`) {
-		t.Fatal("введённый адрес потерян после ошибки")
-	}
-}
-
-// Пустое поле очищает настройку (ссылки снова строятся по хосту запроса).
-func TestSaveMailPublicURLClear(t *testing.T) {
-	srv, st := newTestServer(t)
-	ctx := context.Background()
-	if err := st.SetSetting(ctx, settingMailPublicURL, "https://old.example.com", 0); err != nil {
-		t.Fatalf("seed: %v", err)
+	const address = "https://library.example.com"
+	if err := st.SetSetting(ctx, settingBaseURL, address, 0); err != nil {
+		t.Fatal(err)
 	}
 	w := do(t, srv, http.MethodPost, "/settings/mail", url.Values{
-		"host": {"smtp.example.com"}, "port": {"587"}, "security": {"starttls"},
-		"from_addr":  {"lib@example.com"},
-		"public_url": {""},
+		"host": {"smtp.example.com"}, "port": {"587"}, "security": {"starttls"}, "from_addr": {"lib@example.com"},
 	}, adminHdr())
 	if w.Code != http.StatusSeeOther {
-		t.Fatalf("save: %d", w.Code)
+		t.Fatalf("save SMTP: %d", w.Code)
 	}
-	if v, _ := st.GetSetting(ctx, settingMailPublicURL); v != "" {
-		t.Fatalf("ожидалось очищение настройки, осталось %q", v)
+	if got, err := st.GetSetting(ctx, settingBaseURL); err != nil || got != address {
+		t.Fatalf("SMTP update changed the base URL: %q, err=%v", got, err)
 	}
 }
 
@@ -164,7 +126,7 @@ func TestResetLinkUsesPublicURL(t *testing.T) {
 	}, 0); err != nil {
 		t.Fatalf("mail settings: %v", err)
 	}
-	if err := st.SetSetting(ctx, settingMailPublicURL, "https://library.example.com", 0); err != nil {
+	if err := st.SetSetting(ctx, settingBaseURL, "https://library.example.com", 0); err != nil {
 		t.Fatalf("set public url: %v", err)
 	}
 
@@ -188,7 +150,7 @@ func TestResetLinkUsesPublicURL(t *testing.T) {
 func TestResetBaseURLFallsBackToRequestHost(t *testing.T) {
 	srv, _ := newTestServer(t)
 	r := httptest.NewRequest(http.MethodGet, "/reset", nil)
-	if base := srv.resetBaseURL(r); base != "http://example.com" {
+	if base := srv.requestBaseURL(r); base != "http://example.com" {
 		t.Fatalf("ожидался хост запроса, получен %q", base)
 	}
 }

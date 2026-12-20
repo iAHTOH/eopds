@@ -72,8 +72,38 @@ func (s *Server) handleProfile(w http.ResponseWriter, r *http.Request) {
 	if k := takeFlash(w, r, "profile", "err"); k != "" {
 		data["FlashErr"] = tr(k)
 	}
+	data["OPDSNotice"] = takeFlash(w, r, "profile-opds", "ok")
+	data["OPDSError"] = takeFlash(w, r, "profile-opds", "err")
 	s.profileData(r, data)
 	s.render(w, r, "profile", data)
+}
+
+// handleProfileOPDS saves the format independently of other profile settings.
+func (s *Server) handleProfileOPDS(w http.ResponseWriter, r *http.Request) {
+	const back = "/settings/profile#opds"
+	st := s.getStore()
+	if st == nil {
+		http.Error(w, "no store", http.StatusServiceUnavailable)
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "bad form", http.StatusBadRequest)
+		return
+	}
+	format := r.PostFormValue("opds_format")
+	valid := format == ""
+	for _, option := range opdsDownloadFormats {
+		valid = valid || option.Format == format
+	}
+	if !valid {
+		s.flash(w, r, "profile-opds", "err", "profile.opds_format_invalid")
+	} else if err := st.SetOPDSFormat(r.Context(), currentUser(r).ID, format); err != nil {
+		s.log.Warn("profile: save OPDS format", "err", err)
+		s.flash(w, r, "profile-opds", "err", "profile.err_save")
+	} else {
+		s.flash(w, r, "profile-opds", "ok", "profile.opds_saved")
+	}
+	s.redirect(w, r, back)
 }
 
 // profileData наполняет data полями профиля (перечитывая пользователя из БД).
@@ -129,6 +159,8 @@ func (s *Server) profileData(r *http.Request, data map[string]any) {
 	}
 	data["GreetName"] = u.NameForGreeting()
 	data["AllowAdult"] = u.AllowAdult
+	data["OPDSURL"] = s.requestBaseURL(r) + "/opds"
+	data["OPDSFormats"] = opdsDownloadFormats
 	data["PrefLang"] = u.PrefLang
 	data["PrefTheme"] = u.PrefTheme
 	data["ReadFont"] = u.ReadFont

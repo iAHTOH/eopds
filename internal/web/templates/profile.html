@@ -152,6 +152,35 @@
 
 {{/* Отдельные модули: каждый — самостоятельная карточка .card рядом с
      профилем (не внутри его рамки). */}}
+{{if .OPDSURL}}
+<div class="card settings-content" id="opds">
+  <h2 class="section-title">{{T "profile.opds_title"}}</h2>
+  {{if .OPDSNotice}}<div class="alert alert-ok" role="status">{{T .OPDSNotice}}</div>{{end}}
+  {{if .OPDSError}}<div class="alert" role="alert">{{T .OPDSError}}</div>{{end}}
+  <ol>
+    <li>{{T "profile.opds_add"}}</li>
+    <li>{{T "profile.opds_copy"}}</li>
+    <li>{{T "profile.opds_login"}}</li>
+  </ol>
+  <label class="row"><span>{{T "profile.opds_url"}}</span>
+    <input type="url" readonly value="{{.OPDSURL}}"></label>
+  <p class="muted small">{{T "profile.opds_version"}} <a href="{{.OPDSURL}}?format=json">OPDS 2.0</a></p>
+  <form method="post" action="/settings/profile/opds">
+    {{csrfField}}
+    <label class="row"><span>{{T "profile.opds_format"}}</span>
+      <select name="opds_format" aria-describedby="opds-format-hint">
+        <option value="">{{T "profile.opds_format_auto"}}</option>
+        {{range .OPDSFormats}}
+        <option value="{{.Format}}" {{if eq .Format $.User.OPDSFormat}}selected{{end}}>{{.Label}}</option>
+        {{end}}
+      </select>
+    </label>
+    <p class="muted small" id="opds-format-hint">{{T "profile.opds_format_hint"}}</p>
+    <div class="form-actions"><button type="submit" class="btn">{{T "profile.save"}}</button></div>
+  </form>
+</div>
+{{end}}
+
 {{if .ShowTelegram}}
 <div class="card settings-content">
   <section class="form-section">

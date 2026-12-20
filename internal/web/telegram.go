@@ -202,7 +202,7 @@ func (s *Server) handleTelegramUpdate(ctx context.Context, api telegramAPI, upda
 	u, err := st.TelegramUser(ctx, sender.ID)
 	if errors.Is(err, store.ErrNotFound) {
 		text := tr("telegram.link_required")
-		if base := s.mailPublicURL(ctx, st); base != "" {
+		if base := s.configuredBaseURL(ctx, st); base != "" {
 			text += "\n" + base + "/settings/profile#telegram"
 		}
 		return api.SendMessage(ctx, chat.ID, text, nil)

@@ -72,7 +72,7 @@ func (s *Server) sendChatBook(ctx context.Context, st store.Store, user *store.U
 	if err := delivery.document(ctx, name, src.ContentType, src.Reader, src.Size); err != nil {
 		if errors.Is(err, delivery.tooLarge) {
 			text := tr(delivery.oversizeKey)
-			if base := s.mailPublicURL(ctx, st); base != "" {
+			if base := s.configuredBaseURL(ctx, st); base != "" {
 				text += "\n" + base + "/library/book/" + strconv.FormatInt(id, 10)
 			}
 			return delivery.message(ctx, text)

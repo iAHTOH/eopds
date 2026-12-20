@@ -254,7 +254,7 @@ func TestSubscriptionsAndNewBooks(t *testing.T) {
 	if rc, err := st.SubscriptionRecipients(ctx, SubscriptionNewBooks); err != nil || len(rc) != 0 {
 		t.Fatalf("recipients before verify: %d (err %v), want 0", len(rc), err)
 	}
-	if err := st.SetEmailVerified(ctx, uid, "reader@example.com", time.Now().UnixMilli()); err != nil {
+	if _, err := st.SetEmailVerified(ctx, uid, "reader@example.com", time.Now().UnixMilli()); err != nil {
 		t.Fatalf("verify: %v", err)
 	}
 	subs, err := st.GetSubscriptions(ctx, uid)
