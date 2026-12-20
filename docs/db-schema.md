@@ -1,6 +1,6 @@
 # Хранилище EOPDS
 
-Текущая версия схемы EOPDS — **9**. Определения таблиц и индексов находятся
+Текущая версия схемы EOPDS — **10**. Определения таблиц и индексов находятся
 в SQL-миграциях [PostgreSQL](../internal/platform/migrate/migrations/pg) и
 [SQLite](../internal/platform/migrate/migrations/sqlite). Совместимые миграции
 лежат в [общем каталоге](../internal/platform/migrate/migrations/common).
@@ -19,6 +19,7 @@
 | 7 | Привязка аккаунтов Telegram (`telegram_accounts`) |
 | 8 | Классификатор FictionBook, альтернативные коды и ручная разметка книг |
 | 9 | Очередь личных сообщений по каналам и курсор сводки Telegram |
+| 10 | Привязка пользователей WhatsApp и адреса связанных чатов |
 
 ## Основные данные
 
@@ -26,7 +27,7 @@
 | --- | --- |
 | Каталог | `catalogs`, `books`, `authors`, `genres`, `genre_groups`, `genre_aliases`, `series` и таблицы связей книг |
 | Сканирование | `scan_files` для отпечатков, `settings` для путей, режима и итогов (`scan.last`) |
-| Пользователи | `users`, `sessions`, `invites`, `email_tokens`, `telegram_accounts` |
+| Пользователи | `users`, `sessions`, `invites`, `email_tokens`, `telegram_accounts`, `whatsapp_accounts`, `whatsapp_addresses` |
 | Чтение | `bookshelf`, `bookmarks`, `downloads`, `book_ratings`, `book_comments` |
 | Метаданные | Аннотация, отметка её чтения и переводчик в `books`. Метаданные обложки в `book_covers`, изображение в каталоге `covers` рядом с конфигом |
 | Почта и сообщения | `mail_smtp`, `mail_sent`, `dm_conversations`, `dm_participants`, `dm_messages`, `dm_notifications`, `user_subscriptions` |

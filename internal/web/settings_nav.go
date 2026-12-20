@@ -74,6 +74,7 @@ func settingsNav(u *store.User) []NavGroup {
 				{Sec: "general", Label: "settings.nav_general"},
 				{Sec: "mail", Label: "settings.nav_mail"},
 				{Sec: "telegram", Label: "settings.nav_telegram"},
+				{Sec: "whatsapp", Label: "settings.nav_whatsapp"},
 				{Sec: "log", Label: "settings.nav_log"},
 			},
 		})

@@ -25,6 +25,7 @@ import (
 
 	"github.com/iAHTOH/eopds/internal/comms/emailcheck"
 	"github.com/iAHTOH/eopds/internal/comms/telegram"
+	"github.com/iAHTOH/eopds/internal/comms/whatsapp"
 	"github.com/iAHTOH/eopds/internal/platform/config"
 	"github.com/iAHTOH/eopds/internal/platform/i18n"
 	"github.com/iAHTOH/eopds/internal/platform/version"
@@ -65,6 +66,7 @@ type Server struct {
 	telegramMu          sync.Mutex
 	telegramCtx         context.Context // защищено telegramMu
 	stopTelegram        func()          // защищено telegramMu
+	whatsapp            whatsappBot
 
 	scan  *scanState  // состояние единственного фонового сканирования
 	clear *clearState // состояние фоновой очистки библиотеки
@@ -110,6 +112,7 @@ func New(cfg config.Config, log *slog.Logger) (*Server, error) {
 		resetByIP:    newRateLimiter(resetPerIPLimit, resetPerIPWindow)}
 	s.mail = newMailService(s)
 	s.newTelegramClient = func(token string) telegramAPI { return telegram.New(token) }
+	s.whatsapp = whatsapp.New(cfg.ConfigDir, log, s.handleWhatsAppMessage)
 	// Самообновление: апдейтер создаётся сразу (статус нужен разделу
 	// «Обновления»), фоновая проверка стартует из main через StartUpdater.
 	s.initUpdater()
@@ -265,7 +268,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /settings/mail/verify", s.requireAuth(s.requireRole("admin", s.handleVerifyMail)))
 	mux.HandleFunc("POST /settings/mail/test", s.requireAuth(s.requireRole("admin", s.handleTestMail)))
 	mux.HandleFunc("POST /settings/mail/clear", s.requireAuth(s.requireRole("admin", s.handleClearMailLog)))
-	mux.HandleFunc("POST /settings/telegram", s.requireTelegramAuth(s.requireRole("admin", s.handleSaveTelegram)))
+	mux.HandleFunc("POST /settings/telegram", s.requireChatAuth(s.requireRole("admin", s.handleSaveTelegram)))
+	mux.HandleFunc("GET /settings/whatsapp/status", s.requireAuth(s.requireRole("admin", s.handleWhatsAppStatus)))
+	mux.HandleFunc("GET /settings/whatsapp/qr", s.requireAuth(s.requireRole("admin", s.handleWhatsAppQR)))
+	mux.HandleFunc("POST /settings/whatsapp", s.requireChatAuth(s.requireRole("admin", s.handleWhatsAppSetup)))
 	mux.HandleFunc("POST /settings/genres", s.requireAuth(s.requireMinRole("moderator", s.handleSaveGenre)))
 	mux.HandleFunc("POST /library/book/{id}/genres", s.requireAuth(s.requireMinRole("moderator", s.handleSaveBookGenres)))
 	// Брендирование сайта (Настройки → Общие): только admin.
@@ -295,9 +301,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /settings/profile/password", s.requireAuth(s.handlePasswordChange))
 	mux.HandleFunc("POST /settings/profile/avatar", s.requireAuth(s.handleAvatarUpload))
 	mux.HandleFunc("POST /settings/profile/logout-others", s.requireAuth(s.handleLogoutOthers))
-	mux.HandleFunc("POST /settings/profile/telegram/link", s.requireTelegramAuth(s.handleTelegramLink))
-	mux.HandleFunc("POST /settings/profile/telegram/unlink", s.requireTelegramAuth(s.handleTelegramUnlink))
-	mux.HandleFunc("POST /settings/profile/telegram/notifications", s.requireTelegramAuth(s.handleTelegramNotifications))
+	mux.HandleFunc("POST /settings/profile/telegram/link", s.requireChatAuth(s.handleTelegramLink))
+	mux.HandleFunc("POST /settings/profile/telegram/unlink", s.requireChatAuth(s.handleTelegramUnlink))
+	mux.HandleFunc("POST /settings/profile/telegram/notifications", s.requireChatAuth(s.handleTelegramNotifications))
+	mux.HandleFunc("POST /settings/profile/whatsapp/link", s.requireChatAuth(s.handleWhatsAppLink))
+	mux.HandleFunc("POST /settings/profile/whatsapp/unlink", s.requireChatAuth(s.handleWhatsAppUnlink))
+	mux.HandleFunc("POST /settings/profile/whatsapp/notifications", s.requireChatAuth(s.handleWhatsAppNotifications))
 	mux.HandleFunc("POST /settings/profile/verify", s.requireAuth(s.handleResendVerification))
 	// Подтверждение адреса 6-значным кодом из письма (вводится в профиле).
 	mux.HandleFunc("POST /settings/profile/verify/code", s.requireAuth(s.handleVerifyCode))
@@ -637,6 +646,9 @@ func (s *Server) handleSection(nav string) http.HandlerFunc {
 			case "genres":
 				data["GenreNotice"] = takeFlash(w, r, "genres", "ok")
 				data["GenreError"] = takeFlash(w, r, "genres", "err")
+			case "whatsapp":
+				w.Header().Set("Cache-Control", "no-store")
+				data["WhatsAppError"] = takeFlash(w, r, "whatsapp", "err")
 			}
 		}
 		s.render(w, r, nav, data)

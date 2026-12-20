@@ -10,7 +10,7 @@ import (
 )
 
 // Для изменения привязки и токена бота CSRF проверяется и при HTTP Basic.
-func (s *Server) requireTelegramAuth(next http.HandlerFunc) http.HandlerFunc {
+func (s *Server) requireChatAuth(next http.HandlerFunc) http.HandlerFunc {
 	return s.requireAuth(func(w http.ResponseWriter, r *http.Request) {
 		if hasBasicAuth(r) && !s.checkCSRF(r) {
 			s.csrfFailed(w, r)
@@ -34,7 +34,9 @@ func (s *Server) telegramProfileData(r *http.Request, u *store.User, data map[st
 		return
 	}
 	configured, name := s.telegramStatus()
-	data["TelegramEnabled"] = configured || err == nil
+	data["ShowTelegram"] = true
+	data["TelegramConfigured"] = configured
+	data["CanConfigureTelegram"] = rank(u.Role, u.IsRoot) >= 3
 	data["TelegramLinked"] = err == nil
 	data["TelegramUsername"] = name
 }

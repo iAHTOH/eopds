@@ -36,7 +36,7 @@ archives:
       - LICENSE
       - NOTICE
       - README*.md
-      - docs/third-party/fb2fix.LICENSE
+      - docs/third-party/*.LICENSE
 
 checksum:
   name_template: "checksums.txt"
@@ -79,7 +79,7 @@ dockers_v2:
     extra_files:
       - LICENSE
       - NOTICE
-      - docs/third-party/fb2fix.LICENSE
+      - docs/third-party
     images:
       - "ghcr.io/iahtoh/eopds"
     tags:
@@ -94,4 +94,4 @@ dockers_v2:
       "org.opencontainers.image.version": "{{ .Version }}"
       "org.opencontainers.image.revision": "{{ .FullCommit }}"
       "org.opencontainers.image.source": "https://github.com/iAHTOH/eopds"
-      "org.opencontainers.image.licenses": "GPL-3.0-or-later AND Apache-2.0"
+      "org.opencontainers.image.licenses": "GPL-3.0-or-later AND Apache-2.0 AND MPL-2.0 AND MIT"

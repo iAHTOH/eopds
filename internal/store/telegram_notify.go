@@ -12,6 +12,15 @@ const (
 
 // SetTelegramSubscriptions applies both choices to a linked account atomically.
 func (s *DBStore) SetTelegramSubscriptions(ctx context.Context, userID int64, dm, newBooks bool) error {
+	return s.setChatSubscriptions(ctx, userID, "telegram", "telegram_accounts", "telegram_id IS NOT NULL", nil, dm, newBooks)
+}
+
+func (s *DBStore) SetWhatsAppSubscriptions(ctx context.Context, userID int64, bot string, dm, newBooks bool) error {
+	return s.setChatSubscriptions(ctx, userID, "whatsapp", "whatsapp_accounts",
+		"chat_id IS NOT NULL AND bot_number = "+s.ph(2), []any{bot}, dm, newBooks)
+}
+
+func (s *DBStore) setChatSubscriptions(ctx context.Context, userID int64, channel, table, condition string, args []any, dm, newBooks bool) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -19,7 +28,8 @@ func (s *DBStore) SetTelegramSubscriptions(ctx context.Context, userID int64, dm
 	defer tx.Rollback()
 	// Lock the link against unlinking while saving the choices (also acquires
 	// the SQLite write lock before reading any state).
-	res, err := tx.ExecContext(ctx, "UPDATE telegram_accounts SET user_id = user_id WHERE telegram_id IS NOT NULL AND user_id = "+s.ph(1), userID)
+	res, err := tx.ExecContext(ctx, "UPDATE "+table+" SET user_id = user_id WHERE user_id = "+s.ph(1)+" AND "+condition,
+		append([]any{userID}, args...)...)
 	if err != nil {
 		return err
 	}
@@ -31,7 +41,7 @@ func (s *DBStore) SetTelegramSubscriptions(ctx context.Context, userID int64, dm
 	for _, option := range []struct {
 		kind string
 		on   bool
-	}{{SubscriptionTelegramDM, dm}, {SubscriptionTelegramNewBooks, newBooks}} {
+	}{{channel + "_dm", dm}, {channel + "_new_books", newBooks}} {
 		if option.on {
 			q := s.bind(`INSERT INTO user_subscriptions (user_id, kind, last_notified_ms) VALUES (%s, %s, %s)
 				ON CONFLICT DO NOTHING`, 3)
@@ -45,7 +55,8 @@ func (s *DBStore) SetTelegramSubscriptions(ctx context.Context, userID int64, dm
 		}
 	}
 	if !dm {
-		if _, err := tx.ExecContext(ctx, "DELETE FROM dm_notifications WHERE channel = 'telegram' AND sent_at IS NULL AND user_id = "+s.ph(1), userID); err != nil {
+		q := s.bind(`DELETE FROM dm_notifications WHERE channel = %s AND sent_at IS NULL AND user_id = %s`, 2)
+		if _, err := tx.ExecContext(ctx, q, channel, userID); err != nil {
 			return err
 		}
 	}

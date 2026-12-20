@@ -35,6 +35,26 @@ table.lib-index span { margin-left: .4rem; opacity: .75; }
   border-radius: 8px;
 }
 .book-card-content { min-width: 0; }
+
+.book-genre-dialog {
+  width: min(32rem, calc(100% - 24px));
+  max-height: calc(100% - 24px);
+  padding: clamp(16px, 4vw, 24px);
+  background: var(--card);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.book-genre-dialog::backdrop { background: rgb(0 0 0 / .55); }
+.book-genre-dialog .section-title { margin-top: 0; }
+.book-genre-dialog select { width: 100%; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .book-genre-dialog[open] { animation: book-genre-dialog-appear 140ms ease-out; }
+  @keyframes book-genre-dialog-appear {
+    from { opacity: 0; transform: translateY(4px); }
+  }
+}
 .book-detail {
   grid-template-columns: 160px minmax(0, 1fr);
   column-gap: 40px;

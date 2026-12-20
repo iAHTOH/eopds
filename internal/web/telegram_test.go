@@ -60,13 +60,6 @@ func TestTelegramLinkSearchAndReceiveBook(t *testing.T) {
 	api := &telegramRecorder{polling: make(chan struct{}), name: "eopds_test_bot"}
 	srv.cfg.TelegramBotToken = "100:fixture"
 	srv.newTelegramClient = func(string) telegramAPI { return api }
-	stop := srv.StartTelegram(ctx)
-	t.Cleanup(stop)
-	select {
-	case <-api.polling:
-	case <-time.After(5 * time.Second):
-		t.Fatal("Telegram bot did not start polling")
-	}
 	uid, err := st.CreateManagedUser(ctx, "readertelegram", "", "user-test-hash", "reader", false)
 	if err != nil {
 		t.Fatal(err)
@@ -97,6 +90,17 @@ func TestTelegramLinkSearchAndReceiveBook(t *testing.T) {
 	}
 
 	const linkPath = "/settings/profile/telegram/link"
+	if w := request(http.MethodGet, "/settings/profile", true, false); w.Code != http.StatusOK ||
+		!strings.Contains(w.Body.String(), `id="telegram"`) || strings.Contains(w.Body.String(), linkPath) ||
+		!strings.Contains(w.Body.String(), srv.i18n.Translator("en")("telegram.not_configured")) {
+		t.Fatalf("profile didn't explain why bot linking is unavailable: %d", w.Code)
+	}
+	t.Cleanup(srv.StartTelegram(ctx))
+	select {
+	case <-api.polling:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Telegram bot did not start polling")
+	}
 	if w := request(http.MethodPost, linkPath, false, false); !strings.HasPrefix(w.Header().Get("Location"), "/login?") {
 		t.Fatalf("guest link returned %d %q", w.Code, w.Header().Get("Location"))
 	}

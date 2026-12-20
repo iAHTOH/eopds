@@ -152,7 +152,7 @@
 
 {{/* Отдельные модули: каждый — самостоятельная карточка .card рядом с
      профилем (не внутри его рамки). */}}
-{{if .TelegramEnabled}}
+{{if .ShowTelegram}}
 <div class="card settings-content">
   <section class="form-section">
     <h2 class="section-title" id="telegram">Telegram</h2>
@@ -186,8 +186,53 @@
       {{csrfField}}
       <button type="submit" class="btn btn-accent">{{T "telegram.link"}}</button>
     </form>
-    {{else}}
-    <p class="muted small">{{T "telegram.unavailable"}}</p>
+    {{end}}
+    {{if not .TelegramUsername}}
+    <p class="muted small">{{if .TelegramConfigured}}{{T "telegram.unavailable"}}{{else}}{{T "telegram.not_configured"}}{{end}}</p>
+    {{if .CanConfigureTelegram}}<a href="/settings?sec=telegram">{{T "telegram.settings"}}</a>{{end}}
+    {{end}}
+  </section>
+</div>
+{{end}}
+
+{{if .ShowWhatsApp}}
+<div class="card settings-content">
+  <section class="form-section">
+    <h2 class="section-title" id="whatsapp">WhatsApp</h2>
+    {{if .WhatsAppLinked}}
+    <p class="muted small">{{T "whatsapp.already_linked"}}</p>
+    <form class="form-actions" method="post" action="/settings/profile/whatsapp/unlink">
+      {{csrfField}}
+      {{if .WhatsAppReady}}<a class="btn" href="https://wa.me/{{.WhatsAppNumber}}">{{T "whatsapp.open"}}</a>{{end}}
+      <button type="submit" class="btn">{{T "whatsapp.unlink"}}</button>
+    </form>
+    {{if .WhatsAppReady}}
+    <form method="post" action="/settings/profile/whatsapp/notifications">
+      {{csrfField}}
+      <h3 class="section-title">{{T "profile.section_notify"}}</h3>
+      <label class="switch">
+        <input type="checkbox" name="direct_messages" value="1" {{if .NotifyWhatsAppDM}}checked{{end}}>
+        <span class="switch-slider" aria-hidden="true"></span>
+        <span class="switch-label">{{T "telegram.notify_dm"}}</span>
+      </label>
+      <label class="switch">
+        <input type="checkbox" name="new_books" value="1" {{if .NotifyWhatsAppNewBooks}}checked{{end}}>
+        <span class="switch-slider" aria-hidden="true"></span>
+        <span class="switch-label">{{T "telegram.notify_books"}}</span>
+      </label>
+      <div class="form-actions"><button class="btn" type="submit">{{T "profile.save"}}</button></div>
+    </form>
+    {{end}}
+    {{else if .WhatsAppReady}}
+    <p class="muted small">{{T "whatsapp.profile_hint"}}</p>
+    <form class="form-actions" method="post" action="/settings/profile/whatsapp/link">
+      {{csrfField}}
+      <button type="submit" class="btn btn-accent">{{T "whatsapp.link"}}</button>
+    </form>
+    {{end}}
+    {{if not .WhatsAppReady}}
+    <p class="muted small">{{if eq .WhatsAppState "off"}}{{T "whatsapp.not_configured"}}{{else}}{{T "whatsapp.unavailable"}}{{end}}</p>
+    {{if .CanConfigureWhatsApp}}<a href="/settings?sec=whatsapp">{{T "whatsapp.settings"}}</a>{{end}}
     {{end}}
   </section>
 </div>

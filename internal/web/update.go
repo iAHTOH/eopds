@@ -106,6 +106,7 @@ func (s *Server) beforeRestart() error {
 	s.log.Info("подготовка к перезапуску после обновления")
 	s.StopMaintenance()
 	s.StopTelegram()
+	s.StopWhatsApp()
 	if st := s.getStore(); st != nil {
 		if err := st.Close(); err != nil {
 			s.log.Warn("закрытие БД перед перезапуском", "err", err)

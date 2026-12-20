@@ -12,6 +12,8 @@
     {{template "settings_mail" .}}
     {{else if eq .Sec "telegram"}}
     {{template "settings_telegram" .}}
+    {{else if eq .Sec "whatsapp"}}
+    {{template "settings_whatsapp" .}}
     {{else if eq .Sec "general"}}
     {{template "settings_general" .}}
     {{else if eq .Sec "updates"}}
@@ -906,6 +908,48 @@
     <li>{{T "telegram.admin.setup_env"}} <code>EOPDS_TELEGRAM_BOT_TOKEN</code>.</li>
   </ul>
 </section>
+{{end}}
+
+{{define "settings_whatsapp"}}
+{{$state := .WhatsAppStatus}}
+<header class="card-head">
+  <h1>WhatsApp</h1>
+  <p class="muted">{{T "whatsapp.admin.subtitle"}}</p>
+</header>
+
+{{if .WhatsAppError}}<div class="alert" role="alert">{{T .WhatsAppError}}</div>{{end}}
+
+<section class="form-section" id="whatsapp-device">
+  <p role="status">
+    <span id="whatsapp-state" data-off="{{T "whatsapp.state.off"}}" data-connecting="{{T "whatsapp.state.connecting"}}"
+          data-qr="{{T "whatsapp.state.qr"}}" data-connected="{{T "whatsapp.state.connected"}}" data-error="{{T "whatsapp.state.error"}}">{{T (printf "whatsapp.state.%s" $state.State)}}</span>
+    <b id="whatsapp-number">{{if $state.Number}}+{{$state.Number}}{{end}}</b>
+  </p>
+  <img id="whatsapp-qr" width="320" height="320" style="max-width:100%;height:auto"
+       alt="{{T "whatsapp.admin.qr_alt"}}" {{if eq $state.State "qr"}}src="/settings/whatsapp/qr?v={{$state.Revision}}"{{else}}hidden{{end}}>
+
+  <form method="post" action="/settings/whatsapp" class="form-actions">
+    {{csrfField}}
+    <span id="whatsapp-pair" {{if and (ne $state.State "off") (ne $state.State "error")}}hidden{{end}}>
+      <button type="submit" class="btn btn-accent" name="action" value="pair">{{T "whatsapp.admin.pair"}}</button>
+    </span>
+    <span id="whatsapp-logout" {{if or (eq $state.State "off") (eq $state.State "error")}}hidden{{end}}>
+      <button type="submit" class="btn" name="action" value="logout">{{T "whatsapp.admin.logout"}}</button>
+    </span>
+  </form>
+</section>
+
+<section class="form-section" aria-labelledby="whatsapp-setup-title">
+  <h2 class="section-title" id="whatsapp-setup-title">{{T "whatsapp.admin.setup_title"}}</h2>
+  <ol>
+    <li>{{T "whatsapp.admin.setup_number"}}</li>
+    <li>{{T "whatsapp.admin.setup_qr"}}</li>
+    <li>{{T "whatsapp.admin.setup_phone"}}</li>
+    <li>{{T "whatsapp.admin.setup_test"}}</li>
+  </ol>
+  <p class="muted">{{T "whatsapp.admin.setup_restore"}}</p>
+</section>
+<script src="/static/js/whatsapp-settings.js" defer></script>
 {{end}}
 
 {{define "settings_updates"}}

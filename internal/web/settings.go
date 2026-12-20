@@ -311,6 +311,8 @@ func (s *Server) settingsData(r *http.Request, data map[string]any) {
 
 	case "telegram":
 		s.telegramSettingsData(r, data, st)
+	case "whatsapp":
+		data["WhatsAppStatus"] = s.whatsapp.Status()
 
 	case "genres":
 		groups, err := st.GenreCatalogue(ctx, true)

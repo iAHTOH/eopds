@@ -242,6 +242,8 @@ type Store interface {
 	DMDueNotifications(ctx context.Context, limit int) ([]DMDueNotification, error)
 	DMDueTelegramNotifications(ctx context.Context, limit int) ([]DMDueNotification, error)
 	DMAddTelegramNotification(ctx context.Context, userID, convID int64, delay time.Duration) error
+	DMAddWhatsAppNotification(ctx context.Context, userID, convID int64, delay time.Duration) error
+	DMDueWhatsAppNotifications(ctx context.Context, bot string, limit int) ([]DMDueNotification, error)
 	// DMMarkNotificationSent — закрыть запись очереди (errorText — итог).
 	DMMarkNotificationSent(ctx context.Context, id int64, errorText string) error
 
@@ -251,6 +253,9 @@ type Store interface {
 	SetTelegramSubscriptions(ctx context.Context, userID int64, dm, newBooks bool) error
 	TelegramDigestRecipients(ctx context.Context, cutoff int64) ([]TelegramDigestRecipient, error)
 	MarkTelegramDigest(ctx context.Context, recipient TelegramDigestRecipient, nowMS int64) error
+	SetWhatsAppSubscriptions(ctx context.Context, userID int64, bot string, dm, newBooks bool) error
+	WhatsAppDigestRecipients(ctx context.Context, bot string, cutoff int64) ([]WhatsAppDigestRecipient, error)
+	MarkWhatsAppDigest(ctx context.Context, recipient WhatsAppDigestRecipient, nowMS int64) error
 	// GetSubscriptions — включённые подписки пользователя.
 	GetSubscriptions(ctx context.Context, userID int64) (map[string]bool, error)
 	// SubscriptionRecipients — получатели сводки по подписке kind.
@@ -344,6 +349,11 @@ type Store interface {
 	ClaimTelegramLink(ctx context.Context, telegramID int64, hash string) error
 	UnlinkTelegram(ctx context.Context, userID int64) error
 	TelegramUser(ctx context.Context, telegramID int64) (*User, error)
+	WhatsAppLink(ctx context.Context, userID int64) (string, error)
+	SaveWhatsAppLink(ctx context.Context, userID int64, bot, hash string, expires time.Time) error
+	ClaimWhatsAppLink(ctx context.Context, bot, chat, sender, alt, hash string) error
+	WhatsAppUser(ctx context.Context, bot, sender, alt string) (*User, error)
+	UnlinkWhatsApp(ctx context.Context, userID int64) error
 
 	// Ping проверяет соединение с БД.
 	Ping(ctx context.Context) error

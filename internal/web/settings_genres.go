@@ -52,6 +52,7 @@ func (s *Server) handleSaveGenre(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleSaveBookGenres(w http.ResponseWriter, r *http.Request) {
+	jsonResponse := r.Header.Get("Accept") == "application/json"
 	st := s.getStore()
 	if st == nil || r.ParseForm() != nil {
 		http.Error(w, "bad form", http.StatusBadRequest)
@@ -78,9 +79,33 @@ func (s *Server) handleSaveBookGenres(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.log.Warn("library: save book genres", "book", bookID, "err", err)
+		if jsonResponse {
+			http.Error(w, "could not save genres", http.StatusInternalServerError)
+			return
+		}
 		s.flash(w, r, "book", "err", "genres.error")
-	} else {
-		s.flash(w, r, "book", "ok", "genres.saved")
+		s.redirect(w, r, "/library/book/"+strconv.FormatInt(bookID, 10)+"?edit_genres=1#genres")
+		return
 	}
-	s.redirect(w, r, "/library/book/"+strconv.FormatInt(bookID, 10)+"#genres")
+	if jsonResponse {
+		book, err := st.GetBook(r.Context(), bookID)
+		if err != nil {
+			s.log.Warn("library: read saved genres", "book", bookID, "err", err)
+			http.Error(w, "could not read genres", http.StatusInternalServerError)
+			return
+		}
+		type genreLabel struct {
+			ID   string `json:"id"`
+			Name string `json:"name"`
+		}
+		lang := resolveLangFor(r, currentUser(r))
+		genres := make([]genreLabel, 0, len(book.Genres))
+		for _, g := range book.Genres {
+			genres = append(genres, genreLabel{ID: strconv.FormatInt(g.ID, 10), Name: g.Name(lang)})
+		}
+		writeJSON(w, http.StatusOK, genres)
+		return
+	}
+	s.flash(w, r, "book", "ok", "genres.saved")
+	s.redirect(w, r, "/library/book/"+strconv.FormatInt(bookID, 10))
 }

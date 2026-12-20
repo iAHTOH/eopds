@@ -1,6 +1,7 @@
 package web
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -22,7 +23,7 @@ func TestModeratorBookGenreEditor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	request := func(userID int64, method, path string, form url.Values) (int, string) {
+	request := func(userID int64, method, path string, form url.Values, accept ...string) (int, string) {
 		t.Helper()
 		session, err := newSessionID()
 		if err != nil {
@@ -32,7 +33,11 @@ func TestModeratorBookGenreEditor(t *testing.T) {
 			t.Fatal(err)
 		}
 		const csrf = "genre-test-csrf"
-		w := doWithCookies(t, srv, method, path, form, map[string]string{csrfHeaderName: csrf},
+		headers := map[string]string{csrfHeaderName: csrf}
+		if len(accept) > 0 {
+			headers["Accept"] = accept[0]
+		}
+		w := doWithCookies(t, srv, method, path, form, headers,
 			&http.Cookie{Name: sessionCookie, Value: session},
 			&http.Cookie{Name: csrfCookieName, Value: csrfCookieValue(csrf, userID)})
 		return w.Code, w.Body.String()
@@ -53,8 +58,10 @@ func TestModeratorBookGenreEditor(t *testing.T) {
 	}
 	path := "/library/book/" + strconv.FormatInt(book.BookID, 10)
 	_, card := request(mod, http.MethodGet, path, nil)
-	if !strings.Contains(card, `edit_genres=1#genres`) {
-		t.Fatal("moderator cannot open the genre editor from the card")
+	for _, want := range []string{`edit_genres=1#genres`, `<dialog class="book-genre-dialog"`, `/static/js/book-genres.js`, `name="genre" multiple`, "Editor&#39;s genre"} {
+		if !strings.Contains(card, want) {
+			t.Fatalf("book page is missing %q", want)
+		}
 	}
 	_, editor := request(mod, http.MethodGet, path+"?edit_genres=1", nil)
 	if !strings.Contains(editor, `name="genre" multiple`) || !strings.Contains(editor, "Editor&#39;s genre") {
@@ -82,6 +89,18 @@ func TestModeratorBookGenreEditor(t *testing.T) {
 	}
 	if status, _ := request(mod, http.MethodPost, path+"/genres", form); status != http.StatusSeeOther {
 		t.Fatalf("moderator write: %d", status)
+	}
+	if status, _ := request(reader, http.MethodPost, path+"/genres", form, "application/json"); status != http.StatusForbidden {
+		t.Fatalf("reader JSON write: %d", status)
+	}
+	status, body := request(mod, http.MethodPost, path+"/genres", url.Values{}, "application/json")
+	var labels []struct{ ID, Name string }
+	if err := json.Unmarshal([]byte(body), &labels); status != http.StatusOK || err != nil || len(labels) != 1 || labels[0].ID == "" || labels[0].Name != "Unknown" {
+		t.Fatalf("empty selection did not return the fallback genre: %d %q, %v", status, body, err)
+	}
+	status, body = request(mod, http.MethodPost, path+"/genres", form, "application/json")
+	if err := json.Unmarshal([]byte(body), &labels); status != http.StatusOK || err != nil || len(labels) != 2 || labels[1].Name != "Editor's genre" {
+		t.Fatalf("genre save did not return updated labels: %d %q, %v", status, body, err)
 	}
 	input.Genres = []string{"sf_social"}
 	if _, err := st.ImportBook(ctx, input); err != nil {

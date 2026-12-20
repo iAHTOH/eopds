@@ -8,7 +8,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/iAHTOH/eopds/internal/comms/telegram"
 	"github.com/iAHTOH/eopds/internal/store"
@@ -185,7 +184,7 @@ func (s *Server) handleTelegramUpdate(ctx context.Context, api telegramAPI, upda
 		if chat.Type != "private" || sender.ID <= 0 || strings.TrimSpace(msg.Text) == "" {
 			return nil
 		}
-		command, argument = telegramCommand(msg.Text)
+		command, argument = chatCommand(msg.Text)
 	default:
 		return nil
 	}
@@ -221,16 +220,6 @@ func (s *Server) handleTelegramUpdate(ctx context.Context, api telegramAPI, upda
 	return s.searchTelegramBooks(ctx, api, st, chat.ID, command, argument, tr)
 }
 
-func telegramCommand(text string) (string, string) {
-	text = strings.TrimSpace(text)
-	if !strings.HasPrefix(text, "/") {
-		return "", text
-	}
-	fields := strings.Fields(text)
-	command, _, _ := strings.Cut(strings.ToLower(fields[0]), "@")
-	return command, strings.Join(fields[1:], " ")
-}
-
 func (s *Server) claimTelegramLink(ctx context.Context, api telegramAPI, st store.Store, chatID, telegramID int64, code string, tr func(string) string) error {
 	message := "telegram.link_invalid"
 	if len(code) == 43 { // 32 случайных байта в base64url
@@ -246,14 +235,8 @@ func (s *Server) claimTelegramLink(ctx context.Context, api telegramAPI, st stor
 }
 
 func (s *Server) searchTelegramBooks(ctx context.Context, api telegramAPI, st store.Store, chatID int64, command, query string, tr func(string) string) error {
-	by := "title"
-	switch command {
-	case "", "/search":
-	case "/author":
-		by = "author"
-	case "/series":
-		by = "series"
-	default:
+	by := chatSearchField(command)
+	if by == "" {
 		return api.SendMessage(ctx, chatID, tr("telegram.help"), nil)
 	}
 	if length := len([]rune(query)); length < 2 || length > 120 {
@@ -270,51 +253,19 @@ func (s *Server) searchTelegramBooks(ctx context.Context, api telegramAPI, st st
 
 	buttons := make([]telegram.Button, 0, len(books))
 	for _, book := range books {
-		title := bookTitle(book)
-		if len(book.Authors) != 0 {
-			title += " — " + book.Authors[0].Name
-		}
 		buttons = append(buttons, telegram.Button{
-			Text: trimText(title, 64), Data: "book:" + strconv.FormatInt(book.ID, 10),
+			Text: trimText(chatBookLabel(book), 64), Data: "book:" + strconv.FormatInt(book.ID, 10),
 		})
 	}
 	return api.SendMessage(ctx, chatID, tr("telegram.choose_book"), buttons)
 }
 
 func (s *Server) sendTelegramBook(ctx context.Context, api telegramAPI, st store.Store, u *store.User, chatID, bookID int64, tr func(string) string) error {
-	book, err := st.GetBook(ctx, bookID)
-	if err != nil {
-		return api.SendMessage(ctx, chatID, tr("telegram.file_unavailable"), nil)
-	}
-	if !mayDownloadBook(u, book) {
-		return api.SendMessage(ctx, chatID, tr("lib.restricted_denied"), nil)
-	}
-	src, err := st.BookFile(ctx, bookID)
-	if err != nil {
-		return api.SendMessage(ctx, chatID, tr("telegram.file_unavailable"), nil)
-	}
-	defer src.Reader.Close()
-
-	name := strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) || r == '/' || r == '\\' {
-			return '_'
-		}
-		return r
-	}, trimText(bookTitle(book), 120)+"."+book.Format)
-	if err := api.SendDocument(ctx, chatID, name, src.Reader, src.Size); err != nil {
-		if errors.Is(err, telegram.ErrDocumentTooLarge) {
-			text := tr("telegram.too_large")
-			if base := s.mailPublicURL(ctx, st); base != "" {
-				text += "\n" + base + "/library/book/" + strconv.FormatInt(bookID, 10)
-			}
-			return api.SendMessage(ctx, chatID, text, nil)
-		}
-		s.log.Warn("telegram: send book", "book", bookID, "err", err)
-		return api.SendMessage(ctx, chatID, tr("telegram.file_unavailable"), nil)
-	}
-	if err := st.AddToShelf(ctx, u.ID, bookID); err != nil {
-		s.log.Warn("telegram: add to shelf", "book", bookID, "err", err)
-	}
-	s.recordDownload(context.WithValue(ctx, userCtxKey, u), book, book.Format)
-	return nil
+	return s.sendChatBook(ctx, st, u, bookID, tr, chatBookDelivery{
+		channel: "telegram", tooLarge: telegram.ErrDocumentTooLarge, oversizeKey: "telegram.too_large",
+		message: func(ctx context.Context, text string) error { return api.SendMessage(ctx, chatID, text, nil) },
+		document: func(ctx context.Context, name, _ string, file io.Reader, size int64) error {
+			return api.SendDocument(ctx, chatID, name, file, size)
+		},
+	})
 }

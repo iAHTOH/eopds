@@ -471,14 +471,13 @@ func (s *Server) handleLibraryBook(w http.ResponseWriter, r *http.Request) {
 	data := s.libData(r, "books")
 	data["Book"] = book
 	u := currentUser(r)
-	canEditGenres := u != nil && rank(u.Role, u.IsRoot) >= 2 && !u.MustChangePassword
-	data["CanEditGenres"] = canEditGenres
-	if canEditGenres && r.URL.Query().Get("edit_genres") == "1" {
+	if u != nil && rank(u.Role, u.IsRoot) >= 2 && !u.MustChangePassword {
 		groups, err := st.GenreCatalogue(r.Context(), true)
 		if err != nil {
 			s.log.Warn("library: load genre editor", "err", err)
 		} else {
 			data["GenreGroups"] = groups
+			data["GenreEditorStandalone"] = r.URL.Query().Get("edit_genres") == "1"
 			selected := make(map[int64]bool, len(book.Genres))
 			for _, g := range book.Genres {
 				selected[g.ID] = true

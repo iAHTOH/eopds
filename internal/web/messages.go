@@ -224,6 +224,9 @@ func (s *Server) handleMessageSend(w http.ResponseWriter, r *http.Request) {
 		if err := st.DMAddTelegramNotification(r.Context(), conv.PeerID, convID, dmNotifyDelay); err != nil {
 			s.log.Warn("messages: Telegram notification plan", "err", err)
 		}
+		if err := st.DMAddWhatsAppNotification(r.Context(), conv.PeerID, convID, dmNotifyDelay); err != nil {
+			s.log.Warn("messages: WhatsApp notification plan", "err", err)
+		}
 	}
 	s.redirect(w, r, back)
 }

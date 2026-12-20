@@ -35,7 +35,7 @@ RUN apk add --no-cache ca-certificates tzdata \
     && chown -R eopds:eopds /config /books
 
 COPY --from=build /out/eopds /usr/local/bin/eopds
-COPY LICENSE NOTICE docs/third-party/fb2fix.LICENSE /usr/share/licenses/eopds/
+COPY LICENSE NOTICE docs/third-party/*.LICENSE /usr/share/licenses/eopds/
 
 ENV EOPDS_CONFIG_DIR=/config \
     EOPDS_ROOT_LIB=/books \

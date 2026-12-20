@@ -568,31 +568,44 @@ type DMDueNotification struct {
 	Preview        string // превью последнего сообщения
 	Lang           string // язык письма (pref_lang; "" — по умолчанию)
 	TelegramID     int64
+	WhatsAppChat   string
 }
 
 // DMDueNotifications возвращает готовые к отправке письма о ЛС.
 // Диалоги с отключёнными письмами и скрытые получателем пропускаются.
 func (s *DBStore) DMDueNotifications(ctx context.Context, limit int) ([]DMDueNotification, error) {
-	return s.dmDueNotifications(ctx, limit, false)
+	return s.dmDueNotifications(ctx, limit, "email", "")
 }
 
 func (s *DBStore) DMDueTelegramNotifications(ctx context.Context, limit int) ([]DMDueNotification, error) {
-	return s.dmDueNotifications(ctx, limit, true)
+	return s.dmDueNotifications(ctx, limit, "telegram", "")
 }
 
-func (s *DBStore) dmDueNotifications(ctx context.Context, limit int, telegram bool) ([]DMDueNotification, error) {
+func (s *DBStore) DMDueWhatsAppNotifications(ctx context.Context, bot string, limit int) ([]DMDueNotification, error) {
+	return s.dmDueNotifications(ctx, limit, "whatsapp", bot)
+}
+
+func (s *DBStore) dmDueNotifications(ctx context.Context, limit int, channel, bot string) ([]DMDueNotification, error) {
 	if limit <= 0 {
 		limit = 50
 	}
 	// Параметры в запрос подставляются только из констант/чисел (noArgQuery):
 	// у драйвера SQLite позиционные «?» в склеенных JOIN-подзапросах иногда
 	// связываются не по порядку, из-за чего выборка молча пустеет.
-	chatID, telegramJoin, channel := "0", "", "n.channel = 'email'"
-	if telegram {
-		chatID = "t.telegram_id"
-		telegramJoin = ` JOIN telegram_accounts t ON t.user_id = n.user_id AND t.telegram_id IS NOT NULL
+	telegramID, whatsappID, join, condition := "0", "''", "", "n.channel = 'email'"
+	var args []any
+	switch channel {
+	case "telegram":
+		telegramID = "t.telegram_id"
+		join = ` JOIN telegram_accounts t ON t.user_id = n.user_id AND t.telegram_id IS NOT NULL
 			JOIN user_subscriptions su ON su.user_id = n.user_id AND su.kind = 'telegram_dm' `
-		channel = "n.channel = 'telegram' AND u.is_active AND NOT u.must_change_password"
+		condition = "n.channel = 'telegram' AND u.is_active AND NOT u.must_change_password"
+	case "whatsapp":
+		whatsappID = "w.chat_id"
+		join = ` JOIN whatsapp_accounts w ON w.user_id = n.user_id AND w.chat_id IS NOT NULL
+			JOIN user_subscriptions su ON su.user_id = n.user_id AND su.kind = 'whatsapp_dm' `
+		condition = "n.channel = 'whatsapp' AND u.is_active AND NOT u.must_change_password AND w.bot_number = " + s.ph(1)
+		args = append(args, bot)
 	}
 	q := "SELECT n.id, n.user_id, n.conversation_id, COALESCE(u.email, ''), " +
 		"COALESCE(NULLIF(u.display_name, ''), u.username, ''), u.pref_lang, " +
@@ -601,13 +614,13 @@ func (s *DBStore) dmDueNotifications(ctx context.Context, limit int, telegram bo
 		"  AND m.deleted_at IS NULL AND m.sender_id <> n.user_id AND " +
 		"  " + s.dmMSExpr("m.created_at") + " > COALESCE(" + s.dmMSExpr("p.last_read_at") + ", 0)), " +
 		"COALESCE((SELECT m.body FROM dm_messages m WHERE m.conversation_id = n.conversation_id " +
-		"  AND m.deleted_at IS NULL ORDER BY m.id DESC LIMIT 1), ''), " + chatID + " " +
+		"  AND m.deleted_at IS NULL ORDER BY m.id DESC LIMIT 1), ''), " + telegramID + ", " + whatsappID + " " +
 		"FROM dm_notifications n " +
 		"JOIN dm_participants p ON p.conversation_id = n.conversation_id AND p.user_id = n.user_id " +
 		"LEFT JOIN users u ON u.id = n.user_id " +
 		"LEFT JOIN dm_participants p2 ON p2.conversation_id = n.conversation_id AND p2.user_id <> n.user_id " +
 		"LEFT JOIN users pu ON pu.id = p2.user_id " +
-		telegramJoin + "WHERE " + channel + " AND n.sent_at IS NULL AND " + s.dmMSExpr("n.due_at") + " <= " + s.dmMSExpr(s.dmNowExpr()) +
+		join + "WHERE " + condition + " AND n.sent_at IS NULL AND " + s.dmMSExpr("n.due_at") + " <= " + s.dmMSExpr(s.dmNowExpr()) +
 		" AND p.mute_email = " + s.boolFalse() + " AND p.hidden_at IS NULL " +
 		// Письмо нужно только при непрочитанном: Count — число чужих сообщений
 		// после отметки прочтения. Прочитанное не отправляем (и запись в
@@ -616,7 +629,7 @@ func (s *DBStore) dmDueNotifications(ctx context.Context, limit int, telegram bo
 		"  AND m2.deleted_at IS NULL AND m2.sender_id <> n.user_id AND " +
 		"  " + s.dmMSExpr("m2.created_at") + " > COALESCE(" + s.dmMSExpr("p.last_read_at") + ", 0)) " +
 		"ORDER BY n.due_at LIMIT " + strconv.Itoa(limit)
-	rows, err := s.db.QueryContext(ctx, q)
+	rows, err := s.db.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, fmt.Errorf("store: dm due notifications: %w", err)
 	}
@@ -626,7 +639,7 @@ func (s *DBStore) dmDueNotifications(ctx context.Context, limit int, telegram bo
 	for rows.Next() {
 		var n DMDueNotification
 		if err := rows.Scan(&n.ID, &n.UserID, &n.ConversationID, &n.Email,
-			&n.UserName, &n.Lang, &n.PeerName, &n.Count, &n.Preview, &n.TelegramID); err != nil {
+			&n.UserName, &n.Lang, &n.PeerName, &n.Count, &n.Preview, &n.TelegramID, &n.WhatsAppChat); err != nil {
 			return nil, fmt.Errorf("store: scan dm notification: %w", err)
 		}
 		n.Preview = trimRunes(n.Preview, DMPreviewLen)

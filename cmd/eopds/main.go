@@ -133,6 +133,8 @@ func serve() error {
 	}
 	stopTelegram := srv.StartTelegram(ctxUpdate)
 	defer stopTelegram()
+	stopWhatsApp := srv.StartWhatsApp(ctxUpdate)
+	defer stopWhatsApp()
 	// При установке через веб-интерфейс БД появится уже после старта сервера.
 	stopMaintenance := srv.StartMaintenance(ctxUpdate)
 	defer stopMaintenance()

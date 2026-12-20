@@ -8,3 +8,7 @@ Inspired by the ideas of OPDS catalogs.
 The FictionBook genre catalogue in migration 0008 adapts genrestransfer.xml
 from Gremlin2/Fb2Fix, revision 17f5425a9b94ec13414efe9ea2e57ff27f16476f.
 It is distributed under Apache License 2.0 (docs/third-party/fb2fix.LICENSE).
+
+WhatsApp connectivity uses whatsmeow by Tulir Asokan under MPL 2.0
+(docs/third-party/whatsmeow.LICENSE). QR codes use go-qrcode by Tom Harwood
+under the MIT license (docs/third-party/go-qrcode.LICENSE).

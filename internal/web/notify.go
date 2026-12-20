@@ -44,6 +44,7 @@ func (s *Server) subscriptionsRun(ctx context.Context, st store.Store) int {
 	n := s.sendDMNotifications(ctx, st)
 	n += s.sendNewBooksDigest(ctx, st)
 	n += s.sendTelegramNotifications(ctx, st)
+	n += s.sendWhatsAppNotifications(ctx, st)
 	return n
 }
 

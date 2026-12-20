@@ -96,7 +96,7 @@ func TestApplySQLite(t *testing.T) {
 		// Миграция 2: брендирование сайта.
 		"branding",
 		// Миграция 7: привязки Telegram.
-		"telegram_accounts", "genre_groups", "genre_aliases", "legacy_book_genres",
+		"telegram_accounts", "genre_groups", "genre_aliases", "legacy_book_genres", "whatsapp_accounts", "whatsapp_addresses",
 	} {
 		ok, err := tableExists(ctx, db, DialectSQLite, tbl)
 		if err != nil {
@@ -112,8 +112,8 @@ func TestApplySQLite(t *testing.T) {
 	if err != nil {
 		t.Fatalf("current version: %v", err)
 	}
-	if v != 9 {
-		t.Errorf("schema_version = %d, want 9", v)
+	if v != 10 {
+		t.Errorf("schema_version = %d, want 10", v)
 	}
 
 	// Колонка подтверждения адреса появилась в миграции 9.

@@ -55,6 +55,19 @@ CSRF-токен из формы через `_csrf` или `X-CSRF-Token`.
 Все маршруты Telegram требуют входа и CSRF-токена, в том числе при HTTP Basic.
 Ссылка действует 10 минут. [Настройка бота](telegram.md)
 
+## WhatsApp
+
+| Метод и путь | Назначение |
+| --- | --- |
+| `POST /settings/whatsapp` | Администратор, подключить (`action=pair`) или отключить (`action=logout`) WhatsApp |
+| `GET /settings/whatsapp/status`, `GET /settings/whatsapp/qr` | Администратор, состояние устройства и QR-код подключения |
+| `POST /settings/profile/whatsapp/link` | Выдать одноразовую ссылку для привязки WhatsApp |
+| `POST /settings/profile/whatsapp/unlink` | Отвязать WhatsApp и отключить подписки |
+| `POST /settings/profile/whatsapp/notifications` | Сохранить выбор уведомлений для привязанного аккаунта |
+
+Изменяющие маршруты требуют входа и CSRF-токена, в том числе при HTTP Basic.
+[Настройка бота WhatsApp](whatsapp.md)
+
 ## Другие разделы
 
 - [OPDS и поиск из читалки](opds.md)
