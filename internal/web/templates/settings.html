@@ -8,6 +8,8 @@
     {{template "settings_scan" .}}
     {{else if eq .Sec "mail"}}
     {{template "settings_mail" .}}
+    {{else if eq .Sec "telegram"}}
+    {{template "settings_telegram" .}}
     {{else if eq .Sec "general"}}
     {{template "settings_general" .}}
     {{else if eq .Sec "updates"}}
@@ -850,6 +852,41 @@
 </form>
 </section>
 {{template "pw_toggle_script"}}
+{{end}}
+
+{{define "settings_telegram"}}
+<header class="card-head">
+  <h1>{{T "settings.nav_telegram"}}</h1>
+  <p class="muted">{{T "telegram.admin.subtitle"}}</p>
+</header>
+
+{{if .TelegramNotice}}<div class="alert alert-ok" role="status">{{T .TelegramNotice}}</div>{{end}}
+{{if .TelegramError}}<div class="alert" role="alert">{{T .TelegramError}}</div>{{end}}
+
+<p>
+  {{if .TelegramUsername}}{{T "telegram.admin.connected"}} <a href="https://t.me/{{.TelegramUsername}}">@{{.TelegramUsername}}</a>
+  {{else if .TelegramTokenSet}}{{T "telegram.admin.pending"}}
+  {{else}}{{T "telegram.admin.disabled"}}{{end}}
+</p>
+
+{{if .TelegramManagedByEnv}}
+<p class="muted">{{T "telegram.admin.env"}}</p>
+{{else}}
+<section class="form-section">
+  <form method="post" action="/settings/telegram" autocomplete="off">
+    {{csrfField}}
+    <label class="row"><span>{{T "telegram.admin.token"}}</span>
+      <input type="password" name="token" autocomplete="new-password" spellcheck="false" maxlength="256" required></label>
+    <p class="muted small">{{T "telegram.admin.get_token"}} <a href="https://t.me/BotFather">@BotFather</a></p>
+    <div class="form-actions">
+      <button type="submit" class="btn btn-accent">{{T "settings.save"}}</button>
+      {{if .TelegramTokenSet}}
+      <button type="submit" class="btn" name="disable" value="1" formnovalidate>{{T "telegram.admin.disable"}}</button>
+      {{end}}
+    </div>
+  </form>
+</section>
+{{end}}
 {{end}}
 
 {{define "settings_updates"}}

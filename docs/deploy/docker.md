@@ -42,10 +42,11 @@ docker run -d --name eopds -p 8080:8080 \
 
 ## Бот Telegram
 
-Задайте `EOPDS_TELEGRAM_BOT_TOKEN` в `.env` и выполните
-`docker compose up -d eopds`. Для установки через `docker run` передайте
-переменную из окружения с помощью `--env EOPDS_TELEGRAM_BOT_TOKEN` при
-создании контейнера. [Настройка и проверка бота](../go/telegram.md)
+Введите токен в меню «Настройки → Telegram». Если вы управляете токеном
+через конфигурацию развёртывания, задайте `EOPDS_TELEGRAM_BOT_TOKEN` в `.env`
+и выполните `docker compose up -d eopds`. При запуске через `docker run`
+передайте переменную с помощью `--env EOPDS_TELEGRAM_BOT_TOKEN`.
+[Настройка и проверка бота](../go/telegram.md)
 
 ## Доступ и обновление
 

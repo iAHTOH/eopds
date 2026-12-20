@@ -309,6 +309,9 @@ func (s *Server) settingsData(r *http.Request, data map[string]any) {
 	case "mail":
 		s.mailData(r, data, st)
 
+	case "telegram":
+		s.telegramSettingsData(r, data, st)
+
 	case "log":
 		// Журнал: уровень и построчный лог запросов, применяются на лету.
 		s.logData(r, data)

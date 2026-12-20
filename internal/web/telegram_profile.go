@@ -9,9 +9,8 @@ import (
 	"github.com/iAHTOH/eopds/internal/store"
 )
 
-// Привязка даёт доступ к аккаунту вне сайта, поэтому токен формы нужен
-// даже при HTTP Basic. Обычные настройки профиля используют requireAuth.
-func (s *Server) requireTelegramProfile(next http.HandlerFunc) http.HandlerFunc {
+// Для изменения привязки и токена бота CSRF проверяется и при HTTP Basic.
+func (s *Server) requireTelegramAuth(next http.HandlerFunc) http.HandlerFunc {
 	return s.requireAuth(func(w http.ResponseWriter, r *http.Request) {
 		if hasBasicAuth(r) && !s.checkCSRF(r) {
 			s.csrfFailed(w, r)
@@ -22,7 +21,7 @@ func (s *Server) requireTelegramProfile(next http.HandlerFunc) http.HandlerFunc 
 }
 
 func (s *Server) telegramProfileData(r *http.Request, u *store.User, data map[string]any) {
-	if s.telegram == nil || u.MustChangePassword {
+	if u.MustChangePassword {
 		return
 	}
 	st := s.getStore()
@@ -34,15 +33,16 @@ func (s *Server) telegramProfileData(r *http.Request, u *store.User, data map[st
 		s.log.Warn("telegram: profile", "err", err)
 		return
 	}
-	data["TelegramEnabled"] = true
+	configured, name := s.telegramStatus()
+	data["TelegramEnabled"] = configured || err == nil
 	data["TelegramLinked"] = err == nil
-	data["TelegramUsername"] = s.botUsername()
+	data["TelegramUsername"] = name
 }
 
 func (s *Server) handleTelegramLink(w http.ResponseWriter, r *http.Request) {
 	u, st := currentUser(r), s.getStore()
-	name := s.botUsername()
-	if u == nil || st == nil || s.telegram == nil || name == "" {
+	_, name := s.telegramStatus()
+	if u == nil || st == nil || name == "" {
 		s.flash(w, r, "profile", "err", "telegram.unavailable")
 		s.redirect(w, r, "/settings/profile#telegram")
 		return

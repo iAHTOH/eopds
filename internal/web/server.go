@@ -57,9 +57,12 @@ type Server struct {
 	pages map[string]*template.Template
 	i18n  *i18n.Bundle
 
-	telegram         telegramAPI
-	telegramUsername string // защищено mu
-	stopTelegram     func() // защищено mu
+	newTelegramClient  func(string) telegramAPI
+	telegramConfigured bool   // защищено mu
+	telegramUsername   string // защищено mu
+	telegramMu         sync.Mutex
+	telegramCtx        context.Context // защищено telegramMu
+	stopTelegram       func()          // защищено telegramMu
 
 	scan  *scanState  // состояние единственного фонового сканирования
 	clear *clearState // состояние фоновой очистки библиотеки
@@ -104,9 +107,7 @@ func New(cfg config.Config, log *slog.Logger) (*Server, error) {
 		resetByEmail: newRateLimiter(resetPerEmailLimit, resetPerEmailWindow),
 		resetByIP:    newRateLimiter(resetPerIPLimit, resetPerIPWindow)}
 	s.mail = newMailService(s)
-	if cfg.TelegramBotToken != "" {
-		s.telegram = telegram.New(cfg.TelegramBotToken)
-	}
+	s.newTelegramClient = func(token string) telegramAPI { return telegram.New(token) }
 	// Самообновление: апдейтер создаётся сразу (статус нужен разделу
 	// «Обновления»), фоновая проверка стартует из main через StartUpdater.
 	s.initUpdater()
@@ -262,6 +263,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /settings/mail/verify", s.requireAuth(s.requireRole("admin", s.handleVerifyMail)))
 	mux.HandleFunc("POST /settings/mail/test", s.requireAuth(s.requireRole("admin", s.handleTestMail)))
 	mux.HandleFunc("POST /settings/mail/clear", s.requireAuth(s.requireRole("admin", s.handleClearMailLog)))
+	mux.HandleFunc("POST /settings/telegram", s.requireTelegramAuth(s.requireRole("admin", s.handleSaveTelegram)))
 	// Брендирование сайта (Настройки → Общие): только admin.
 	mux.HandleFunc("POST /settings/general", s.requireAuth(s.requireRole("admin", s.handleBrandingAbout)))
 	mux.HandleFunc("POST /settings/log", s.requireAuth(s.requireRole("admin", s.handleSaveLogSettings)))
@@ -289,8 +291,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /settings/profile/password", s.requireAuth(s.handlePasswordChange))
 	mux.HandleFunc("POST /settings/profile/avatar", s.requireAuth(s.handleAvatarUpload))
 	mux.HandleFunc("POST /settings/profile/logout-others", s.requireAuth(s.handleLogoutOthers))
-	mux.HandleFunc("POST /settings/profile/telegram/link", s.requireTelegramProfile(s.handleTelegramLink))
-	mux.HandleFunc("POST /settings/profile/telegram/unlink", s.requireTelegramProfile(s.handleTelegramUnlink))
+	mux.HandleFunc("POST /settings/profile/telegram/link", s.requireTelegramAuth(s.handleTelegramLink))
+	mux.HandleFunc("POST /settings/profile/telegram/unlink", s.requireTelegramAuth(s.handleTelegramUnlink))
 	mux.HandleFunc("POST /settings/profile/verify", s.requireAuth(s.handleResendVerification))
 	// Подтверждение адреса 6-значным кодом из письма (вводится в профиле).
 	mux.HandleFunc("POST /settings/profile/verify/code", s.requireAuth(s.handleVerifyCode))
@@ -620,8 +622,13 @@ func (s *Server) handleSection(nav string) http.HandlerFunc {
 		data["Nav"] = nav
 		if nav == "settings" {
 			s.settingsData(r, data)
-			if data["Sec"] == "updates" {
+			switch data["Sec"] {
+			case "updates":
 				w.Header().Set("Cache-Control", "no-store")
+			case "telegram":
+				w.Header().Set("Cache-Control", "no-store")
+				data["TelegramNotice"] = takeFlash(w, r, "telegram", "ok")
+				data["TelegramError"] = takeFlash(w, r, "telegram", "err")
 			}
 		}
 		s.render(w, r, nav, data)

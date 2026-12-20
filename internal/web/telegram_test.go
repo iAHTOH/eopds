@@ -18,18 +18,24 @@ import (
 )
 
 type telegramRecorder struct {
-	polling chan struct{}
-	text    string
-	buttons []telegram.Button
-	chats   []int64
-	files   []string
-	bodies  []string
+	polling     chan struct{}
+	stopped     chan struct{}
+	name        string
+	usernameErr error
+	text        string
+	buttons     []telegram.Button
+	chats       []int64
+	files       []string
+	bodies      []string
 }
 
-func (r *telegramRecorder) Username(context.Context) (string, error) { return "eopds_test_bot", nil }
+func (r *telegramRecorder) Username(context.Context) (string, error) { return r.name, r.usernameErr }
 func (r *telegramRecorder) Updates(ctx context.Context, _ int64) ([]telegram.Update, error) {
 	close(r.polling)
 	<-ctx.Done()
+	if r.stopped != nil {
+		close(r.stopped)
+	}
 	return nil, ctx.Err()
 }
 func (r *telegramRecorder) AnswerCallback(context.Context, string) error { return nil }
@@ -51,8 +57,9 @@ func (r *telegramRecorder) SendDocument(_ context.Context, chatID int64, name st
 func TestTelegramLinkSearchAndReceiveBook(t *testing.T) {
 	srv, st := newTestServer(t)
 	ctx := t.Context()
-	api := &telegramRecorder{polling: make(chan struct{})}
-	srv.telegram = api
+	api := &telegramRecorder{polling: make(chan struct{}), name: "eopds_test_bot"}
+	srv.cfg.TelegramBotToken = "100:fixture"
+	srv.newTelegramClient = func(string) telegramAPI { return api }
 	stop := srv.StartTelegram(ctx)
 	t.Cleanup(stop)
 	select {
@@ -118,7 +125,7 @@ func TestTelegramLinkSearchAndReceiveBook(t *testing.T) {
 	message := func(chat telegram.Chat, from telegram.User, text string) {
 		t.Helper()
 		update := telegram.Update{Message: &telegram.Message{From: &from, Chat: chat, Text: text}}
-		if err := srv.handleTelegramUpdate(ctx, update); err != nil {
+		if err := srv.handleTelegramUpdate(ctx, api, update); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -163,7 +170,7 @@ func TestTelegramLinkSearchAndReceiveBook(t *testing.T) {
 			t.Fatalf("got %d book buttons, want 1", len(api.buttons))
 		}
 		callback := telegram.Callback{ID: "test-callback", From: sender, Message: &telegram.Message{Chat: private}, Data: api.buttons[0].Data}
-		if err := srv.handleTelegramUpdate(ctx, telegram.Update{Callback: &callback}); err != nil {
+		if err := srv.handleTelegramUpdate(ctx, api, telegram.Update{Callback: &callback}); err != nil {
 			t.Fatal(err)
 		}
 	}

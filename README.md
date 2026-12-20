@@ -28,7 +28,7 @@ See the [Docker guide](docs/deploy/docker.md) for SQLite, networking, and
 building from source. Add the `/opds` URL and your EOPDS credentials to
 your reading app. [OPDS guide](docs/go/opds.md)
 
-To enable the optional bot, set `EOPDS_TELEGRAM_BOT_TOKEN` for the server.
+To enable the bot, enter a BotFather token under **Settings → Telegram**.
 Users link their account under **Profile → Telegram**.
 [Telegram setup guide (Russian)](docs/go/telegram.md)
 
