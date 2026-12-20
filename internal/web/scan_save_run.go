@@ -9,13 +9,7 @@ import (
 	"github.com/iAHTOH/eopds/internal/store"
 )
 
-// saveScanInputsFromRun сохраняет каталоги и флаг INPX, присланные формой
-// запуска сканирования, и возвращает каталоги для этого запуска.
-//
-// Отдельной кнопки «Сохранить» на странице сканирования нет: настройки
-// применяются в момент нажатия «Запустить сканирование». Если форма не
-// прислала полей (например, старый клиент или прямой POST), используются
-// ранее сохранённые значения.
+// saveScanInputsFromRun сохраняет параметры перед запуском. При POST без полей использует сохранённые значения.
 func (s *Server) saveScanInputsFromRun(w http.ResponseWriter, r *http.Request, st store.Store) ([]string, error) {
 	ctx := r.Context()
 

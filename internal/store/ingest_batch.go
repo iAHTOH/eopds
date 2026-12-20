@@ -9,7 +9,6 @@ import (
 	meta "github.com/iAHTOH/eopds/internal/media/metadata"
 )
 
-// BatchResult — агрегированный итог пакетного импорта.
 type BatchResult struct {
 	Created             int64
 	Updated             int64
@@ -24,14 +23,11 @@ type BookImportFailure struct {
 	Err   error
 }
 
-// ingestCache — кэши справочников в пределах одной транзакции-пачки.
-// Позволяет не делать повторные SELECT для уже виденных авторов/серий/
-// каталогов (в коллекции тысячи повторов).
+// ingestCache хранит идентификаторы справочников внутри транзакции до её фиксации.
 type ingestCache struct {
 	authors  map[string]int64 // full_name -> id
 	series   map[string]int64 // title -> id
 	catalogs map[string]int64 // path -> id
-
 }
 
 func newIngestCache() *ingestCache {
@@ -42,25 +38,15 @@ func newIngestCache() *ingestCache {
 	}
 }
 
-// ImportBooks импортирует пачку книг в ОДНОЙ транзакции.
-//
-// Зачем: при первичном сканировании больших коллекций (тысячи книг) одна
-// транзакция на книгу даёт лишний round-trip на BEGIN/COMMIT. Здесь все книги
-// пачки пишутся одной транзакцией. PostgreSQL сначала пробует групповые
-// операции, а при ошибке повторяет пачку с SAVEPOINT на каждую книгу.
-//
-// Возвращает число созданных/обновлённых книг и книг с ошибками. Ошибка —
-// только при сбое самой транзакции (BEGIN/COMMIT) или отмене ctx; ошибки
-// отдельных книг учитываются в Errors и не прерывают пачку.
+// ImportBooks пишет пачку в одной транзакции. PostgreSQL сначала пробует групповой импорт.
+// При его сбое повторяет импорт с SAVEPOINT на книгу. Ошибки книг возвращаются в BatchResult.
 func (s *DBStore) ImportBooks(ctx context.Context, books []IngestBook) (BatchResult, error) {
 	var res BatchResult
 	if len(books) == 0 {
 		return res, nil
 	}
 
-	// Служебный пользователь «library» (владелец рейтинга из INPX) должен
-	// существовать ДО открытия транзакции: его создание — отдельный запрос,
-	// а внутри транзакции это привело бы к дедлоку на одном соединении.
+	// Создаём владельца рейтингов INPX до транзакции, чтобы не заблокировать SQLite с одним соединением.
 	needLibrary, hasRating := false, false
 	for _, b := range books {
 		if b.Missing&meta.MissingLibraryRating == 0 && !b.RestrictExistingOnly {

@@ -145,9 +145,7 @@ func TestRenderRejectsNonFB2(t *testing.T) {
 	}
 }
 
-// TestRenderXHTMLVoidElements — тело должно быть XHTML-совместимым (валидный
-// XML): void-элементы (<br/>, <img/>) самозакрываются, иначе EPUB отвергнет
-// content.xhtml. Заголовок из нескольких <p> даёт <br/>.
+// EPUB требует закрывать пустые теги XHTML, например <br/> и <img/>.
 func TestRenderXHTMLVoidElements(t *testing.T) {
 	res := renderBody(t, `<body><section><title><p>Строка 1</p><p>Строка 2</p></title><p>Текст</p></section></body>`, Options{})
 	if strings.Contains(res.HTML, "<br>") {

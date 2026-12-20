@@ -6,10 +6,6 @@ import (
 	"testing"
 )
 
-// TestUpdatesPageLayout проверяет разметку панели «Что нового» на странице
-// «Настройки → Обновления»: это обычная кнопка-переключатель (не <summary>,
-// из-за которого курсор вёл себя как поле ввода), кнопка связана с панелью
-// через aria-controls/aria-expanded, а панель — блоки версий .upd-notes-item.
 func TestUpdatesPageLayout(t *testing.T) {
 	h, err := templatesFS.ReadFile("templates/settings.html")
 	if err != nil {

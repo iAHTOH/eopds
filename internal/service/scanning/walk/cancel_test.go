@@ -12,8 +12,6 @@ import (
 	"github.com/iAHTOH/eopds/internal/platform/logx"
 )
 
-// TestRunStopsOnCancel — отмена контекста прекращает обход: Run возвращается
-// за разумное время, не перебирая весь корень.
 func TestRunStopsOnCancel(t *testing.T) {
 	root := t.TempDir()
 	// Много мелких файлов (не книг), чтобы обход был не мгновенным.

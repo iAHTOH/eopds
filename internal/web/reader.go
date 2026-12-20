@@ -18,7 +18,6 @@ var errTooLarge = errors.New("reader: source too large")
 // (включая тексты с base64-иллюстрациями).
 const maxReaderSource = 64 << 20
 
-// handleBookRead отдаёт страницу онлайн-читалки книги.
 func (s *Server) handleBookRead(w http.ResponseWriter, r *http.Request) {
 	st := s.getStore()
 	if st == nil {

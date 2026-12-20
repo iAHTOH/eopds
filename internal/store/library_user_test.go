@@ -5,8 +5,7 @@ import (
 	"testing"
 )
 
-// TestLibraryRatingImported — рейтинг из INPX (LibRate) сохраняется как
-// оценка служебного пользователя и участвует в среднем, но не в числе голосов.
+// Рейтинг INPX влияет на среднее, но не увеличивает число читательских голосов.
 func TestLibraryRatingImported(t *testing.T) {
 	st := newTestStore(t).(*DBStore)
 	ctx := context.Background()
@@ -78,8 +77,6 @@ func TestLibraryRatingImported(t *testing.T) {
 	}
 }
 
-// TestLibraryRatingClearedWhenZero — повторный импорт без рейтинга
-// удаляет прежнюю библиотечную оценку.
 func TestLibraryRatingClearedWhenZero(t *testing.T) {
 	st := newTestStore(t).(*DBStore)
 	ctx := context.Background()

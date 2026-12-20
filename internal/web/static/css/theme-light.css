@@ -26,6 +26,7 @@
   --alert-bg: #fdecea;
   --alert-border: #f5c2b8;
   --alert-text: #a3280f;
+  --success: #277a3c;
 
   /* Звёзды рейтинга: приглушённый оранжевый, не кислотный. */
   --star-fill: #c0602a;

@@ -58,7 +58,6 @@ func (s *Server) StopMaintenance() {
 	}
 }
 
-// maintenanceLoop — цикл обслуживания.
 func (s *Server) maintenanceLoop(ctx context.Context) {
 	first := time.NewTimer(maintInitialDelay)
 	defer first.Stop()

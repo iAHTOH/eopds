@@ -13,7 +13,6 @@ import (
 	"github.com/iAHTOH/eopds/internal/platform/logx"
 )
 
-// collectRecords прогоняет скан и возвращает записи потока.
 func collectRecords(t *testing.T, opts Options) []meta.Record {
 	t.Helper()
 	var buf bytes.Buffer
@@ -38,11 +37,7 @@ func collectRecords(t *testing.T, opts Options) []meta.Record {
 	return out
 }
 
-// TestScanTimingsReported — в итоговой статистике есть разбивка времени.
-//
-// Тест не проверяет конкретные значения (они зависят от машины), а следит
-// за тем, чтобы замеры не превратились в нули: иначе диагностика
-// производительности станет бесполезной и никто этого не заметит.
+// Проверяем наличие фаз, а не конкретные тайминги, которые зависят от машины.
 func TestScanTimingsReported(t *testing.T) {
 	root := t.TempDir()
 	fb2 := `<?xml version="1.0" encoding="utf-8"?>

@@ -30,7 +30,6 @@ var langNames = map[int]string{
 	9: "lang.other",
 }
 
-// libData — общие данные страниц библиотеки.
 func (s *Server) libData(r *http.Request, section string) map[string]any {
 	data := s.baseData(r)
 	data["Nav"] = "library"
@@ -76,13 +75,11 @@ func pageParam(r *http.Request) int {
 	return 1
 }
 
-// atoi64 парсит int64 (0 при ошибке).
 func atoi64(s string) int64 {
 	v, _ := strconv.ParseInt(s, 10, 64)
 	return v
 }
 
-// PrefixRow — строка указателя (префикс + количество + ссылка/флаг списка).
 type PrefixRow struct {
 	Key    string
 	Count  int64
@@ -90,14 +87,12 @@ type PrefixRow struct {
 	URL    string // ссылка
 }
 
-// LangTab — вкладка языкового фильтра.
 type LangTab struct {
 	Code   int
 	Label  string
 	Active bool
 }
 
-// buildLangTabs собирает языковые вкладки для секции.
 func (s *Server) buildLangTabs(r *http.Request, section string, cur int) []LangTab {
 	order := []int{0, 1, 2, 3, 9}
 	tabs := make([]LangTab, 0, len(order))
@@ -111,7 +106,6 @@ func (s *Server) buildLangTabs(r *http.Request, section string, cur int) []LangT
 	return tabs
 }
 
-// libSectionBase — базовый путь секции (/library/authors и т.п.).
 func (s *Server) libSectionBase(section string) string {
 	switch section {
 	case "authors":
@@ -163,7 +157,6 @@ func (s *Server) buildPrefixRows(ctx context.Context, st store.Store, section st
 	return rows
 }
 
-// handleLibraryIndex — /library → книги, все языки.
 func (s *Server) handleLibraryIndex(w http.ResponseWriter, r *http.Request) {
 	st := s.getStore()
 	if st == nil {
@@ -223,7 +216,6 @@ func (s *Server) handleLibrarySuggest(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-// suggestItem — мини-карточка книги для автоподсказок.
 type suggestItem struct {
 	ID         int64    `json:"id"`
 	Title      string   `json:"title"`
@@ -301,17 +293,14 @@ func (s *Server) handleLibraryBooks(w http.ResponseWriter, r *http.Request) {
 	s.handleLibraryEntity(w, r, "books")
 }
 
-// handleLibraryAuthors — авторы.
 func (s *Server) handleLibraryAuthors(w http.ResponseWriter, r *http.Request) {
 	s.handleLibraryEntity(w, r, "authors")
 }
 
-// handleLibrarySeries — серии.
 func (s *Server) handleLibrarySeries(w http.ResponseWriter, r *http.Request) {
 	s.handleLibraryEntity(w, r, "series")
 }
 
-// handleLibraryEntity — общий обработчик секций books/authors/series.
 func (s *Server) handleLibraryEntity(w http.ResponseWriter, r *http.Request, section string) {
 	st := s.getStore()
 	if st == nil {
@@ -392,7 +381,6 @@ func (s *Server) handleLibraryEntity(w http.ResponseWriter, r *http.Request, sec
 	s.render(w, r, templateFor(section), data)
 }
 
-// templateFor возвращает имя шаблона страницы по секции.
 func templateFor(section string) string {
 	switch section {
 	case "authors":
@@ -404,7 +392,6 @@ func templateFor(section string) string {
 	}
 }
 
-// Crumb — хлебная крошка.
 type Crumb struct {
 	Label string
 	URL   string // пусто — текущая (без ссылки)
@@ -452,7 +439,6 @@ func (s *Server) handleLibraryGenres(w http.ResponseWriter, r *http.Request) {
 	s.render(w, r, "library_genres", data)
 }
 
-// handleLibraryBook — карточка книги.
 func (s *Server) handleLibraryBook(w http.ResponseWriter, r *http.Request) {
 	st := s.getStore()
 	if st == nil {
@@ -533,7 +519,6 @@ func (s *Server) handleLibrarySearch(w http.ResponseWriter, r *http.Request) {
 	s.render(w, r, "library_books", data)
 }
 
-// PageLink — ссылка пагинации.
 type PageLink struct {
 	Num int
 	URL string
@@ -541,7 +526,6 @@ type PageLink struct {
 	Dot bool
 }
 
-// Pagination — данные пагинации.
 type Pagination struct {
 	Page    int
 	Pages   int

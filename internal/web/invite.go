@@ -13,7 +13,6 @@ import (
 	"github.com/iAHTOH/eopds/internal/store"
 )
 
-// inviteTTL — срок жизни ссылки-приглашения.
 const inviteTTL = 7 * 24 * time.Hour
 
 // Приглашения в библиотеку: отправление (из раздела «Пользователи») и
@@ -22,7 +21,6 @@ const inviteTTL = 7 * 24 * time.Hour
 // Матрица: moderator может приглашать только читателей, admin — любую роль.
 // Приглашение хранит только хеш токена (store.Invite).
 
-// handleUserInvite отправляет приглашение на e-mail (POST /settings/users/invite).
 func (s *Server) handleUserInvite(w http.ResponseWriter, r *http.Request) {
 	actor := currentUser(r)
 	if actor == nil {
@@ -106,7 +104,6 @@ func (s *Server) handleUserInvite(w http.ResponseWriter, r *http.Request) {
 	s.usersRedirect(w, r, "invite_ok")
 }
 
-// handleInvite — страница регистрации по ссылке-приглашению (GET/POST /invite).
 func (s *Server) handleInvite(w http.ResponseWriter, r *http.Request) {
 	if !s.isInstalled(r.Context()) {
 		http.Redirect(w, r, "/install", http.StatusSeeOther)

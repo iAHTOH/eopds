@@ -9,24 +9,9 @@ import (
 	"strings"
 )
 
-// CSRF-защита форм (double-submit cookie + синхронизация с сессией).
-//
-// Как работает:
-//  1. На каждый показ страницы генерируется случайный токен и выставляется
-//     cookie `eopds_csrf` (HttpOnly, SameSite=Lax). Токен попадает в шаблоны
-//     через {{csrfField}} (скрытое поле) и {{csrfToken}} (для fetch/JS).
-//  2. На любой изменяющий запрос (POST/PUT/PATCH/DELETE) токен из формы или
-//     заголовка X-CSRF-Token сверяется с cookie за постоянное время.
-//  3. Дополнительно, если пользователь аутентифицирован, токен привязан к его
-//     id: встроен в cookie-«пломбу» (см. csrfCookieValue). Смена пользователя
-//     в том же браузере инвалидирует старый токен — защита соседних вкладок.
-//
-// Почему double-submit, а не «токен в сессии»: session-cookie SameSite=Lax
-// уже отсекает большинство межсайтовых POST, а double-submit не требует
-// ходить в БД на каждый POST и работает для гостевых форм (/login).
-//
-// Методы GET/HEAD/OPTIONS не проверяются (они не меняют состояние), а токен
-// на них генерируется только при рендере страницы (см. ensureCSRFCookie).
+// CSRF использует double-submit cookie для гостевых форм и для вошедших пользователей.
+// На изменяющих запросах _csrf или X-CSRF-Token сверяется с cookie за постоянное время.
+// Cookie привязана к ID пользователя, поэтому токен вкладки недействителен после смены аккаунта.
 
 const (
 	csrfCookieName = "eopds_csrf"
@@ -37,7 +22,6 @@ const (
 // csrfTokenBytes — длина случайного токена (32 байта → 43 символа base64url).
 const csrfTokenBytes = 32
 
-// newCSRFToken возвращает криптостойкий случайный токен.
 func newCSRFToken() (string, error) {
 	b := make([]byte, csrfTokenBytes)
 	if _, err := rand.Read(b); err != nil {
@@ -56,7 +40,6 @@ func csrfCookieValue(token string, userID int64) string {
 	return token + ".u" + base64.RawURLEncoding.EncodeToString(sum[:12])
 }
 
-// csrfTokenFromCookie достаёт токен из значения cookie (или "").
 func csrfTokenFromCookie(v string) string {
 	if i := strings.LastIndexByte(v, '.'); i > 0 {
 		return v[:i]
@@ -69,7 +52,6 @@ func csrfCookieValid(cookieVal, token string, userID int64) bool {
 	return subtle.ConstantTimeCompare([]byte(cookieVal), []byte(csrfCookieValue(token, userID))) == 1
 }
 
-// csrfToken возвращает токен для текущего запроса (или "").
 func csrfToken(r *http.Request) string {
 	if v, ok := r.Context().Value(csrfCtxKey).(string); ok {
 		return v
@@ -77,9 +59,7 @@ func csrfToken(r *http.Request) string {
 	return ""
 }
 
-// setCSRFCookie выдаёт новый токен (если его ещё нет или он чужой).
-// Возвращает выданный токен. Вызывается в render и в методах, порождающих
-// скрытое поле (_csrf).
+// setCSRFCookie выдаёт токен, если его нет или он относится к другому пользователю.
 func (s *Server) setCSRFCookie(w http.ResponseWriter, r *http.Request) string {
 	var userID int64
 	if u := currentUser(r); u != nil {
@@ -99,7 +79,6 @@ func (s *Server) setCSRFCookie(w http.ResponseWriter, r *http.Request) string {
 	return tok
 }
 
-// writeCSRFCookie выставляет cookie токена.
 func (s *Server) writeCSRFCookie(w http.ResponseWriter, r *http.Request, token string, userID int64) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     csrfCookieName,
@@ -125,7 +104,6 @@ func isHTTPS(r *http.Request) bool {
 	return strings.EqualFold(strings.TrimSpace(p), "https")
 }
 
-// csrfExempt — маршруты без CSRF-проверки.
 func csrfExempt(r *http.Request) bool {
 	// Мастер установки: пользователей ещё нет, токен негде взять.
 	if r.Method == http.MethodPost && r.URL.Path == "/install" {
@@ -134,7 +112,6 @@ func csrfExempt(r *http.Request) bool {
 	return false
 }
 
-// hasBasicAuth сообщает, что клиент аутентифицируется по HTTP Basic.
 func hasBasicAuth(r *http.Request) bool {
 	return strings.HasPrefix(r.Header.Get("Authorization"), "Basic ")
 }

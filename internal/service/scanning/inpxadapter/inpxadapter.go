@@ -95,7 +95,6 @@ func Adapt(e inpx.Entry, relDir, archiveName, dataDir string) Book {
 	return b
 }
 
-// fileName собирает имя файла книги из FILE и EXT.
 func fileName(e inpx.Entry) string {
 	f := strings.TrimSpace(e.File)
 	if f == "" {

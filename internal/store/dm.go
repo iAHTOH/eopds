@@ -12,14 +12,7 @@ import (
 	"github.com/iAHTOH/eopds/internal/platform/config"
 )
 
-// Личные сообщения (ЛС).
-//
-// Модель: диалог (dm_conversations) + участники (dm_participants) + сообщения
-// (dm_messages). Для типа 'direct' у диалога ровно два участника.
-//
-// Время в PG — TIMESTAMPTZ, в SQLite — TEXT ISO-8601. Сравнения «когда
-// прочитано» выполняются по unix-миллисекундам (dmMSExpr), наружу время
-// отдаётся строками RFC3339 (createdAtExpr).
+// В личном диалоге два участника. Позиция чтения, скрытие и заглушение хранятся отдельно для каждого.
 
 // Ограничения ЛС.
 const (
@@ -50,7 +43,6 @@ type DMConversation struct {
 	Unread int64
 }
 
-// DMMessage — сообщение диалога.
 type DMMessage struct {
 	ID             int64
 	ConversationID int64
@@ -105,7 +97,6 @@ func (s *DBStore) dmTimestamp(ms int64) any {
 	return t.Format("2006-01-02 15:04:05.000")
 }
 
-// trimRunes обрезает строку до n символов с многоточием.
 func trimRunes(s string, n int) string {
 	if n <= 0 {
 		return ""
@@ -327,7 +318,6 @@ func (s *DBStore) DMOpenWith(ctx context.Context, userID, peerID int64) (int64, 
 	return id, nil
 }
 
-// DMSend добавляет сообщение в диалог. Возвращает его id.
 func (s *DBStore) DMSend(ctx context.Context, convID, userID int64, body string) (int64, error) {
 	if convID <= 0 || userID <= 0 {
 		return 0, ErrNotFound
@@ -489,7 +479,6 @@ func (s *DBStore) DMHide(ctx context.Context, convID, userID int64) error {
 	return nil
 }
 
-// DMSetMuteEmail включает/выключает письма о новых сообщениях диалога.
 func (s *DBStore) DMSetMuteEmail(ctx context.Context, convID, userID int64, mute bool) error {
 	if convID <= 0 || userID <= 0 {
 		return ErrNotFound
@@ -556,7 +545,6 @@ func (s *DBStore) DMAddNotification(ctx context.Context, userID, convID int64, d
 	return nil
 }
 
-// DMDueNotification — элемент очереди писем о новых ЛС.
 type DMDueNotification struct {
 	ID             int64
 	UserID         int64
@@ -666,7 +654,6 @@ func (s *DBStore) DMMarkNotificationSent(ctx context.Context, id int64, errorTex
 	return nil
 }
 
-// boolFalse возвращает литерал «ложь» для диалекта.
 func (s *DBStore) boolFalse() string {
 	if s.kind == config.DBSQLite {
 		return "0"

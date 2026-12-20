@@ -38,8 +38,6 @@ func TestReadLimit(t *testing.T) {
 	}
 }
 
-// TestReaderTemplateParses проверяет, что шаблон читалки корректно собирается
-// вместе с общими частями и содержит ожидаемые элементы.
 func TestReaderTemplateParses(t *testing.T) {
 	tmpl := template.New("reader").Funcs(addCSRF(template.FuncMap{
 		"T":        func(k string) string { return k },

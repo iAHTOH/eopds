@@ -19,7 +19,6 @@ type Catalog struct {
 	Children int64 // количество прямых дочерних каталогов/папок
 }
 
-// CatalogPage — содержимое каталога: подэлементы и книги.
 type CatalogPage struct {
 	Catalog  Catalog
 	Children []Catalog
@@ -49,7 +48,6 @@ func (s *DBStore) ListRootCatalogs(ctx context.Context) ([]Catalog, error) {
 	return out, rows.Err()
 }
 
-// GetCatalog возвращает узел каталога по id.
 func (s *DBStore) GetCatalog(ctx context.Context, id int64) (Catalog, error) {
 	var c Catalog
 	q := "SELECT c.id, COALESCE(c.parent_id,0), c.name, c.path, c.kind, " +

@@ -168,9 +168,7 @@
 
 <script>
 (function(){
-  // Копирование сгенерированного пароля в буфер обмена. navigator.clipboard
-  // доступен только в secure context (HTTPS/localhost); при работе по plain
-  // HTTP используем фолбэк через временный <textarea> + execCommand.
+  // HTTP без secure context требует запасного способа копирования через textarea.
   var btn = document.getElementById('copy-password');
   var code = document.getElementById('gen-password');
   if (!btn || !code) return;
@@ -390,16 +388,9 @@
 
 <script>
 (function(){
-  // Управление списком каталогов.
-  //
-  // В каждой строке две кнопки: «минус» (удалить строку) и «плюс»
-  // (добавить новую сразу под этой). Кнопка «минус» видна только когда
-  // каталогов больше одного: единственную строку удалять нечего.
   var list = document.getElementById('scan-dirs-list');
   var tpl = document.getElementById('scan-dir-tpl');
   if (list) {
-    // syncRemove(): показывает/скрывает «минус» во всех строках по числу
-    // строк. Вызывается после любого добавления и удаления.
     function syncRemove() {
       var rows = list.querySelectorAll('.scan-dir-row');
       var many = rows.length > 1;
@@ -409,9 +400,7 @@
       }
     }
 
-    // newRow() возвращает новую строку: клонирует эталон из <template>.
-    // Клонируем именно эталон, а не существующую строку: у неё уже может
-    // быть введён текст, и копия унаследовала бы его как value.
+    // Клонируем пустой шаблон: в существующей строке уже может быть путь.
     function newRow() {
       if (tpl && tpl.content && tpl.content.firstElementChild) {
         return tpl.content.firstElementChild.cloneNode(true);
@@ -427,7 +416,6 @@
         if (!clone) return;
         var input = clone.querySelector('input');
         if (input) input.value = '';
-        // Новая строка встаёт сразу за той, где нажали «плюс».
         if (row && row.parentNode === list) {
           list.insertBefore(clone, row.nextSibling);
         } else {
@@ -444,7 +432,6 @@
         rmBtn.closest('.scan-dir-row').remove();
         syncRemove();
       } else {
-        // Последний каталог: не удаляем строку, просто очищаем поле.
         var i = rmBtn.closest('.scan-dir-row').querySelector('input');
         if (i) i.value = '';
       }
@@ -453,9 +440,7 @@
     syncRemove();
   }
 
-  // «Запустить сканирование» одновременно СОХРАНЯЕТ каталоги и переключатель
-  // INPX: отдельной кнопки сохранения нет. Перед отправкой копируем поля
-  // из формы каталогов в скрытые поля формы запуска.
+  // Копируем настройки в форму запуска: она одновременно сохраняет и запускает скан.
   var dirsForm = document.querySelector('form.scan-dirs');
   var runForm = document.getElementById('scan-form');
   var runHidden = document.getElementById('scan-run-hidden');
@@ -491,8 +476,7 @@
     });
   }
 
-  // Импорт изъятых книг имеет смысл только в режиме INPX: в файловом
-  // обходе признака DEL нет. Галочка при выключенном INPX недоступна.
+  // Признак DEL есть только в INPX, поэтому опция зависит от режима INPX.
   var inpxCb = document.getElementById('scan-use-inpx');
   var resCb = document.getElementById('scan-import-restricted');
   var resWrap = document.getElementById('scan-restricted-switch');
@@ -506,7 +490,6 @@
     syncRestricted();
   }
 
-  // Опрос статуса фонового сканирования.
   var box = document.getElementById('scan-progress');
   var btn = document.getElementById('scan-btn');
   if (!box) return;
@@ -550,10 +533,7 @@
       .catch(function () {});
   }
 
-  // Остановка сканирования: тот же CSRF-токен, что у форм на странице.
-  // ВАЖНО: имя поля ровно "_csrf" — именно его проверяет сервер
-  // (csrfFormField). Любое другое имя даёт «токен не совпал» и молчаливый
-  // отказ без внятной ошибки в интерфейсе.
+  // Сервер ищет токен отмены в поле _csrf (csrfFormField).
   var stopBtn = document.getElementById('scan-stop');
   if (stopBtn) {
     stopBtn.addEventListener('click', function () {
@@ -574,8 +554,6 @@
             set('sp-title', 'Останавливаю…');
             return;
           }
-          // Сервер не принял отмену — вернуть кнопку и сообщить пользователю,
-          // а не оставлять её «залипшей» без объяснений.
           stopBtn.disabled = false;
           set('sp-title', 'Не удалось остановить, попробуйте ещё раз');
         })
@@ -590,9 +568,7 @@
   poll();
 })();
 
-// Плашка прогресса очистки библиотеки.
-// Очистка идёт в фоне (DELETE по сотням тысяч строк), сервер отдаёт этапы
-// через /settings/clear-status, а по завершении — число удалённых книг.
+// Опрос восстанавливает прогресс очистки даже после перезагрузки страницы.
 (function(){
   var box = document.getElementById('clear-progress');
   if (!box) return;
@@ -617,8 +593,7 @@
   function render(st) {
     if (!st || !st.running) {
       if (startedAt) {
-        // Только что закончилось — обновляем страницу, чтобы счётчики
-        // в «Последний скан» и пустая библиотека отобразились корректно.
+        // После очистки обновляем счётчики страницы.
         startedAt = 0;
         if (timer) { clearInterval(timer); timer = null; }
         location.reload();
@@ -643,8 +618,6 @@
       .catch(function () {});
   }
 
-  // Первый же опрос покажет, идёт ли очистка (например, после перезагрузки
-  // страницы) — плашка появляется сама, без нажатия кнопки.
   poll();
   timer = setInterval(poll, 2000);
 })();
@@ -700,7 +673,6 @@
 </form>
 </section>
 
-{{/* Логотип: свой (PNG/JPEG/GIF) или встроенный. */}}
 <h2 class="section-title" id="logo">{{T "brand.group_logo"}}</h2>
 <section class="form-section">
   <div class="brand-preview">
@@ -725,7 +697,6 @@
   {{if not $b.LogoSet}}<p class="muted small">{{T "brand.logo_builtin"}}</p>{{end}}
 </section>
 
-{{/* Основная картинка сайта (на главной странице). */}}
 <h2 class="section-title" id="hero">{{T "brand.group_hero"}}</h2>
 <section class="form-section">
   {{if $b.HeroSet}}
@@ -968,7 +939,6 @@
   <p class="muted">{{T "upd.subtitle"}}</p>
 </header>
 
-{{/* Плашка результата действия (?upd=…). */}}
 {{$flash := .UpdFlash}}
 {{if $flash}}
 <div class="alert {{if or (eq $flash "applied") (eq $flash "latest")}}alert-ok{{else if eq $flash "found"}}alert-info{{end}}" role="status">

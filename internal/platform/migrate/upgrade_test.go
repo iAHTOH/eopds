@@ -38,10 +38,7 @@ func seedDemoData(t *testing.T, db *sql.DB) {
 	}
 }
 
-// TestUpgradeAddsColumnKeepsData — главный сценарий: живая БД на схеме v1 с
-// данными апгрейдится набором, где появилась новая миграция v2 (ALTER TABLE).
-// Проверяем: применяется только v2, schema_version растёт, данные целы,
-// повторный запуск идемпотентен.
+// Имитируем обновление существующей БД с версии 1 и проверяем сохранность записей.
 func TestUpgradeAddsColumnKeepsData(t *testing.T) {
 	db := newMemorySQLite(t)
 	ctx := context.Background()
@@ -105,8 +102,6 @@ UPDATE app_meta SET schema_version = ` + itoa(lastVer+1) + ` WHERE id = 1;`,
 	assertDataIntact(t, db)
 }
 
-// TestReapplyKeepsData — повторный Apply без новых миграций не трогает данные
-// (защита от случайной потери при рестарте контейнера на той же версии).
 func TestReapplyKeepsData(t *testing.T) {
 	db := newMemorySQLite(t)
 	ctx := context.Background()
@@ -125,7 +120,6 @@ func TestReapplyKeepsData(t *testing.T) {
 	assertDataIntact(t, db)
 }
 
-// assertDataIntact проверяет, что демо-данные на месте после миграций.
 func assertDataIntact(t *testing.T, db *sql.DB) {
 	t.Helper()
 	ctx := context.Background()
@@ -150,7 +144,6 @@ func assertDataIntact(t *testing.T, db *sql.DB) {
 	}
 }
 
-// itoa — маленький помощник без импорта strconv в тесте.
 func itoa(n int) string {
 	if n == 0 {
 		return "0"

@@ -12,7 +12,6 @@ import (
 	meta "github.com/iAHTOH/eopds/internal/media/metadata"
 )
 
-// writeINPX создаёт INPX-архив с одной строкой индекса.
 func writeINPX(t *testing.T, path string) {
 	t.Helper()
 	f, err := os.Create(path)
@@ -100,11 +99,7 @@ func TestHasINPX(t *testing.T) {
 	}
 }
 
-// TestRunSkipsDeleted — книги с DEL=1 в индексе не импортируются.
-//
-// У Flibusta таких ~16% (114 214 из 713 703 строк индекса): это записи,
-// удалённые из библиотеки, но остающиеся в индексе. Без фильтра каталог
-// наполнялся книгами, которых физически нет.
+// DEL=1 отмечает изъятые книги, которые по умолчанию пропускаются.
 func TestRunSkipsDeleted(t *testing.T) {
 	dir := t.TempDir()
 	f, err := os.Create(filepath.Join(dir, "lib.inpx"))
@@ -152,12 +147,7 @@ func TestRunSkipsDeleted(t *testing.T) {
 	}
 }
 
-// TestRunImportsRestrictedWithoutLiveCopy — двухпроходный режим.
-//
-// Запись DEL=1 без живой копии (название + автор + размер) считается
-// изъятой из публичного каталога книгой: импортируется с Restricted=true.
-// Запись DEL=1, у которой есть живая копия с тем же размером файла, —
-// дубль, и не импортируется.
+// Изъятую запись импортируем только при отсутствии живой копии по названию, автору и размеру.
 func TestRunImportsRestrictedWithoutLiveCopy(t *testing.T) {
 	dir := t.TempDir()
 	f, err := os.Create(filepath.Join(dir, "lib.inpx"))

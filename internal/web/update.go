@@ -68,7 +68,6 @@ func (s *Server) initUpdater() {
 	s.mu.Unlock()
 }
 
-// getUpdater возвращает апдейтер (или nil, если он недоступен).
 func (s *Server) getUpdater() *selfupdater.Updater {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -115,7 +114,6 @@ func (s *Server) beforeRestart() error {
 	return nil
 }
 
-// updateErrorCode переводит ошибку апдейтера в машинный код для UI.
 func updateErrorCode(err error) string {
 	switch {
 	case errors.Is(err, selfupdater.ErrInContainer):

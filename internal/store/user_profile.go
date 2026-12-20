@@ -66,7 +66,6 @@ func (s *DBStore) UpdateProfile(ctx context.Context, p ProfileUpdate) error {
 	return nil
 }
 
-// SetOPDSFormat updates the reader's preferred acquisition format.
 func (s *DBStore) SetOPDSFormat(ctx context.Context, id int64, format string) error {
 	q := "UPDATE users SET opds_format = " + s.ph(1) + " WHERE id = " + s.ph(2)
 	if _, err := s.db.ExecContext(ctx, q, format, id); err != nil {
@@ -111,7 +110,6 @@ func (s *DBStore) SetUserAvatar(ctx context.Context, id int64, avatar string) er
 	return nil
 }
 
-// DeleteUserSessionsExcept удаляет все сессии пользователя, кроме keepID.
 func (s *DBStore) DeleteUserSessionsExcept(ctx context.Context, userID int64, keepID string) (int64, error) {
 	q := fmt.Sprintf("DELETE FROM sessions WHERE user_id = %s", s.ph(1))
 	args := []any{userID}

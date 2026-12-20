@@ -1,23 +1,5 @@
-// Package config — конфигурация Go-сервисов EOPDS.
-//
-// Единый источник конфигурации — файл /config/config.json (создаётся мастером
-// установки либо редактируется администратором с хоста; каталог /config
-// монтируется bind-mount'ом). Файл читаемый (JSON) и удобен для бэкапа.
-//
-// Он объединяет:
-//   - БД (type/host/port/name/user/password/path);
-//   - каталоги сканирования (scan_paths; список, может быть несколько);
-//   - корневого администратора (username + password_hash);
-//   - адрес HTTP-сервера.
-//
-// Совместимость развёртывания: ENV-переменные (EOPDS_DB_*, EOPDS_SERVER_ADDR,
-// EOPDS_CONFIG_DIR, EOPDS_ROOT_LIB, EOPDS_HOST_LIB) имеют приоритет над файлом.
-// EOPDS_HOST_LIB — путь библиотеки на хосте (как его вводит пользователь),
-// EOPDS_ROOT_LIB — точка монтирования внутри контейнера: по этим двум
-// строится маппинг для резолвинга путей сканирования (см. ResolveLibraryPath).
-// Legacy-файл /config/db.json (только БД) также поддерживается как fallback.
-//
-// Приоритет загрузки: ENV > config.json > db.json (legacy) > значения по умолчанию.
+// Package config загружает настройки по приоритету: ENV, config.json, старый db.json, значения по умолчанию.
+// ResolveLibraryPath сопоставляет хостовый EOPDS_HOST_LIB с контейнерным EOPDS_ROOT_LIB.
 package config
 
 import (
@@ -31,7 +13,6 @@ import (
 	"time"
 )
 
-// DBType — тип СУБД.
 type DBType string
 
 const (
@@ -51,7 +32,6 @@ type AdminConfig struct {
 	Password     string `json:"password,omitempty"`
 }
 
-// Config — полная конфигурация сервиса (в памяти).
 type Config struct {
 	// БД.
 	DBType     DBType
@@ -73,10 +53,7 @@ type Config struct {
 	ScanPaths []string // каталоги сканирования — пути КАК ВВОДИТ ПОЛЬЗОВАТЕЛЬ
 	// (обычно абсолютные пути на хосте, например /srv/.../e-Book)
 
-	// Маппинг «хост-корень → контейнерный корень» для резолвинга путей
-	// сканирования. Задаётся при развёртывании (ENV) и отражает привязку
-	// volume: HostLib (например /srv/.../e-Book) смонтирован в RootLib
-	// (например /books). Пользователю показывается только хост-путь.
+	// HostLib и RootLib — обе стороны одного bind mount. В UI показывается хостовый путь.
 	HostLib string // EOPDS_HOST_LIB — путь библиотеки на хосте
 	RootLib string // EOPDS_ROOT_LIB — путь библиотеки внутри контейнера
 
@@ -91,18 +68,8 @@ type Config struct {
 	GitHubToken         string
 	TelegramBotToken    string // EOPDS_TELEGRAM_BOT_TOKEN, читается только из ENV
 
-	// Логирование (см. docs/go/logging.md).
-	//
-	// LogLevel — минимальный уровень журнала сервиса и сканера:
-	// "error" | "warn" | "info" | "debug" (EOPDS_LOG_LEVEL, по умолчанию
-	// "info"). Диагностические сообщения (уровень debug) остаются в коде,
-	// но при "info" не форматируются и не пишутся — нет ни вывода, ни
-	// затрат на сборку строк.
-	//
-	// LogHTTPRequests — писать строку на каждый HTTP-запрос (EOPDS_LOG_HTTP,
-	// по умолчанию false). При выключенном флаге в журнал попадают только
-	// ошибки и медленные запросы (см. slowHTTPThreshold): иначе журнал
-	// растёт линейно по числу запросов и создаёт нагрузку.
+	// LogLevel фильтрует сообщения сервера и сканера до форматирования.
+	// При выключенном LogHTTPRequests записываются только ошибки и медленные запросы.
 	LogLevel        string
 	LogHTTPRequests bool
 
@@ -166,7 +133,6 @@ func Default() Config {
 	}
 }
 
-// DefaultLogLevel — уровень журнала по умолчанию.
 const DefaultLogLevel = "info"
 
 // Допустимые значения LogLevel.
@@ -177,7 +143,6 @@ const (
 	LogLevelDebug = "debug"
 )
 
-// ValidLogLevel сообщает, является ли s допустимым уровнем журнала.
 func ValidLogLevel(s string) bool {
 	switch strings.ToLower(strings.TrimSpace(s)) {
 	case LogLevelError, LogLevelWarn, LogLevelInfo, LogLevelDebug:
@@ -197,7 +162,6 @@ func NormalizeLogLevel(s string) string {
 	return DefaultLogLevel
 }
 
-// DefaultUpdateCheckInterval — период фоновой проверки релизов по умолчанию.
 const DefaultUpdateCheckInterval = 6 * time.Hour
 
 // ConfigPath возвращает путь к единому файлу конфигурации.
@@ -340,7 +304,6 @@ func (c *Config) applyConfigFile() error {
 	return nil
 }
 
-// applyDB заполняет поля БД из секции db.
 func (c *Config) applyDB(f dbFile) {
 	if t := DBType(strings.ToLower(f.Type)); t != "" {
 		c.DBType = t
@@ -411,7 +374,6 @@ func (c *Config) applyUpdateEnv() {
 	}
 }
 
-// UpdatesEnabled сообщает, нужно ли запускать фоновую проверку обновлений.
 func (c Config) UpdatesEnabled() bool { return c.UpdateCheckInterval > 0 }
 
 // applyLogEnv читает ENV логирования:
@@ -495,7 +457,6 @@ func SaveConfigFile(configDir string, cfg Config) error {
 	return os.Rename(tmp, path)
 }
 
-// validate проверяет обязательные поля для выбранного типа БД.
 func (c Config) validate() error {
 	switch c.DBType {
 	case DBPostgres:

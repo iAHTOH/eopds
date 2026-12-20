@@ -8,13 +8,7 @@ import (
 	"github.com/iAHTOH/eopds/internal/platform/config"
 )
 
-// TestUpdatePageOTAStaleFailureNotShown: незавершённая попытка OTA из
-// прошлого запуска процесса (например, «No such image: docker:cli» от
-// СТАРОГО бинарника) не должна висеть на странице обновлений.
-//
-// Воспроизведение бага: файл статуса «failed» на диске, повторный запуск
-// контейнера с исправленным кодом — страница открывается, и пользователь
-// видит старую ошибку, будто она произошла только что.
+// Ошибка незавершённого OTA из прошлого запуска не должна появляться в новой сессии процесса.
 func TestUpdatePageOTAStaleFailureNotShown(t *testing.T) {
 	srv := newUpdateTestServer(t, config.DefaultUpdateCheckInterval)
 	// Файлы OTA читаются из configDirInContainer(); направляем их в tmp.
@@ -44,8 +38,6 @@ func TestUpdatePageOTAStaleFailureNotShown(t *testing.T) {
 	}
 }
 
-// TestUpdatePageFlashFailedShowsReason: свежая неудача (?upd=failed)
-// показывает конкретную причину, а не общий текст.
 func TestUpdatePageFlashFailedShowsReason(t *testing.T) {
 	srv := newUpdateTestServer(t, config.DefaultUpdateCheckInterval)
 	t.Setenv("EOPDS_CONFIG_DIR", srv.cfg.ConfigDir)
@@ -64,8 +56,6 @@ func TestUpdatePageFlashFailedShowsReason(t *testing.T) {
 	}
 }
 
-// TestUpdatePageAppliedClearsAttempt: успешное применение (?upd=applied)
-// сбрасывает прошлую причину и гасит «failed» — старая ошибка не видна.
 func TestUpdatePageAppliedClearsAttempt(t *testing.T) {
 	srv := newUpdateTestServer(t, config.DefaultUpdateCheckInterval)
 	t.Setenv("EOPDS_CONFIG_DIR", srv.cfg.ConfigDir)

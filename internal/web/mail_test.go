@@ -51,7 +51,6 @@ func (r *recordingSender) last() (mail.Message, bool) {
 	return r.got[len(r.got)-1], true
 }
 
-// count возвращает число отправленных писем.
 func (r *recordingSender) count() int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -116,7 +115,6 @@ func newTestServer(t *testing.T) (*Server, store.Store) {
 	return srv, st
 }
 
-// do выполняет запрос через обработчик сервера.
 func do(t *testing.T, srv *Server, method, target string, form url.Values, hdr map[string]string) *httptest.ResponseRecorder {
 	t.Helper()
 	var body io.Reader
@@ -425,7 +423,6 @@ func TestResetDisabledWhenMailOff(t *testing.T) {
 	}
 }
 
-// basicAuth кодирует учётные данные для HTTP Basic.
 func basicAuth(user, pass string) string {
 	return base64.StdEncoding.EncodeToString([]byte(user + ":" + pass))
 }
@@ -440,7 +437,6 @@ func createUserWithEmail(t *testing.T, st store.Store, username, email, hash str
 	return id
 }
 
-// nopMigrationLogger — «тихий» логгер миграций для тестов.
 type nopMigrationLogger struct{}
 
 func (nopMigrationLogger) Infof(string, string, ...any)  {}

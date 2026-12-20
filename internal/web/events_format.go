@@ -11,7 +11,6 @@ import (
 	"github.com/iAHTOH/eopds/internal/store"
 )
 
-// eventView — готовая к отображению строка сообщения системы.
 type eventView struct {
 	Time      string        // локальное время
 	Level     string        // info|warn|error (класс для стилей)
@@ -135,7 +134,6 @@ func actorLabel(actor, role string, tr func(string) string) string {
 	return tr("events.role."+role) + " " + actor
 }
 
-// eventLevelLabel — локализованное имя уровня.
 func eventLevelLabel(level string, tr func(string) string) string {
 	switch level {
 	case store.EventWarn:

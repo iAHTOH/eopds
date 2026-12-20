@@ -1,13 +1,4 @@
-// Package fb2 — минимальный, устойчивый к ошибкам парсер метаданных FB2.
-//
-// FB2 — это XML. Нас интересует в первую очередь узел <description><title-info>:
-//
-//	<book-title>, <author> (first-name/last-name/middle-name),
-//	<annotation>, <genre>, <lang>, <date>, <sequence name="..." number="...">
-//
-// Парсер намеренно «терпимый»: если файл частично битый, мы всё равно
-// пытаемся вытащить то, что успели прочитать, и не падаем.
-// Используем потоковый encoding/xml.Decoder, а не загрузку всего дерева.
+// Package fb2 потоково извлекает метаданные FB2 и сохраняет прочитанное при частично повреждённом XML.
 package fb2
 
 import (
@@ -277,7 +268,6 @@ func buildAuthorName(first, last, middle string) string {
 	return first + " " + last
 }
 
-// inPath проверяет, присутствует ли элемент name в текущем стеке пути.
 func inPath(stack []string, name string) bool {
 	for _, s := range stack {
 		if s == name {

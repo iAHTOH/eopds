@@ -1,11 +1,4 @@
-// Package web — HTTP-сервер библиотеки, административной панели и мастера установки.
-//
-// Стек — чистый stdlib: net/http + html/template + ванильный CSS. CGO выключен.
-//
-// Логика маршрутов:
-//   - если БД не сконфигурирована/недоступна или не установлена → мастер
-//     установки (/install);
-//   - после установки — библиотека и административная панель.
+// Package web обслуживает библиотеку, OPDS, административную панель и мастер установки.
 package web
 
 import (
@@ -48,7 +41,6 @@ func newInstanceID() string {
 	return hex.EncodeToString(b[:])
 }
 
-// Server — HTTP-сервер админки/установщика.
 type Server struct {
 	cfg          config.Config
 	log          *slog.Logger
@@ -188,14 +180,12 @@ func (s *Server) SetStore(st store.Store) {
 	s.mu.Unlock()
 }
 
-// getStore возвращает текущее хранилище (или nil).
 func (s *Server) getStore() store.Store {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.store
 }
 
-// Handler возвращает корневой http.Handler с маршрутами.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /", s.handlePortal)
@@ -204,22 +194,18 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /login", s.handleLoginForm)
 	mux.HandleFunc("POST /login", s.publicForm(s.handleLoginSubmit))
 	mux.HandleFunc("POST /logout", s.requireAuth(s.handleLogout))
-	// Сброс пароля по почте: запрос ссылки и установка нового пароля.
 	mux.HandleFunc("GET /reset", s.handleResetForm)
 	mux.HandleFunc("POST /reset", s.publicForm(s.handleResetSubmit))
 	mux.HandleFunc("GET /reset/confirm", s.handleResetConfirm)
 	mux.HandleFunc("POST /reset/confirm", s.publicForm(s.handleResetConfirm))
-	// Подтверждение адреса почты: переход по ссылке из письма (без входа —
-	// ссылка может быть открыта на другом устройстве/в другом браузере).
+	// Ссылку подтверждения можно открыть без сессии, в том числе на другом устройстве.
 	mux.HandleFunc("GET /verify", s.handleVerifyConfirm)
-	// Регистрация по ссылке-приглашению (без входа — ссылка из письма).
 	mux.HandleFunc("GET /invite", s.handleInvite)
 	mux.HandleFunc("POST /invite", s.publicForm(s.handleInvite))
 	mux.HandleFunc("GET /dashboard", s.requireAuth(s.handleDashboard))
 	mux.HandleFunc("GET /dashboard/popular", s.requireAuth(s.handleDashboardPopular))
 	mux.HandleFunc("GET /dashboard/events/download", s.requireAuth(s.handleEventsDownload))
-	// Публичный просмотр библиотеки доступен и гостям (без входа). Загрузка
-	// файлов, читалка и полка — только для авторизованных (ниже).
+	// Гостям доступны каталог и карточки. Выдача файлов проверяет сессию.
 	mux.HandleFunc("GET /library", s.optionalAuth(s.handleLibraryIndex))
 	mux.HandleFunc("GET /library/books", s.optionalAuth(s.handleLibraryBooks))
 	mux.HandleFunc("GET /library/catalog/{id}", s.optionalAuth(s.handleLibraryCatalog))
@@ -231,18 +217,15 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /library/search", s.optionalAuth(s.handleLibrarySearch))
 	mux.HandleFunc("GET /library/suggest", s.optionalAuth(s.handleLibrarySuggest))
 	mux.HandleFunc("GET /library/new", s.optionalAuth(s.handleLibraryNew))
-	// Скачивание, чтение и прогресс — только для авторизованных.
 	mux.HandleFunc("GET /library/book/{id}/download", s.requireAuth(s.handleBookDownload))
 	mux.HandleFunc("GET /library/book/{id}/read", s.requireAuth(s.handleBookRead))
 	mux.HandleFunc("GET /library/book/{id}/html", s.requireAuth(s.handleBookHTML))
 	mux.HandleFunc("POST /library/book/{id}/progress", s.requireAuth(s.handleBookProgress))
-	// Оценки и отзывы: просмотр публичен, действия — только для авторизованных.
 	mux.HandleFunc("POST /library/book/{id}/rate", s.requireAuth(s.handleBookRate))
 	mux.HandleFunc("POST /library/book/{id}/comment", s.requireAuth(s.handleBookCommentAdd))
 	mux.HandleFunc("POST /library/book/{id}/comment/{cid}/delete", s.requireAuth(s.handleBookCommentDelete))
 
-	// OPDS 1.2 (Atom) / 2.0 (JSON) — только для авторизованных (HTTP Basic).
-	// Гостям отдаётся 401 с WWW-Authenticate.
+	// OPDS запрашивает HTTP Basic через ответ 401 с WWW-Authenticate.
 	mux.HandleFunc("GET /opds", s.requireAuthOPDS(s.handleOPDSRoot))
 	mux.HandleFunc("GET /opds/new", s.requireAuthOPDS(s.handleOPDSNew))
 	mux.HandleFunc("GET /opds/books", s.requireAuthOPDS(s.handleOPDSBooks))
@@ -252,8 +235,6 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /opds/series", s.requireAuthOPDS(s.handleOPDSSeries))
 	mux.HandleFunc("GET /opds/genres", s.requireAuthOPDS(s.handleOPDSGenres))
 	mux.HandleFunc("GET /library/shelf", s.requireAuth(s.handleLibraryShelf))
-	// Личные сообщения: только для авторизованных. Опрос новых сообщений
-	// (/messages/{id}/poll) отдаёт JSON для «живого» обновления страницы.
 	mux.HandleFunc("GET /messages", s.requireAuth(s.handleMessagesList))
 	mux.HandleFunc("POST /messages/new", s.requireAuth(s.handleMessageNew))
 	mux.HandleFunc("GET /messages/{id}", s.requireAuth(s.handleMessageThread))
@@ -270,9 +251,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /settings", s.requireAuth(s.requireMinRole("moderator", s.handleSection("settings"))))
 	mux.HandleFunc("POST /settings/scan-dirs", s.requireAuth(s.requireRole("admin", s.handleSaveScanPaths)))
 	mux.HandleFunc("POST /settings/clear-library", s.requireAuth(s.requireRole("admin", s.handleClearLibrary)))
-	// Сброс кеша метаданных (обложки, аннотации, переводчик) без перескана.
 	mux.HandleFunc("POST /settings/clear-cache", s.requireAuth(s.requireRole("admin", s.handleClearCache)))
-	// Почта (SMTP): раздел настроек и действия с почтовым сервером.
 	mux.HandleFunc("POST /settings/mail", s.requireAuth(s.requireRole("admin", s.handleSaveMail)))
 	mux.HandleFunc("POST /settings/mail/verify", s.requireAuth(s.requireRole("admin", s.handleVerifyMail)))
 	mux.HandleFunc("POST /settings/mail/test", s.requireAuth(s.requireRole("admin", s.handleTestMail)))
@@ -283,22 +262,17 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /settings/whatsapp", s.requireChatAuth(s.requireRole("admin", s.handleWhatsAppSetup)))
 	mux.HandleFunc("POST /settings/genres", s.requireAuth(s.requireMinRole("moderator", s.handleSaveGenre)))
 	mux.HandleFunc("POST /library/book/{id}/genres", s.requireAuth(s.requireMinRole("moderator", s.handleSaveBookGenres)))
-	// Брендирование сайта (Настройки → Общие): только admin.
 	mux.HandleFunc("POST /settings/general/base-url", s.requireAuth(s.requireRole("admin", s.handleSaveBaseURL)))
 	mux.HandleFunc("POST /settings/general", s.requireAuth(s.requireRole("admin", s.handleBrandingAbout)))
 	mux.HandleFunc("POST /settings/log", s.requireAuth(s.requireRole("admin", s.handleSaveLogSettings)))
 	mux.HandleFunc("POST /settings/general/logo", s.requireAuth(s.requireRole("admin", s.handleBrandingLogo)))
 	mux.HandleFunc("POST /settings/general/hero", s.requireAuth(s.requireRole("admin", s.handleBrandingHero)))
-	// Картинки брендирования — публичные (видны на главной и в шапке).
 	mux.HandleFunc("GET /branding/logo", s.handleBrandingLogoServe)
 	mux.HandleFunc("GET /branding/hero", s.handleBrandingHeroServe)
-	// Обновления (самообновление): проверка и применение — только admin.
 	mux.HandleFunc("GET /settings/update", s.requireAuth(s.requireRole("admin", s.handleUpdatePage)))
 	mux.HandleFunc("POST /settings/update/check", s.requireAuth(s.requireRole("admin", s.handleUpdatePageCheck)))
 	mux.HandleFunc("POST /settings/update/apply", s.requireAuth(s.requireRole("admin", s.handleUpdatePageApply)))
-	// Пользователи: создание/деактивация/пароль — модератор и выше (с
-	// ограничениями по рангу см. settings_users.go); смена роли и удаление —
-	// только admin.
+	// Обработчики дополнительно проверяют, может ли актор управлять целевым пользователем.
 	mux.HandleFunc("POST /settings/users/create", s.requireAuth(s.requireMinRole("moderator", s.handleUserCreate)))
 	mux.HandleFunc("POST /settings/users/{id}/role", s.requireAuth(s.requireRole("admin", s.handleUserRole)))
 	mux.HandleFunc("POST /settings/users/{id}/active", s.requireAuth(s.requireMinRole("moderator", s.handleUserActive)))
@@ -319,12 +293,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /settings/profile/whatsapp/unlink", s.requireChatAuth(s.handleWhatsAppUnlink))
 	mux.HandleFunc("POST /settings/profile/whatsapp/notifications", s.requireChatAuth(s.handleWhatsAppNotifications))
 	mux.HandleFunc("POST /settings/profile/verify", s.requireAuth(s.handleResendVerification))
-	// Подтверждение адреса 6-значным кодом из письма (вводится в профиле).
 	mux.HandleFunc("POST /settings/profile/verify/code", s.requireAuth(s.handleVerifyCode))
 	mux.HandleFunc("GET /settings/avatar", s.requireAuth(s.handleAvatarServe))
 	mux.HandleFunc("GET /healthz", s.handleHealth)
-	// Самообновление: статус — чтение, проверка/применение — POST
-	// (CSRF проверяется в requireAuth → csrfGuard). Только role admin.
 	mux.HandleFunc("GET /api/admin/update",
 		s.requireAuth(s.requireRole("admin", s.handleUpdateStatus)))
 	mux.HandleFunc("POST /api/admin/update/check",
@@ -333,9 +304,6 @@ func (s *Server) Handler() http.Handler {
 		s.requireAuth(s.requireRole("admin", s.handleUpdateApply)))
 	mux.HandleFunc("GET /api/health", s.handleHealth)
 	mux.HandleFunc("GET /api/version", s.handleVersion)
-	// Аутентификация выполняется в каждом обработчике (requireAuth), поэтому
-	// CSRF-middleware подключается после неё — внутри requireAuth (см. ниже):
-	// иначе currentUser ещё пуст и привязка токена к пользователю не сработает.
 	mux.Handle("GET /static/", http.FileServer(http.FS(staticFS)))
 	return s.demoGuard(mux, s.withAccessLog(s.withThemeCookie(mux)))
 }
@@ -404,7 +372,6 @@ func (s *Server) withAccessLog(next http.Handler) http.Handler {
 // исходный ResponseWriter — иначе ломается потоковая отдача файлов.
 func (r *statusRecorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }
 
-// withThemeCookie запоминает выбранную тему в cookie.
 func (s *Server) withThemeCookie(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if t := r.URL.Query().Get("theme"); isKnownTheme(t) {
@@ -436,7 +403,6 @@ func (s *Server) withThemeCookie(next http.Handler) http.Handler {
 	})
 }
 
-// isInstalled проверяет, пройден ли мастер установки.
 func (s *Server) isInstalled(ctx context.Context) bool {
 	st := s.getStore()
 	if st == nil {
@@ -450,7 +416,6 @@ func (s *Server) isInstalled(ctx context.Context) bool {
 	return ok
 }
 
-// render рендерит страницу (layout + контент) в ответ.
 func (s *Server) render(w http.ResponseWriter, r *http.Request, page string, data map[string]any) {
 	tmpl, ok := s.pages[page]
 	if !ok {
@@ -488,7 +453,6 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, page string, dat
 	}
 }
 
-// baseData — общие данные для шаблонов (с учётом выбранной темы).
 func (s *Server) baseData(r *http.Request) map[string]any {
 	var user *store.User
 	if u := currentUser(r); u != nil {
@@ -544,7 +508,6 @@ func (s *Server) baseData(r *http.Request) map[string]any {
 	return data
 }
 
-// handlePortal — главная страница библиотеки.
 func (s *Server) handlePortal(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != "/" {
 		http.NotFound(w, r)
@@ -562,7 +525,6 @@ func (s *Server) handlePortal(w http.ResponseWriter, r *http.Request) {
 	s.render(w, r, "library_home", data)
 }
 
-// handleDashboard — главная админки со статистикой (требует входа).
 func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 	data := s.baseData(r)
 	data["Installed"] = true
@@ -592,7 +554,6 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 	s.render(w, r, "home", data)
 }
 
-// handleHealth — состояние сервиса (GET /api/health, алиас /healthz).
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	status := "ok"
 	db := string(s.cfg.DBType)
@@ -618,7 +579,6 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// handleVersion — версия и сведения о сборке (GET /api/version).
 func (s *Server) handleVersion(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"version":  version.Version,
@@ -638,7 +598,6 @@ func (s *Server) requireInstalled(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
-// handleSection рендерит раздел админки с общим каркасом.
 func (s *Server) handleSection(nav string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !s.requireInstalled(w, r) {

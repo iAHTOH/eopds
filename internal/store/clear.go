@@ -5,7 +5,6 @@ import (
 	"fmt"
 )
 
-// ClearResult — счётчики удалённых записей после очистки библиотеки.
 type ClearResult struct {
 	Books    int64
 	Authors  int64
@@ -14,12 +13,8 @@ type ClearResult struct {
 	Catalogs int64
 }
 
-// ClearLibrary полностью очищает каталог книг: книги и связанные сущности
-// (авторы, серии, каталоги) вместе со связями и производными данными
-// (обложки, закладки, кэш аннотаций, скачивания, полка).
-//
+// ClearLibrary удаляет книги со связями и производными данными в одной транзакции.
 // Справочник жанров, пользователи и настройки сохраняются.
-// Всё выполняется в одной транзакции — либо целиком, либо никак.
 func (s *DBStore) ClearLibrary(ctx context.Context) (ClearResult, error) {
 	return s.ClearLibraryProgress(ctx, nil)
 }

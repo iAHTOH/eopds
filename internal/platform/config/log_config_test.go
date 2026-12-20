@@ -6,8 +6,6 @@ import (
 	"testing"
 )
 
-// TestLogLevelFromEnv — уровень журнала берётся из EOPDS_LOG_LEVEL,
-// некорректное значение не роняет конфиг, а заменяется умолчанием.
 func TestLogLevelFromEnv(t *testing.T) {
 	cases := []struct {
 		env  string
@@ -34,8 +32,6 @@ func TestLogLevelFromEnv(t *testing.T) {
 	}
 }
 
-// TestLogHTTPFlagFromEnv — флаг построчного журнала запросов по умолчанию
-// выключен и включается только явным true/1.
 func TestLogHTTPFlagFromEnv(t *testing.T) {
 	cases := []struct {
 		env  string
@@ -60,8 +56,6 @@ func TestLogHTTPFlagFromEnv(t *testing.T) {
 	}
 }
 
-// TestLogSectionInConfigFile — секция log в config.json читается, а при
-// сохранении пишется только отличие от умолчаний (иначе файл мусорится).
 func TestLogSectionInConfigFile(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.json")
@@ -113,7 +107,6 @@ func TestLogSectionInConfigFile(t *testing.T) {
 	}
 }
 
-// containsKey проверяет наличие подстроки (простая, без лишних импортов).
 func containsKey(s, sub string) bool {
 	for i := 0; i+len(sub) <= len(s); i++ {
 		if s[i:i+len(sub)] == sub {

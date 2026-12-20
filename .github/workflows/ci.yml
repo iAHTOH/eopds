@@ -58,8 +58,7 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      # Smoke: образ реально стартует и /healthz отвечает 200 без БД
-      # (status=no-db — сервер поднимается и показывает мастер установки).
+      # На чистом запуске /healthz может вернуть status=no-db.
       - name: Smoke test (container boots, /healthz 200)
         run: |
           set -euo pipefail
@@ -78,7 +77,6 @@ jobs:
             docker rm -f eopds-smoke || true
             exit 1
           fi
-          # версия/commit присутствуют в ответе
           echo "$body" | grep -q '"version"' || { echo "::error::нет поля version"; exit 1; }
           docker rm -f eopds-smoke || true
 

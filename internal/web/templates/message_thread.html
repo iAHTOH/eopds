@@ -1,6 +1,4 @@
 {{define "content"}}
-{{/* Переписка: сообщения + форма отправки. Новые сообщения подгружаются
-     опросом /messages/{id}/poll и дописываются в список без перезагрузки. */}}
 <div class="messages-wrap thread-wrap"
      data-conv="{{.Conv.ID}}" data-last="{{.LastID}}" data-poll="/messages/{{.Conv.ID}}/poll">
   <header class="thread-head">

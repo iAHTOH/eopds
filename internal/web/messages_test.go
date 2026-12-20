@@ -17,7 +17,6 @@ import (
 // собеседника, отметить прочитанным. Проверяет сквозной путь: формы,
 // обработчики, запросы к хранилищу (включая порядок времени сообщений).
 
-// seedPeer создаёт активного читателя с паролем password.
 func seedPeer(t *testing.T, st store.Store, login string) int64 {
 	t.Helper()
 	db := st.(*store.DBStore)

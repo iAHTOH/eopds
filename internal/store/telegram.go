@@ -10,7 +10,6 @@ import (
 
 var ErrTelegramLinked = errors.New("store: Telegram is already linked")
 
-// TelegramID возвращает идентификатор привязанного аккаунта.
 func (s *DBStore) TelegramID(ctx context.Context, userID int64) (int64, error) {
 	var id int64
 	err := s.db.QueryRowContext(ctx,

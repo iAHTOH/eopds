@@ -8,8 +8,6 @@ import (
 	"time"
 )
 
-// TestScanCancelStopsRunning — POST /scan/cancel прерывает идущий скан:
-// контекст scansvc отменяется, состояние помечается «cancelled».
 func TestScanCancelStopsRunning(t *testing.T) {
 	srv, _ := newTestServer(t)
 
@@ -45,7 +43,6 @@ func TestScanCancelStopsRunning(t *testing.T) {
 	}
 }
 
-// TestScanCancelWhenIdle — отмена без скана безопасна (stopped=false).
 func TestScanCancelWhenIdle(t *testing.T) {
 	srv, _ := newTestServer(t)
 	tok, sess, csrfC := adminSession(t, srv)

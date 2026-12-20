@@ -140,7 +140,6 @@ func withUserID(args map[string]string, uid int64) map[string]string {
 	return out
 }
 
-// translatorFor возвращает функцию перевода для языка запроса.
 func (s *Server) translatorFor(r *http.Request) func(string) string {
 	return s.i18n.Translator(resolveLang(r))
 }

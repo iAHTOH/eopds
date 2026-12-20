@@ -5,12 +5,7 @@ import (
 	"testing"
 )
 
-// TestClearCachedMetadata — «Очистить кеш» возвращает книгу в состояние
-// «ещё не читали»: аннотация и переводчик сбрасываются в NULL, обложки
-// удаляются, а сами книги и их названия остаются на месте.
-//
-// Это главная гарантия кнопки: библиотека не должна пострадать, сбрасываться
-// обязан только производный кеш.
+// Очистка обложек, аннотаций и переводчиков должна сохранять книги и их названия.
 func TestClearCachedMetadata(t *testing.T) {
 	libDir := t.TempDir()
 	writeBook(t, libDir, "god.fb2", fb2WithAnnotation)
@@ -71,11 +66,7 @@ func TestClearCachedMetadata(t *testing.T) {
 	}
 }
 
-// TestClearCachedMetadataThenRefill — после очистки кеша метаданные снова
-// дочитываются из файла при открытии карточки.
-//
-// Проверяет, что очистка не «залипает»: кеш не выключен навсегда, а именно
-// сброшен.
+// После сброса карточка снова дочитывает метаданные из файла.
 func TestClearCachedMetadataThenRefill(t *testing.T) {
 	libDir := t.TempDir()
 	writeBook(t, libDir, "god.fb2", fb2WithAnnotation)
@@ -104,9 +95,7 @@ func TestClearCachedMetadataThenRefill(t *testing.T) {
 	}
 }
 
-// TestIsCoverCacheName — разбор имён файлов кеша обложек.
-// Всё, что не <цифры>.<ext>, не удаляется: в каталоге могут оказаться
-// посторонние файлы.
+// Посторонние файлы в каталоге кеша должны пережить очистку.
 func TestIsCoverCacheName(t *testing.T) {
 	yes := []string{"1.jpg", "12345.jpeg", "999.png", "7.webp"}
 	no := []string{"config.json", "abc.jpg", "12_3.jpg", ".jpg", "12.", "readme", "12.jpg.tmp"}
@@ -122,10 +111,6 @@ func TestIsCoverCacheName(t *testing.T) {
 	}
 }
 
-// TestCacheSize — размер кеша считается до и обнуляется после очистки.
-//
-// Показатель нужен рядом с кнопкой: без него «сброшено 0» не отличить
-// от «кнопка не нажалась».
 func TestCacheSize(t *testing.T) {
 	libDir := t.TempDir()
 	writeBook(t, libDir, "god.fb2", fb2WithAnnotation)

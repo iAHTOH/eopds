@@ -13,12 +13,7 @@ import (
 	"github.com/iAHTOH/eopds/internal/store"
 )
 
-// TestLogLevelAppliesAtRuntime — уровень журнала, сохранённый из
-// «Настройки → Журнал», применяется сразу: без перезапуска контейнера.
-//
-// Смысл теста в том, что slogLevel (LevelVar) и состояние сервера должны
-// меняться вместе. Если поменять только одно из них, UI будет показывать
-// debug, а журнал продолжит молчать.
+// Сохранение уровня должно влиять на уже работающий логгер без перезапуска.
 func TestLogLevelAppliesAtRuntime(t *testing.T) {
 	srv, st := newTestServer(t)
 	ctx := context.Background()
@@ -48,8 +43,6 @@ func TestLogLevelAppliesAtRuntime(t *testing.T) {
 	}
 }
 
-// TestLogSettingsPersist — настройки журнала переживают перезапуск:
-// новый сервер читает их из БД.
 func TestLogSettingsPersist(t *testing.T) {
 	srv, st := newTestServer(t)
 	ctx := context.Background()
@@ -75,8 +68,6 @@ func TestLogSettingsPersist(t *testing.T) {
 	}
 }
 
-// TestLogSettingsRejectBadLevel — некорректный уровень в БД не ломает старт:
-// действует значение из конфига.
 func TestLogSettingsRejectBadLevel(t *testing.T) {
 	srv, st := newTestServer(t)
 	ctx := context.Background()
@@ -98,10 +89,7 @@ func TestLogSettingsRejectBadLevel(t *testing.T) {
 	_ = srv
 }
 
-// TestScanLoggerForUsesCurrentLevel — сканер получает текущий уровень.
-//
-// Раньше сканер был жёстко привязан к LevelInfo, поэтому тайминги скана
-// нельзя было увидеть, не правя код.
+// Уровень сканера должен меняться вместе с уровнем журнала, чтобы включались тайминги.
 func TestScanLoggerForUsesCurrentLevel(t *testing.T) {
 	srv, _ := newTestServer(t)
 
@@ -115,8 +103,6 @@ func TestScanLoggerForUsesCurrentLevel(t *testing.T) {
 	}
 }
 
-// TestClearCacheHandler — кнопка сбрасывает кеш и перенаправляет обратно
-// в раздел сканирования с результатом.
 func TestClearCacheHandler(t *testing.T) {
 	srv, st := newTestServer(t)
 	ctx := context.Background()
@@ -157,8 +143,6 @@ func TestClearCacheHandler(t *testing.T) {
 	}
 }
 
-// TestClearCacheHandlerRequiresConfirm — без подтверждения ничего не
-// сбрасывается: действие всё же меняет данные.
 func TestClearCacheHandlerRequiresConfirm(t *testing.T) {
 	srv, st := newTestServer(t)
 	ctx := context.Background()

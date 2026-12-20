@@ -34,14 +34,7 @@ func writeINPXWithTitle(t *testing.T, path, title string) {
 	_ = f.Close()
 }
 
-// TestScanINPXLeavesLazyMetadataUnloaded — сканирование по индексу НЕ должно
-// заполнять ленивые поля (аннотацию и переводчика): в индексе их нет, а
-// читать ради них файлы во время скана нельзя (700k файлов).
-//
-// Аннотация остаётся пустой, а флаг annotation_loaded — NULL ("ещё не
-// читали файл"), чтобы карточка книги дочитала её при первом открытии
-// (см. store.BookCover). Если флаг случайно выставить, аннотация из файла
-// не появится уже никогда.
+// После импорта INPX ленивые поля остаются NULL, чтобы карточка дочитала их из FB2.
 func TestScanINPXLeavesLazyMetadataUnloaded(t *testing.T) {
 	const title = "Книга из индекса без аннотации"
 	root := t.TempDir()

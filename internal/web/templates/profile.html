@@ -10,7 +10,6 @@
     {{if .FlashOK}}<div class="alert alert-ok" role="status">{{.FlashOK}}</div>{{end}}
     {{if .MustChangePassword}}<div class="alert" role="alert">{{T "profile.must_change_banner"}}</div>{{end}}
 
-    {{/* Аватар + краткая сводка */}}
     <section class="prof-identity">
       <div class="prof-avatar-wrap">
         {{if .HasAvatar}}
@@ -44,7 +43,6 @@
       </div>
     </section>
 
-    {{/* Основные данные */}}
     <h2 class="section-title" id="main">{{T "profile.section_main"}}</h2>
     <form method="post" action="/settings/profile" autocomplete="off" id="prefs-form">
   {{csrfField}}
@@ -57,9 +55,7 @@
         <input type="email" name="email" value="{{.Email}}" placeholder="name@example.com"></label>
       <p class="muted small">{{T "profile.email_hint"}}</p>
 
-      {{/* Подтверждение адреса: состояние + повторная отправка письма + ввод
-           6-значного кода из письма. Внутри формы профиля, чтобы всё было
-           рядом с полем почты; у элементов — свои formaction/method. */}}
+      {{/* Действия с подтверждением адреса переопределяют action формы профиля через formaction. */}}
       {{if .Email}}
       <div class="prof-verify">
         {{if .EmailVerified}}
@@ -74,10 +70,7 @@
         {{end}}
         {{end}}
       </div>
-      {{/* Форма ввода 6-значного кода — только когда код ДЕЙСТВИТЕЛЬНО
-           отправлен: есть ожидающий код-токен (.EmailCodePending) и адрес
-           ещё не подтверждён. После подтверждения или до отправки письма
-           поле не показывается. */}}
+      {{/* Поле кода видно только при наличии действующего токена для неподтверждённого адреса. */}}
       {{if .EmailCodePending}}
       <div class="prof-code">
         <label class="row pref-row"><span>{{T "profile.email_code_label"}}</span>
@@ -95,8 +88,6 @@
       {{end}}
 
       <h2 class="section-title">{{T "profile.section_prefs"}}</h2>
-      {{/* Предпочтения — строки «подпись слева, поле справа», поле прижато
-           к правому краю (как у блока «Профиль»). */}}
       <label class="row pref-row"><span>{{T "profile.pref_lang"}}</span>
         <select name="pref_lang">
           <option value="" {{if eq .PrefLang ""}}selected{{end}}>{{T "profile.pref_default"}}</option>
@@ -124,11 +115,7 @@
       {{end}}
       {{if not .DemoMode}}
       <h2 class="section-title" id="notify">{{T "profile.section_notify"}}</h2>
-      {{/* Подписки на письма. Отправляются отдельной формой на каждой
-           странице: здесь — на новой странице, на странице профиля НЕ
-           отправляются (сервер только сохраняет состояние). */}}
-      {{/* Переключатель (как «Полный скан» в разделе «Сканирование»):
-           ввод принадлежит форме профиля через атрибут form. */}}
+      {{/* Атрибут form связывает переключатель с формой профиля. */}}
       <label class="switch">
         <input type="checkbox" form="prefs-form" name="notify_new_books" value="1"
                {{if .NotifyNewBooks}}checked{{end}}>
@@ -143,7 +130,6 @@
       </div>
     </form>
 
-    {{/* 18+ */}}
     <h2 class="section-title" id="adult">{{T "profile.adult_title"}}</h2>
     <div class="prof-adult">
       <span class="prof-adult-label">{{T "profile.adult_label"}}</span>
@@ -156,8 +142,6 @@
     <p class="muted small">{{T "profile.adult_hint"}}</p>
 </div>
 
-{{/* Отдельные модули: каждый — самостоятельная карточка .card рядом с
-     профилем (не внутри его рамки). */}}
 {{if .OPDSURL}}
 <div class="card settings-content" id="opds">
   <h2 class="section-title">{{T "profile.opds_title"}}</h2>

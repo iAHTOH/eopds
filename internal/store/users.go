@@ -91,7 +91,6 @@ func (s *DBStore) CreateUser(ctx context.Context, username, email, passwordHash,
 	return id, nil
 }
 
-// GetUserByUsername ищет пользователя по логину.
 func (s *DBStore) GetUserByUsername(ctx context.Context, username string) (*User, error) {
 	q := fmt.Sprintf("SELECT %s FROM users WHERE username = %s", s.userSelectCols(), s.ph(1))
 	u, err := scanUser(s.db.QueryRowContext(ctx, q, username))
@@ -153,7 +152,6 @@ func asBool(v any) bool {
 	}
 }
 
-// SetSetting сохраняет настройку (upsert).
 func (s *DBStore) SetSetting(ctx context.Context, key, value string, updatedBy int64) error {
 	var byArg any
 	if updatedBy > 0 {
@@ -173,7 +171,6 @@ func (s *DBStore) SetSetting(ctx context.Context, key, value string, updatedBy i
 	return nil
 }
 
-// GetSetting читает настройку.
 func (s *DBStore) GetSetting(ctx context.Context, key string) (string, error) {
 	q := fmt.Sprintf("SELECT value FROM settings WHERE key = %s", s.ph(1))
 	var v string
@@ -209,7 +206,6 @@ func isUniqueViolation(err error) bool {
 		strings.Contains(msg, "constraint failed")
 }
 
-// SetUserPasswordHash обновляет хеш пароля пользователя по id.
 func (s *DBStore) SetUserPasswordHash(ctx context.Context, id int64, passwordHash string) error {
 	if passwordHash == "" {
 		return errors.New("store: empty password hash")

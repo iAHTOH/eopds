@@ -1,19 +1,6 @@
-// Package emailcheck — проверка адресов электронной почты EOPDS.
-//
-// Проверка сознательно ограничена тем, что можно сделать надёжно и без
-// «шпионских» приёмов:
-//
-//  1. Синтаксис по RFC 5322 (net/mail) + обязательная точка в домене.
-//  2. Наличие домена — A/AAAA-запись, либо MX-запись (для получения почты
-//     есть и «эффект неявного MX» — A-запись домена).
-//
-// SMTP-пробинг (RCPT TO) намеренно НЕ делается: он недостоверен (catch-all,
-// greylisting), часто блокируется провайдерами и выглядит как разведка
-// адресов. Единственное надёжное подтверждение адреса — переход по ссылке
-// из письма (double opt-in), это отдельный сценарий.
-//
-// Результаты кэшируются в памяти: и положительные, и отрицательные, с TTL,
-// чтобы не дёргать DNS на каждый запрос из интерфейса.
+// Package emailcheck проверяет синтаксис адреса и записи MX либо A/AAAA его домена.
+// Кешируются как положительные, так и отрицательные DNS-ответы.
+// Принадлежность адреса подтверждается письмом: SMTP-пробинг ненадёжен при catch-all и greylisting.
 package emailcheck
 
 import (
@@ -36,7 +23,6 @@ const (
 	StatusNotNeeded = "skipped"   // проверка отключена в настройках
 )
 
-// Result — итог проверки адреса.
 type Result struct {
 	Address string
 	Status  string
@@ -49,7 +35,6 @@ type Result struct {
 	Err string
 }
 
-// Valid сообщает, что адрес пригоден к отправке.
 func (r Result) Valid() bool { return r.Status == StatusOK }
 
 // ReasonKey — ключ i18n с пояснением результата.
@@ -80,10 +65,8 @@ type Resolver interface {
 // LookupMX всегда возвращает пустой список, решения принимает LookupHost.
 type ResolverFunc func(ctx context.Context, host string) ([]string, error)
 
-// LookupMX реализует Resolver.
 func (f ResolverFunc) LookupMX(context.Context, string) ([]*net.MX, error) { return nil, nil }
 
-// LookupHost реализует Resolver.
 func (f ResolverFunc) LookupHost(ctx context.Context, host string) ([]string, error) {
 	return f(ctx, host)
 }
@@ -175,7 +158,6 @@ func (c *Checker) Check(ctx context.Context, address string) Result {
 	return res
 }
 
-// lookup выполняет DNS-запросы для домена.
 func (c *Checker) lookup(ctx context.Context, addr, domain string) Result {
 	res := Result{Address: addr, Domain: domain, CheckedAt: time.Now().UnixMilli()}
 	timeout := c.Timeout

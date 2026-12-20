@@ -6,10 +6,7 @@ import (
 	"github.com/iAHTOH/eopds/internal/store"
 )
 
-// TestMayDownloadBook проверяет правила выдачи файла книги.
-//
-// Ограниченные книги — изъятые из публичного каталога: карточка видна всем,
-// файл выдаётся модератору/админу всегда, читателю — по праву allow_adult.
+// Изъятые книги остаются видимыми в каталоге, но выдача файла проверяет права.
 func TestMayDownloadBook(t *testing.T) {
 	reader := &store.User{ID: 2, Username: "reader", Role: "reader"}
 	readerAllowed := &store.User{ID: 3, Username: "vip", Role: "reader", AllowAdult: true}
@@ -41,8 +38,7 @@ func TestMayDownloadBook(t *testing.T) {
 	}
 }
 
-// TestCanOpenRestricted проверяет, что модератор и админ не блокируются
-// собственным правилом: иначе нельзя управлять каталогом изнутри.
+// Модератору нужен доступ к файлу, чтобы проверять ограниченные книги.
 func TestCanOpenRestricted(t *testing.T) {
 	if !canOpenRestricted(&store.User{Role: "moderator"}) {
 		t.Error("модератор должен иметь доступ к ограниченным книгам")

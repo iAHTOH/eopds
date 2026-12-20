@@ -8,7 +8,6 @@ import (
 	"testing"
 )
 
-// fakeResolver — подменный DNS-резолвер.
 type fakeResolver struct {
 	mx   map[string][]*net.MX
 	host map[string][]string
@@ -112,7 +111,6 @@ func TestCheckCache(t *testing.T) {
 	}
 }
 
-// countingResolver считает вызовы LookupHost.
 type countingResolver struct {
 	inner *fakeResolver
 	calls *int

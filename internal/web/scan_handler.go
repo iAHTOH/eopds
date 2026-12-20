@@ -10,7 +10,6 @@ import (
 	"github.com/iAHTOH/eopds/internal/store"
 )
 
-// defaultScanExts — расширения книг по умолчанию для веб-сканирования.
 var defaultScanExts = []string{".fb2", ".fb2.zip"}
 
 // handleScanRun запускает сканирование каталогов из настроек (scan.paths)
@@ -94,7 +93,6 @@ func (s *Server) handleScanRun(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, back, http.StatusSeeOther)
 }
 
-// formatDuration форматирует длительность по-человечески (ч/м/с).
 func formatDuration(d time.Duration) string {
 	d = d.Round(time.Second)
 	h := int(d.Hours())

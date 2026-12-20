@@ -1,12 +1,5 @@
-// Package auth — хэширование паролей для EOPDS.
-//
-// Используется PBKDF2-HMAC-SHA256 (crypto/pbkdf2, stdlib): без внешних
-// зависимостей, CGO выключен. Формат хранения:
-//
-//	pbkdf2-sha256$<iter>$<salt_b64>$<hash_b64>
-//
-// Параметры по умолчанию пересматриваются по мере роста производительности;
-// при проверке параметры берутся из сохранённой строки (прямая совместимость).
+// Package auth хранит хеши паролей в формате pbkdf2-sha256$<iter>$<salt_b64>$<hash_b64>.
+// Проверка использует параметры сохранённого хеша для совместимости со старыми записями.
 package auth
 
 import (
@@ -54,7 +47,6 @@ func hashWith(password string, iter int) (string, error) {
 		base64.RawStdEncoding.EncodeToString(key)), nil
 }
 
-// VerifyPassword проверяет пароль против сохранённого хэша.
 func VerifyPassword(password, encoded string) (bool, error) {
 	if !strings.HasPrefix(encoded, schemePrefix) {
 		return false, ErrInvalidHash

@@ -1,10 +1,6 @@
-# Рантайм-образ для релиза через goreleaser (dockers_v2).
-# Бинарник eopds уже собран goreleaser и лежит в контексте сборки в
-# подкаталоге платформы: $TARGETPLATFORM/eopds (например linux/amd64/eopds).
+# GoReleaser передаёт готовый бинарник в $TARGETPLATFORM/eopds.
 FROM alpine:3.24
 
-# TARGETPLATFORM прокидывается BuildKit (linux/amd64, linux/arm64).
-# Бинарник лежит в контексте как $TARGETPLATFORM/eopds.
 ARG TARGETPLATFORM
 
 RUN apk add --no-cache ca-certificates tzdata wget \

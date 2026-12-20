@@ -10,7 +10,6 @@ import (
 	meta "github.com/iAHTOH/eopds/internal/media/metadata"
 )
 
-// IngestBook — данные книги для импорта в БД (из записи сканера).
 type IngestBook struct {
 	Missing              meta.MissingFields
 	LegacyFilename       string // прежний ключ вложенного ZIP-элемента, если имя было однозначным
@@ -43,7 +42,6 @@ type IngestBook struct {
 
 var errBookNotImported = errors.New("no book needed a restriction update")
 
-// IngestResult — что произошло при импорте книги.
 type IngestResult struct {
 	BookID  int64
 	Created bool // true — книга добавлена, false — обновлена существующая

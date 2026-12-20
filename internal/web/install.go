@@ -12,7 +12,6 @@ import (
 	"github.com/iAHTOH/eopds/internal/store"
 )
 
-// installData — данные формы установки.
 type installData struct {
 	Error string
 
@@ -29,7 +28,6 @@ type installData struct {
 	Email    string
 }
 
-// installView собирает данные для шаблона установки.
 func (s *Server) installView(r *http.Request, d installData) map[string]any {
 	data := s.baseData(r)
 	data["Title"] = "Установка"
@@ -46,7 +44,6 @@ func (s *Server) installView(r *http.Request, d installData) map[string]any {
 	return data
 }
 
-// handleInstallForm показывает мастер установки.
 func (s *Server) handleInstallForm(w http.ResponseWriter, r *http.Request) {
 	if s.isInstalled(r.Context()) {
 		http.Redirect(w, r, "/", http.StatusSeeOther)
@@ -63,7 +60,6 @@ func (s *Server) handleInstallForm(w http.ResponseWriter, r *http.Request) {
 	s.render(w, r, "install", s.installView(r, d))
 }
 
-// handleInstallSubmit обрабатывает отправку мастера установки.
 func (s *Server) handleInstallSubmit(w http.ResponseWriter, r *http.Request) {
 	if s.isInstalled(r.Context()) {
 		http.Redirect(w, r, "/", http.StatusSeeOther)

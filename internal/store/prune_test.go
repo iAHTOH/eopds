@@ -5,8 +5,6 @@ import (
 	"testing"
 )
 
-// TestPruneCatalogsKeepsUsedAndParents — prune удаляет только пустые листья,
-// оставляя каталоги с книгами и их родителей.
 func TestPruneCatalogsKeepsUsedAndParents(t *testing.T) {
 	plain := newTestStore(t)
 	st := plain.(*DBStore)

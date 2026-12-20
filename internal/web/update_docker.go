@@ -1,30 +1,9 @@
 package web
 
-// Самообновление в контейнере (Docker OTA).
-//
-// В контейнере заменить бинарник на месте нельзя, поэтому обновление идёт
-// через Docker: пересоздать собственный контейнер из нового образа.
-// Библиотека go-selfupdater намеренно отказывается это делать (нужен доступ
-// к Docker-сокету), поэтому OTA реализована отдельно — этот файл.
-//
-// Механика (как в nginx-ui):
-//
-//  1. Разобрать окружение нашего контейнера: метки compose (проект, service,
-//     файл конфигурации, каталог), текущий образ и команды.
-//  2. Запустить helper-контейнер из того же образа (по умолчанию
-//     "docker:cli"), смонтировав в него Docker-сокет и каталог проекта,
-//     с командой:
-//     docker compose -f <файл> pull <service>
-//     docker compose -f <файл> up -d --no-deps <service>
-//  3. Helper живёт дольше нашего контейнера, поэтому пересоздание пройдёт
-//     без него внутри. Новый контейнер поднимется на новом образе.
-//
-// Протокол ожидания: helper перед пересозданием создаёт файл
-// <statusfile>=prepared; после успешного up — записывает результат
-// (done/failed) с хвостом журнала. Наш процесс опрашивает этот файл:
-//   - prepared — меняют (мы вот-вот будем пересозданы): отвечаем UI и ждём;
-//   - done/failed — если мы дожили, значит пересоздание не сработало:
-//     показываем ошибку и завершаем helper.
+// Docker OTA восстанавливает параметры Compose по меткам текущего контейнера.
+// Вспомогательный контейнер с Docker-сокетом выполняет pull и up -d --no-deps для сервиса.
+// Перед пересозданием он пишет prepared, а после up записывает done или failed.
+// Если исходный процесс получил итоговый статус, его контейнер не был заменён.
 
 import (
 	"bufio"
@@ -51,7 +30,6 @@ var ErrDockerRunning = errors.New("admin: docker update already in progress")
 // ErrLocalImage — образ собран локально без репозитория: pull не поможет.
 var ErrLocalImage = errors.New("admin: locally built image without repository")
 
-// dockerEnv — разобранное окружение для OTA из Docker-контейнера.
 type dockerEnv struct {
 	// Project — имя compose-проекта (com.docker.compose.project).
 	Project string
@@ -75,7 +53,6 @@ type dockerEnv struct {
 	Env map[string]string
 }
 
-// dockerVersion описывает версию API Docker (только интересующие поля).
 type dockerVersion struct {
 	APIVersion string `json:"ApiVersion"`
 }
@@ -97,18 +74,14 @@ type dockerContainerInfo struct {
 	} `json:"Mounts"`
 }
 
-// dockerClient — минимальный клиент Docker API поверх unix-сокета.
-// Использует stdlib, без внешних зависимостей: нужны только несколько
-// эндпоинтов (версия, inspect, создание контейнера, запуск, удаление).
+// dockerClient использует Docker API по Unix-сокету или TCP, заданному в DOCKER_HOST.
 type dockerClient struct {
 	client *http.Client
 	host   string
 	apiVer string
 }
 
-// newDockerClient создаёт клиент по DOCKER_HOST (unix:///path или tcp://host:port)
-// и запрашивает у демона версию API. Возвращает ErrDockerUnavailable, если
-// сокет/демон недоступны.
+// newDockerClient запрашивает версию API. Недоступный Docker даёт ErrDockerUnavailable.
 func newDockerClient() (*dockerClient, error) {
 	host := strings.TrimSpace(os.Getenv("DOCKER_HOST"))
 	if host == "" {
@@ -135,10 +108,7 @@ func newDockerClient() (*dockerClient, error) {
 		base = host
 		transport = http.DefaultTransport
 	}
-	// Таймаут — «короткий» по умолчанию (обычные запросы); скачивание
-	// образа (pullImage) и его прогресс занимают минуты и идут с
-	// собственным клиентом без общего таймаута — иначе Docker обрывает
-	// передачу и слой не загружается («No such image» после «успешного» pull).
+	// Обычные запросы ограничены 15 секундами. Docker может скачивать слои несколько минут.
 	c := &dockerClient{
 		client: &http.Client{Transport: transport, Timeout: 15 * time.Second},
 		host:   base,
@@ -149,7 +119,6 @@ func newDockerClient() (*dockerClient, error) {
 	return c, nil
 }
 
-// url собирает адрес эндпоинта с привязкой к версии API.
 func (c *dockerClient) url(path string) string {
 	return c.host + "/v" + c.apiVer + path
 }
@@ -181,7 +150,6 @@ func (c *dockerClient) detectVersion(ctx context.Context) error {
 	return nil
 }
 
-// inspect запрашивает данные контейнера.
 func (c *dockerClient) inspect(ctx context.Context, id string) (*dockerContainerInfo, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.url("/containers/"+id+"/json"), nil)
 	if err != nil {
@@ -202,7 +170,6 @@ func (c *dockerClient) inspect(ctx context.Context, id string) (*dockerContainer
 	return &info, nil
 }
 
-// dockerCreateRequest — тело запроса на создание helper-контейнера.
 type dockerCreateRequest struct {
 	Image        string            `json:"Image"`
 	Cmd          []string          `json:"Cmd"`
@@ -220,11 +187,8 @@ type dockerHostConfig struct {
 	AutoRemove bool     `json:"AutoRemove"`
 }
 
-// pullImage скачивает образ helper'а (POST /images/create). Нужен, если
-// образа ещё нет локально: Docker Engine API не тянет образ при create
-// (это делает CLI), поэтому без явного pull контейнер создаётся с ошибкой
-// «404 No such image: docker:cli». Если загрузка не удалась, не считаем это
-// фатальным — образ мог уже быть локально, и create всё равно сработает.
+// Docker Engine не скачивает образ при создании контейнера, поэтому pullImage делает это явно.
+// Вызывающий код может продолжить с локальной копией, если загрузка не удалась.
 func (c *dockerClient) pullImage(ctx context.Context, ref string) error {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
 	defer cancel()
@@ -359,7 +323,6 @@ func containerIDFromCgroup() string {
 	return ""
 }
 
-// isHex проверяет, что строка состоит только из шестнадцатеричных цифр.
 func isHex(s string) bool {
 	if len(s) == 0 {
 		return false
@@ -372,7 +335,6 @@ func isHex(s string) bool {
 	return true
 }
 
-// loadDockerEnv собирает всё необходимое для OTA.
 func loadDockerEnv(ctx context.Context, c *dockerClient) (*dockerEnv, error) {
 	id, err := selfContainerID()
 	if err != nil {
@@ -439,7 +401,6 @@ func imageHasRepository(name string) bool {
 	return strings.Contains(name, "/")
 }
 
-// parseEnvList превращает ["K=V", ...] в карту.
 func parseEnvList(list []string) map[string]string {
 	m := make(map[string]string, len(list))
 	for _, kv := range list {
@@ -455,11 +416,7 @@ func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
-// helperScript собирает sh-скрипт, который выполняется в helper-контейнере.
-// statusPath/logPath — пути, как их видит helper (хостовые координаты,
-// каталог проекта смонтирован по своему хостовому пути).
-// composeFile — путь compose-файла, как его видит helper: каталог проекта
-// монтируется по хостовому пути, поэтому абсолютный хостовый путь совпадает.
+// helperScript использует хостовые пути к Compose, статусу и журналу, доступные через bind mounts.
 func (e *dockerEnv) helperScript(composeFile, statusPath, logPath string, pull bool) string {
 	var b strings.Builder
 	b.WriteString("#!/bin/sh\n")
@@ -487,7 +444,6 @@ func (e *dockerEnv) helperScript(composeFile, statusPath, logPath string, pull b
 	return b.String()
 }
 
-// otaStatus — состояние OTA-операции для UI/API.
 type otaStatus struct {
 	Phase    string       `json:"phase"`
 	Origin   string       `json:"origin_instance,omitempty"`
@@ -504,10 +460,7 @@ type otaDownload struct {
 	Total   int64 `json:"total,omitempty"`
 }
 
-// Пути файлов статуса, как их видит наш процесс: каталог конфигурации
-// (bind-mount, общий с хостом). Helper видит тот же файл как
-// <ConfigHostDir>/.ota-status — поэтому получает каталог конфигурации
-// смонтированным по своему хостовому пути (см. startDockerOTA).
+// Процесс и helper используют общий каталог конфигурации для статуса и журнала OTA.
 func otaLocalPaths() (string, string) {
 	dir := configDirInContainer()
 	return dir + "/.ota-status", dir + "/.ota-helper.log"
@@ -654,7 +607,6 @@ func parseOTADownload(r io.Reader) *otaDownload {
 	return result
 }
 
-// tailLines возвращает последние n строк.
 func tailLines(s string, n int) string {
 	lines := strings.Split(strings.TrimSpace(s), "\n")
 	if len(lines) > n {
@@ -663,7 +615,6 @@ func tailLines(s string, n int) string {
 	return strings.Join(lines, "\n")
 }
 
-// updateInContainer сообщает, работает ли процесс в контейнере.
 func updateInContainer() bool {
 	if _, err := os.Stat("/.dockerenv"); err == nil {
 		return true
@@ -720,11 +671,7 @@ func (s *Server) startDockerOTA(ctx context.Context, pull bool) (*dockerEnv, err
 		s.otaMu.Unlock()
 		return nil, err
 	}
-	// Локальная сборка без репозитория: `compose pull` не изменит образ.
-	// Признак — имя образа без репозитория (например, "eopds-go:test" или
-	// "<none>"): у опубликованного образа в имени есть "/" (registry/repo).
-	// Метка com.docker.compose.image содержит digest, поэтому по ней судить
-	// нельзя.
+	// Проверяем имя исходного образа для pull. Метка com.docker.compose.image может хранить digest.
 	if !imageHasRepository(env.Image) {
 		s.otaMu.Unlock()
 		return nil, ErrLocalImage
@@ -826,7 +773,6 @@ func (s *Server) watchOTA(c *dockerClient, helperID string) {
 	c.removeBestEffort(context.Background(), helperID)
 }
 
-// shortID обрезает id контейнера до 12 символов (как docker ps).
 func shortID(id string) string {
 	if len(id) > 12 {
 		return id[:12]

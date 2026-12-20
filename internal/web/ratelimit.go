@@ -25,7 +25,6 @@ type rateLimiter struct {
 	lastGC  time.Time
 }
 
-// newRateLimiter создаёт лимитер: не более limit событий за window.
 func newRateLimiter(limit int, window time.Duration) *rateLimiter {
 	return &rateLimiter{
 		limit:   limit,
@@ -71,7 +70,6 @@ func (l *rateLimiter) Allow(key string) (ok bool, retryAfter time.Duration) {
 	return true, 0
 }
 
-// Reset сбрасывает счётчики (используется в тестах).
 func (l *rateLimiter) Reset() {
 	if l == nil {
 		return

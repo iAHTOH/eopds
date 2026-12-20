@@ -43,7 +43,7 @@
       </div>
     </fieldset>
 
-    <fieldset>
+    <fieldset id="install-admin">
       <legend>{{T "install.admin.legend"}}</legend>
       <label class="row"><span>{{T "install.admin.username"}}</span>
         <input name="username" value="{{.Username}}" required minlength="3" placeholder="admin"></label>
@@ -53,6 +53,7 @@
         <input name="password" type="password" required minlength="8" autocomplete="new-password"></label>
       <label class="row"><span>{{T "install.admin.password2"}}</span>
         <input name="password2" type="password" required minlength="8" autocomplete="new-password"></label>
+      <p class="password-match-status" role="status" data-match-text="{{T "install.admin.password_match"}}"></p>
     </fieldset>
 
     <button type="submit" class="btn-primary">{{T "install.submit"}}</button>
@@ -66,5 +67,21 @@
     document.getElementById('sqlite-fields').style.display = (t === 'sqlite') ? '' : 'none';
   }
   toggleDB();
+
+  const adminFields = document.getElementById('install-admin');
+  const password = adminFields.querySelector('[name="password"]');
+  const confirmation = adminFields.querySelector('[name="password2"]');
+  const matchStatus = adminFields.querySelector('.password-match-status');
+
+  function updatePasswordMatch() {
+    const matches = password.value !== '' && password.value === confirmation.value;
+    adminFields.classList.toggle('passwords-match', matches);
+    matchStatus.textContent = matches ? matchStatus.dataset.matchText : '';
+  }
+
+  password.addEventListener('input', updatePasswordMatch);
+  confirmation.addEventListener('input', updatePasswordMatch);
+  window.addEventListener('pageshow', updatePasswordMatch);
+  updatePasswordMatch();
 </script>
 {{end}}

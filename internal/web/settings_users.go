@@ -94,7 +94,6 @@ func assignableRole(actor *store.User, role string) bool {
 	return role == roleReader
 }
 
-// loadUserParam достаёт target-пользователя по {id} из пути.
 func (s *Server) loadUserParam(w http.ResponseWriter, r *http.Request) (*store.User, bool) {
 	st := s.getStore()
 	if st == nil {
@@ -123,7 +122,6 @@ func (s *Server) loadUserParam(w http.ResponseWriter, r *http.Request) (*store.U
 	return target, true
 }
 
-// usersRedirect ведёт обратно в раздел «Пользователи» с кодом результата.
 func (s *Server) usersRedirect(w http.ResponseWriter, r *http.Request, flash string) {
 	url := "/settings?sec=users&lang=" + resolveLang(r)
 	if flash != "" {
@@ -204,7 +202,6 @@ func (s *Server) renderUserPasswordOnce(w http.ResponseWriter, r *http.Request, 
 	s.render(w, r, "settings", data)
 }
 
-// handleUserRole меняет роль пользователя (только admin).
 func (s *Server) handleUserRole(w http.ResponseWriter, r *http.Request) {
 	actor := currentUser(r)
 	target, ok := s.loadUserParam(w, r)
@@ -233,7 +230,6 @@ func (s *Server) handleUserRole(w http.ResponseWriter, r *http.Request) {
 	s.usersRedirect(w, r, "role_ok")
 }
 
-// handleUserActive включает/выключает пользователя.
 func (s *Server) handleUserActive(w http.ResponseWriter, r *http.Request) {
 	actor := currentUser(r)
 	target, ok := s.loadUserParam(w, r)
@@ -258,7 +254,6 @@ func (s *Server) handleUserActive(w http.ResponseWriter, r *http.Request) {
 	s.usersRedirect(w, r, "active_ok")
 }
 
-// handleUserPassword сбрасывает пароль пользователя на новый сгенерированный.
 func (s *Server) handleUserPassword(w http.ResponseWriter, r *http.Request) {
 	actor := currentUser(r)
 	target, ok := s.loadUserParam(w, r)
@@ -292,7 +287,6 @@ func (s *Server) handleUserPassword(w http.ResponseWriter, r *http.Request) {
 	s.renderUserPasswordOnce(w, r, password, target.Username)
 }
 
-// handleUserDelete удаляет пользователя (только admin).
 func (s *Server) handleUserDelete(w http.ResponseWriter, r *http.Request) {
 	actor := currentUser(r)
 	target, ok := s.loadUserParam(w, r)

@@ -63,7 +63,6 @@ func runOnceZ(t *testing.T, root string, known map[string]meta.Fingerprint, full
 	return recs
 }
 
-// countBooks считает записи KindBook.
 func countBooks(recs []meta.Record) int {
 	n := 0
 	for _, r := range recs {
@@ -74,7 +73,6 @@ func countBooks(recs []meta.Record) int {
 	return n
 }
 
-// skippedOf достаёт Skipped из записи KindStats.
 func skippedOf(recs []meta.Record) int64 {
 	for _, r := range recs {
 		if r.Kind == meta.KindStats {
@@ -179,7 +177,6 @@ func TestWalkZipArchiveFingerprint(t *testing.T) {
 	}
 }
 
-// writeZip создаёт zip-архив с одним файлом (для тестов).
 func writeZip(t *testing.T, zipPath, name, content string) error {
 	t.Helper()
 	f, err := os.Create(zipPath)

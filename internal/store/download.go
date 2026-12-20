@@ -131,7 +131,6 @@ func (r *zipEntryReader) Close() error {
 	return err
 }
 
-// contentTypeByFormat возвращает MIME-тип по расширению/формату книги.
 func contentTypeByFormat(format string) string {
 	switch strings.ToLower(strings.TrimPrefix(format, ".")) {
 	case "fb2":
@@ -256,7 +255,6 @@ func (s *DBStore) RemoveFromShelf(ctx context.Context, userID, bookID int64) err
 	return nil
 }
 
-// CountShelf возвращает число книг на полке пользователя (для бейджей/футера).
 func (s *DBStore) CountShelf(ctx context.Context, userID int64) (int64, error) {
 	var total int64
 	if err := s.db.QueryRowContext(ctx,

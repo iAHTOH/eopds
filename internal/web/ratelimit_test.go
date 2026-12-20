@@ -221,12 +221,10 @@ func csrfHdr(token string) map[string]string {
 	return map[string]string{csrfHeaderName: token}
 }
 
-// csrfCookieHTTP создаёт cookie с CSRF-токеном для подстановки в запрос.
 func csrfCookieHTTP(token string) *http.Cookie {
 	return &http.Cookie{Name: csrfCookieName, Value: csrfCookieValue(token, 0)}
 }
 
-// doWithCookies выполняет запрос с клиентскими cookie.
 func doWithCookies(t *testing.T, srv *Server, method, target string, form url.Values,
 	hdr map[string]string, cookies ...*http.Cookie) *httptest.ResponseRecorder {
 	t.Helper()
@@ -249,7 +247,6 @@ func doWithCookies(t *testing.T, srv *Server, method, target string, form url.Va
 	return w
 }
 
-// getCSRF открывает страницу и возвращает токен CSRF, выданный вместе с ней.
 func getCSRF(t *testing.T, srv *Server, target string, hdr map[string]string) string {
 	t.Helper()
 	w := do(t, srv, http.MethodGet, target, nil, hdr)

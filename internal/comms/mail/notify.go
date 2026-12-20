@@ -71,7 +71,6 @@ You can turn off e-mail for this conversation on the conversation page.</p>`,
 	return Letter{Subject: subject, Text: text, HTML: htmlBody}
 }
 
-// NewBooks — строка сводки о новых поступлениях.
 type NewBooks struct {
 	Title   string
 	Authors string
@@ -140,7 +139,6 @@ func NewBooksLetter(lang, libraryName, userName, link string, books []NewBooks, 
 	return Letter{Subject: subject, Text: text, HTML: htmlBody}
 }
 
-// fallbackName подставляет обращение по умолчанию для пустого имени.
 func fallbackName(lang, name string) string {
 	if n := strings.TrimSpace(name); n != "" {
 		return n

@@ -9,9 +9,7 @@ import (
 	selfupdater "github.com/iAHTOH/go-selfupdater"
 )
 
-// TestChangelogEntries проверяет сборку панели «Что нового»: берутся все
-// релизы из кэша апдейтера, дата форматируется, фолбэк — changelog последнего
-// релиза, когда список ещё не загружен.
+// Если кеш истории пуст, панель использует changelog последнего релиза.
 func TestChangelogEntries(t *testing.T) {
 	st := selfupdater.Status{
 		LatestVersion: "0.1.6",
@@ -45,9 +43,7 @@ func TestChangelogEntries(t *testing.T) {
 	}
 }
 
-// TestUpdatesPageRendersChangelog проверяет, что страница «Настройки →
-// Обновления» рендерится: кнопка «Что нового» — обычная кнопка с
-// aria-expanded, панель содержит несколько версий и не использует <summary>.
+// Кнопка «Что нового» меняет aria-expanded вместе с видимостью панели.
 func TestUpdatesPageRendersChangelog(t *testing.T) {
 	srv, _ := newTestServer(t)
 	// Без сети: подставляем фиктивное состояние апдейтера с двумя релизами.
@@ -79,9 +75,6 @@ func TestUpdatesPageRendersChangelog(t *testing.T) {
 	}
 }
 
-// TestChangelogEntriesClean проверяет, что в панель «Что нового» попадает
-// только текст, несущий информацию: без шапки «## Changelog», хешей,
-// merge-коммитов и технического шума (это делает go-selfupdater).
 func TestChangelogEntriesClean(t *testing.T) {
 	body := "## Changelog\n" +
 		"* 9fad0bec38dedbc462baf4e32b90fce5de0d5d7e Merge branch 'dev': «Что нового»\n" +

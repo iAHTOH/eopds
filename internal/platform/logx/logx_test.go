@@ -11,12 +11,7 @@ func (c countingString) String() string {
 	return "значение"
 }
 
-// TestNilLoggerDoesNotFormat — выключенный логгер обязан выйти ДО
-// форматирования строки.
-//
-// Это не косметика: сканер вызывает Debugf на каждую книгу (сотни тысяч
-// вызовов), и если строка собирается даже при выключенном выводе, то
-// «отключённая отладка» продолжает тратить CPU и создавать аллокации.
+// Даже выключенный журнал замедлит горячий цикл, если форматировать сообщение до фильтрации.
 func TestNilLoggerDoesNotFormat(t *testing.T) {
 	calls := 0
 	v := countingString{calls: &calls}
@@ -38,8 +33,6 @@ func TestNilLoggerDoesNotFormat(t *testing.T) {
 	}
 }
 
-// TestLevelFiltersBeforeFormatting — при уровне выше сообщения аргументы
-// тоже не форматируются.
 func TestLevelFiltersBeforeFormatting(t *testing.T) {
 	calls := 0
 	v := countingString{calls: &calls}
@@ -53,7 +46,6 @@ func TestLevelFiltersBeforeFormatting(t *testing.T) {
 	}
 }
 
-// TestParseLevel — разбор уровней из строки.
 func TestParseLevel(t *testing.T) {
 	cases := map[string]Level{
 		"error":   LevelError,

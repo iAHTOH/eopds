@@ -10,7 +10,6 @@ import (
 	"github.com/iAHTOH/eopds/internal/store"
 )
 
-// ClearStateSnapshot — снимок состояния фоновой очистки библиотеки.
 type ClearStateSnapshot struct {
 	Running    bool   `json:"running"`
 	Stage      string `json:"stage,omitempty"` // текущий этап (ключ i18n)
@@ -24,11 +23,7 @@ type ClearStateSnapshot struct {
 	Done       bool   `json:"done"` // очистка завершилась успешно (для плашки)
 }
 
-// clearState — состояние фоновой очистки библиотеки.
-//
-// Очистка 700k+ книг занимает минуты: DELETE по нескольким таблицам.
-// Держать её в HTTP-запросе нельзя — страница висит без всякой обратной
-// связи. Поэтому очистка выполняется в фоне, а UI опрашивает /settings/clear-status.
+// clearState передаёт прогресс очистки в UI. Очистка большого каталога выполняется вне HTTP-запроса.
 type clearState struct {
 	mu         sync.RWMutex
 	running    bool
@@ -65,7 +60,6 @@ func (c *clearState) begin(stages int) bool {
 	return true
 }
 
-// finish завершает очистку.
 func (c *clearState) finish(res store.ClearResult, err error) {
 	c.mu.Lock()
 	c.running = false
@@ -82,14 +76,12 @@ func (c *clearState) finish(res store.ClearResult, err error) {
 	c.mu.Unlock()
 }
 
-// isRunning сообщает, идёт ли очистка.
 func (c *clearState) isRunning() bool {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return c.running
 }
 
-// snapshot возвращает состояние для UI.
 func (c *clearState) snapshot() ClearStateSnapshot {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
@@ -112,7 +104,6 @@ func (c *clearState) snapshot() ClearStateSnapshot {
 	return s
 }
 
-// handleClearStatus отдаёт снимок состояния фоновой очистки (для поллинга).
 func (s *Server) handleClearStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.clear.snapshot())
 }

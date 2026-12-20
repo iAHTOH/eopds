@@ -44,12 +44,10 @@ func (s *Server) avatarDir() (string, error) {
 	return dir, nil
 }
 
-// avatarFilename — стабильное имя файла аватара пользователя.
 func avatarFilename(userID int64) string {
 	return "u" + strconv.FormatInt(userID, 10) + ".jpg"
 }
 
-// avatarURL — URL аватара пользователя (” если нет).
 func avatarURL(u *store.User) string {
 	if u == nil || u.Avatar == "" {
 		return ""
@@ -57,7 +55,6 @@ func avatarURL(u *store.User) string {
 	return "/settings/avatar?u=" + strconv.FormatInt(u.ID, 10)
 }
 
-// handleProfile показывает страницу профиля (GET /settings/profile).
 func (s *Server) handleProfile(w http.ResponseWriter, r *http.Request) {
 	if !s.requireInstalled(w, r) {
 		return
@@ -189,7 +186,6 @@ func (s *Server) profileData(r *http.Request, data map[string]any) {
 	s.whatsappProfileData(r, u, data)
 }
 
-// handleProfileSave сохраняет имя, email и предпочтения (POST /settings/profile).
 func (s *Server) handleProfileSave(w http.ResponseWriter, r *http.Request) {
 	u := currentUser(r)
 	st := s.getStore()
@@ -484,7 +480,6 @@ func (s *Server) handleAvatarServe(w http.ResponseWriter, r *http.Request) {
 	http.ServeFile(w, r, path)
 }
 
-// handleLogoutOthers завершает все прочие сессии пользователя.
 func (s *Server) handleLogoutOthers(w http.ResponseWriter, r *http.Request) {
 	u := currentUser(r)
 	if s.protectedDemoUser(u) {
@@ -513,7 +508,6 @@ func (s *Server) handleLogoutOthers(w http.ResponseWriter, r *http.Request) {
 	s.redirect(w, r, "/settings/profile")
 }
 
-// removeAvatar удаляет файл аватара пользователя (если есть).
 func (s *Server) removeAvatar(userID int64) {
 	if dir, err := s.avatarDir(); err == nil {
 		_ = os.Remove(filepath.Join(dir, avatarFilename(userID)))

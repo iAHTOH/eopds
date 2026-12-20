@@ -5,7 +5,6 @@ import (
 	"testing"
 )
 
-// importBook — вспомогательная функция: импортирует одну книгу и возвращает id.
 func importBook(t *testing.T, st Store, rel, title string) int64 {
 	t.Helper()
 	r, err := st.ImportBook(context.Background(), IngestBook{

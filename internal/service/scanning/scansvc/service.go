@@ -1,6 +1,4 @@
-// Package scansvc связывает готовый сканер (walk) с записью в новую БД.
-//
-// Записи сканера передаются по каналу и импортируются пачками в БД.
+// Package scansvc связывает сканер с пакетным импортом метаданных в БД.
 package scansvc
 
 import (
@@ -19,7 +17,6 @@ import (
 	"github.com/iAHTOH/eopds/internal/store"
 )
 
-// Options — параметры запуска сканирования.
 type Options struct {
 	Roots   []string // каталоги сканирования
 	Workers int
@@ -41,14 +38,10 @@ type Options struct {
 	// FullRescan — игнорировать отпечатки и перечитать всё (принудит. скан).
 	FullRescan bool
 
-	// UseINPX — читать метаданные из INPX-индексов вместо обхода ZIP/FB2.
-	// Если под Root не найдено .inpx, автоматически выполняется обычный обход
-	// файловой системы (scan не завершается пустым результатом).
+	// UseINPX читает индексы. Если .inpx в корне не найдены, сканер обходит файлы.
 	UseINPX bool
 
-	// ImportRestricted — при чтении INPX импортировать изъятые из публичного
-	// каталога книги (DEL=1), у которых нет живой копии. Такие книги
-	// помечаются как ограниченные. Действует только вместе с UseINPX.
+	// ImportRestricted сохраняет записи DEL=1 без живой копии как ограниченные. Требует UseINPX.
 	ImportRestricted bool
 }
 
@@ -63,7 +56,6 @@ type Progress struct {
 	Skipped  int64 // пропущено как неизменившиеся
 }
 
-// Result — итог сканирования.
 type Result struct {
 	Roots        []string
 	BooksFound   int64
@@ -80,7 +72,6 @@ type Result struct {
 // maxLoggedImportErrors — сколько первых ошибок импорта писать в лог.
 const maxLoggedImportErrors = 20
 
-// defaultBatchSize — размер пачки книг для пакетной записи в БД.
 const defaultBatchSize = 500
 
 // Run сканирует каталоги roots и пишет результат в БД.
@@ -441,7 +432,6 @@ func Run(ctx context.Context, st store.Store, opts Options) (Result, error) {
 	return res, nil
 }
 
-// ingestFromRecord превращает запись сканера в IngestBook для store.
 func ingestFromRecord(rec meta.Record) store.IngestBook {
 	var seriesTitle string
 	var seriesIndex int

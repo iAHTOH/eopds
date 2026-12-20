@@ -45,7 +45,6 @@ func makeFB2(title string, numParas int) []byte {
 	return []byte(b.String())
 }
 
-// makeZipWithBooks создаёт архив с n книгами по numParas абзацев.
 func makeZipWithBooks(t *testing.T, path string, n, numParas int) {
 	t.Helper()
 	f, err := os.Create(path)
@@ -68,7 +67,6 @@ func makeZipWithBooks(t *testing.T, path string, n, numParas int) {
 	}
 }
 
-// scanStats прогоняет скан и возвращает итоговую запись статистики.
 func scanStats(t *testing.T, opts Options) meta.Record {
 	t.Helper()
 	recs := collectRecords(t, opts)
@@ -81,15 +79,7 @@ func scanStats(t *testing.T, opts Options) meta.Record {
 	return meta.Record{}
 }
 
-// TestZipParseTimePerBook — время разбора книги из ZIP укладывается в предел.
-//
-// Порог намеренно щедрый (50 мс на книгу): на слабой машине CI разбор
-// крупного FB2 может занять единицы миллисекунд, но не десятки. Прежнее
-// поведение (чтение прямо из сжатого потока) на реальной библиотеке давало
-// ~330 мс на книгу, то есть этот тест его бы поймал.
-//
-// Проверяются ВСЕ книги архива, поэтому замер не зависит от одной удачной
-// или неудачной записи.
+// Порог с запасом ловит повторное распаковывание архива без привязки к скорости CI.
 func TestZipParseTimePerBook(t *testing.T) {
 	if testing.Short() {
 		t.Skip("замер производительности пропущен в -short")
@@ -122,11 +112,7 @@ func TestZipParseTimePerBook(t *testing.T) {
 	}
 }
 
-// TestZipBooksGiveSameMetadata — ускорение не должно менять результат.
-//
-// Главный риск оптимизации: при переходе на распаковку в память легко
-// потерять часть записей или поля. Здесь сверяем, что из архива пришли все
-// книги с правильными названиями и размером.
+// Распаковка в память должна давать те же метаданные, что потоковый разбор.
 func TestZipBooksGiveSameMetadata(t *testing.T) {
 	root := t.TempDir()
 	const books = 12
@@ -170,9 +156,7 @@ func TestZipBooksGiveSameMetadata(t *testing.T) {
 	}
 }
 
-// TestZipLargeFileParsed — крупный файл (несколько мегабайт) разбирается
-// без потерь. Отдельный тест: при распаковке в память возможны ошибки на
-// больших размерах, а реальные книги бывают до 10+ МБ.
+// Книга в несколько мегабайт проверяет, что буфер не обрезает данные.
 func TestZipLargeFileParsed(t *testing.T) {
 	root := t.TempDir()
 	makeZipWithBooks(t, filepath.Join(root, "large.zip"), 1, 30000) // ~5 МБ

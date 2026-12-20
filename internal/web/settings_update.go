@@ -105,7 +105,6 @@ func (s *Server) updateData(r *http.Request, data map[string]any) {
 	}
 }
 
-// printfMsg подставляет один строковый аргумент в шаблон с «%s».
 func printfMsg(format, arg string) string {
 	return printfMsgAny(format, arg)
 }
@@ -159,7 +158,6 @@ func storeOTAAttemptDetail(msg string) error {
 	return os.WriteFile(p, []byte(msg+"\n"), 0o644)
 }
 
-// readOTAAttemptDetail читает причину неудачи; пусто, если её нет.
 func readOTAAttemptDetail() string {
 	b, err := os.ReadFile(otaAttemptDetailPath())
 	if err != nil {
@@ -237,7 +235,6 @@ func (s *Server) handleUpdatePageApply(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, back+"applied&from="+instanceID+"#version", http.StatusSeeOther)
 }
 
-// otaErrorCode переводит ошибку запуска Docker OTA в машинный код для UI.
 func otaErrorCode(err error) string {
 	switch {
 	case errors.Is(err, ErrDockerRunning):
@@ -251,7 +248,6 @@ func otaErrorCode(err error) string {
 	}
 }
 
-// changelogEntry — один релиз в панели «Что нового».
 type changelogEntry struct {
 	Version    string // версия без префикса «v»
 	URL        string // страница релиза на GitHub

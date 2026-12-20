@@ -24,11 +24,7 @@
         <p><b>{{T "lib.field_size"}}:</b> {{kb .Book.SizeBytes}} {{T "lib.kb"}}</p>
       </div>
       <div class="book-card-actions">
-        {{/* Скачивание и чтение доступны только авторизованным пользователям.
-             Ограниченные книги (изъятые из публичного каталога) видны всем,
-             но файл получают лишь те, кому разрешено: .CanDownloadBook
-             вычисляется сервером по тем же правилам, что и проверка в
-             обработчиках скачивания. */}}
+        {{/* Доступ к файлу вычисляется по тем же правилам, что и в HTTP-обработчиках. */}}
         {{if and .User (not .CanDownloadBook)}}
         <p class="download-hint"><span class="badge badge-moderator">{{T "lib.restricted_badge"}}</span> {{T "lib.restricted_hint"}}</p>
         {{else if .User}}
@@ -45,7 +41,6 @@
         <p class="read-row"><a class="dl-link read-wide" href="/library/book/{{.Book.ID}}/read">{{T "lib.read"}}</a></p>
         {{end}}
         {{else}}
-        {{/* После входа возвращаем гостя обратно на эту карточку. */}}
         <p class="download-hint"><a href="/login?next={{printf "/library/book/%d" .Book.ID}}">{{T "lib.login_to_download"}}</a></p>
         {{end}}
       </div>
@@ -100,7 +95,6 @@
 </form>
 {{end}}
 
-{{/* Блок рейтинга: 5 звёзд с половинками, клик по звезде = оценка. */}}
 {{define "book_rating"}}
 <div class="book-rating" id="rating">
   <div class="rating-head">
@@ -120,7 +114,6 @@
   {{csrfField}}
     <input type="hidden" name="score" id="rating-score" value="{{.Rating.MyScore}}">
     <div class="rating-widget" id="rating-widget" role="radiogroup" aria-label="{{T "reviews.your_rating"}}">
-      {{/* 10 половинок: каждая — радиокнопка. */}}
       {{$my := div2 .Rating.MyScore}}
       <span class="rating-wids" data-value="{{$my}}">
         {{range $i := seq 5}}<span class="rw-star"><span class="rw-half" data-score="{{mul2 $i}}" data-half="1"></span><span class="rw-half" data-score="{{mul2 $i}}" data-half="0"></span></span>{{end}}
@@ -135,7 +128,7 @@
 </div>
 {{end}}
 
-{{/* Звёзды (только чтение): 5 звёзд, дробная часть — половина. value 0..5. */}}
+{{/* Оценка 0..5 округляется до ближайшей половины звезды. */}}
 {{define "stars"}}
 {{if ge . 4.75}}<span class="star full">★</span><span class="star full">★</span><span class="star full">★</span><span class="star full">★</span><span class="star full">★</span>
 {{else if ge . 4.25}}<span class="star full">★</span><span class="star full">★</span><span class="star full">★</span><span class="star full">★</span><span class="star half">★</span>
@@ -151,7 +144,6 @@
 {{end}}
 {{end}}
 
-{{/* Блок отзывов. */}}
 {{define "book_comments"}}
 <div class="card book-comments" id="comments">
   <header class="card-head">
@@ -204,7 +196,6 @@
   var now   = document.getElementById('rating-now');
   var current = parseFloat(score.value || '0') / 2; // в звёздах
 
-  // Отрисовка заливки звёзд по значению в звёздах (0..5).
   function paint(v){
     var stars = widget.querySelectorAll('.rw-star');
     for(var s=0; s<stars.length; s++){
@@ -217,7 +208,6 @@
     }
   }
 
-  // Ближайшая оценка в звёздах (половинки) из координаты курсора по звезде.
   function valueFromEvent(e, starEl){
     var r = starEl.getBoundingClientRect();
     var leftHalf = (e.clientX - r.left) < r.width/2;

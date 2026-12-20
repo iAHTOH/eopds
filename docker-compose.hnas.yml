@@ -1,33 +1,12 @@
-# Тестовый стенд eopds на домашнем NAS (hnas) — OTA из GHCR.
-#
-# Образ ставится из GHCR (multi-arch amd64/arm64) и обновляется штатными
-# средствами:
-#   docker compose -f docker-compose.hnas.yml pull
-#   docker compose -f docker-compose.hnas.yml up -d
-# либо из веб-интерфейса (раздел «Обновления») — docker.sock проброшен.
-#
-# Отличия от прежней локальной сборки:
-#   - больше не build из Dockerfile.go; используется ghcr.io/iahtoh/eopds;
-#   - версия тянется по EOPDS_IMAGE_TAG (по умолчанию latest — так работает
-#     штатное обновление `compose pull && up -d` и OTA из веб-интерфейса);
-#     зафиксировать версию можно, задав EOPDS_IMAGE_TAG=0.1.1 в окружении;
-#   - внешняя БД, конфиги и библиотека — как прежде.
-#
-# Параметры БД — в форме мастера установки (/config/config.json).
-#
-# ВАЖНО: имя проекта задано явно (eopds-test), чтобы команды compose для
-# этого файла НЕ затрагивали чужой контейнер `eopds` (NodeBB), у которого
-# исторически тоже project=eopds. Так up/down/--remove-orphans здесь
-# физически не могут тронуть NodeBB.
+# Проект eopds-test отделяет стенд от проекта NodeBB (eopds).
+# EOPDS_IMAGE_TAG задаёт версию GHCR. Обновление доступно через Compose или OTA.
 name: eopds-test
 
 services:
   eopds-go:
     image: ${EOPDS_IMAGE:-ghcr.io/iahtoh/eopds}:${EOPDS_IMAGE_TAG:-latest}
     container_name: eopds-go
-    # Доступ к Docker-сокету: контейнер работает от UID 1000, а сокет
-    # принадлежит группе docker (GID 982 на hnas). group_add даёт процессу
-    # доступ к /var/run/docker.sock без прав root.
+    # GID 982 даёт процессу UID 1000 доступ к Docker-сокету для OTA.
     group_add:
       - "982"
     environment:

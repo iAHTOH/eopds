@@ -10,7 +10,6 @@ import (
 	"github.com/iAHTOH/eopds/internal/store"
 )
 
-// mailLogLimit — сколько записей журнала отправок показывать в разделе.
 const mailLogLimit = 50
 
 // mailView — данные формы SMTP для шаблона.
@@ -60,7 +59,6 @@ type pwInput struct {
 	MinLength    int
 }
 
-// mailSentView — строка журнала отправок.
 type mailSentView struct {
 	Time      string
 	Recipient string
@@ -70,7 +68,6 @@ type mailSentView struct {
 	Error     string
 }
 
-// mailData наполняет данные шаблона разделом «Почта (SMTP)».
 func (s *Server) mailData(r *http.Request, data map[string]any, st store.Store) {
 	raw, err := st.GetMailSettings(r.Context())
 	if err != nil {
@@ -248,7 +245,6 @@ func mailErrorCode(err error) string {
 	}
 }
 
-// mailErrorText — локализованный текст ошибки по коду.
 func mailErrorText(r *http.Request, code string) string {
 	tr := resolveLang(r)
 	ru := []struct{ code, text string }{

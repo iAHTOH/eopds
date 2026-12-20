@@ -175,7 +175,6 @@ func (s *Server) handleTestMail(w http.ResponseWriter, r *http.Request) {
 	s.mailFlashRedirect(w, r, "test_queued", "", to, "smtp")
 }
 
-// handleClearMailLog очищает журнал отправок (POST /settings/mail/clear).
 func (s *Server) handleClearMailLog(w http.ResponseWriter, r *http.Request) {
 	st := s.getStore()
 	if st == nil {
@@ -199,7 +198,6 @@ func (s *Server) mailClient() *mail.Client {
 	return mail.NewClient()
 }
 
-// describeConnection — краткое описание соединения для письма/подтверждения.
 func describeConnection(s mail.Settings) string {
 	mode := map[string]string{
 		mail.SecuritySMTPS:    "SMTPS (TLS)",
@@ -216,7 +214,6 @@ func describeConnection(s mail.Settings) string {
 	return out
 }
 
-// onOff — "on"/"off" для подстановки в события.
 func onOff(v bool) string {
 	if v {
 		return "on"

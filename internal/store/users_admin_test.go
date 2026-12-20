@@ -7,8 +7,6 @@ import (
 	"time"
 )
 
-// TestUsersAdminManagement проверяет операции управления пользователями:
-// смену роли, активность, пароль и удаление, а также защиту root.
 func TestUsersAdminManagement(t *testing.T) {
 	st := newTestStore(t)
 	ctx := context.Background()
@@ -90,8 +88,6 @@ func TestUsersAdminManagement(t *testing.T) {
 	}
 }
 
-// TestInvites проверяет создание приглашения, получение по хешу, срок жизни и
-// принятие.
 func TestInvites(t *testing.T) {
 	st := newTestStore(t)
 	ctx := context.Background()
@@ -127,7 +123,6 @@ func TestInvites(t *testing.T) {
 	}
 }
 
-// TestInviteExpired проверяет, что просроченное приглашение не выдаётся.
 func TestInviteExpired(t *testing.T) {
 	st := newTestStore(t)
 	ctx := context.Background()

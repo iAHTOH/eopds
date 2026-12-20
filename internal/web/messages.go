@@ -12,21 +12,7 @@ import (
 	"github.com/iAHTOH/eopds/internal/store"
 )
 
-// Личные сообщения: список диалогов, переписка, отправка, опрос новых.
-//
-// Страницы:
-//   GET  /messages                  — список диалогов (+ выбор получателя);
-//   GET  /messages/{id}             — переписка с собеседником;
-//   POST /messages/new              — начать диалог (peer=<id>);
-//   POST /messages/{id}/send        — отправить сообщение (body);
-//   POST /messages/{id}/read        — отметить прочитанным (upto=<id>);
-//   POST /messages/{id}/hide        — удалить диалог у себя;
-//   POST /messages/{id}/mute        — вкл/выкл письма о диалоге (mute=1|0);
-//   GET  /messages/{id}/poll        — JSON: новые сообщения после ?after=<id>.
-//
-// Уведомление по e-mail не уходит на каждое сообщение: DMSend планирует
-// запись в dm_notifications с задержкой, а фоновая задача (maintenance)
-// отправляет одно письмо на диалог (см. admin/notify.go).
+// Маршруты переписки зарегистрированы в Server.Handler. Отправка поддерживает обычную форму и JSON.
 
 const (
 	// dmPollAfterBurst — сколько ждать перед «догоняющим» опросом после
@@ -36,7 +22,6 @@ const (
 	dmMessagesLimit = 200
 )
 
-// dmData наполняет data общими полями страниц ЛС.
 func (s *Server) dmData(r *http.Request, data map[string]any) {
 	data["Nav"] = "messages"
 	data["LibSection"] = "messages"
@@ -53,7 +38,6 @@ func (s *Server) dmData(r *http.Request, data map[string]any) {
 	data["MessageMaxLen"] = store.DMMessageMaxLen
 }
 
-// handleMessagesList показывает список диалогов (GET /messages).
 func (s *Server) handleMessagesList(w http.ResponseWriter, r *http.Request) {
 	if !s.requireInstalled(w, r) {
 		return
@@ -105,7 +89,6 @@ func (s *Server) dmPeers(ctx context.Context, u *store.User) []store.User {
 	return out
 }
 
-// handleMessageThread показывает переписку (GET /messages/{id}).
 func (s *Server) handleMessageThread(w http.ResponseWriter, r *http.Request) {
 	if !s.requireInstalled(w, r) {
 		return
@@ -151,7 +134,6 @@ func (s *Server) handleMessageThread(w http.ResponseWriter, r *http.Request) {
 	s.render(w, r, "message_thread", data)
 }
 
-// handleMessageNew открывает диалог с выбранным собеседником (POST /messages/new).
 func (s *Server) handleMessageNew(w http.ResponseWriter, r *http.Request) {
 	st := s.getStore()
 	u := currentUser(r)
@@ -185,7 +167,6 @@ func (s *Server) handleMessageNew(w http.ResponseWriter, r *http.Request) {
 	s.redirect(w, r, fmt.Sprintf("/messages/%d", convID))
 }
 
-// handleMessageSend отправляет сообщение (POST /messages/{id}/send).
 func (s *Server) handleMessageSend(w http.ResponseWriter, r *http.Request) {
 	st := s.getStore()
 	u := currentUser(r)
@@ -231,7 +212,6 @@ func (s *Server) handleMessageSend(w http.ResponseWriter, r *http.Request) {
 	s.redirect(w, r, back)
 }
 
-// handleMessageRead отмечает прочитанным (POST /messages/{id}/read).
 func (s *Server) handleMessageRead(w http.ResponseWriter, r *http.Request) {
 	st := s.getStore()
 	u := currentUser(r)
@@ -251,7 +231,6 @@ func (s *Server) handleMessageRead(w http.ResponseWriter, r *http.Request) {
 	s.redirect(w, r, fmt.Sprintf("/messages/%d", convID))
 }
 
-// handleMessageHide скрывает диалог у пользователя (POST /messages/{id}/hide).
 func (s *Server) handleMessageHide(w http.ResponseWriter, r *http.Request) {
 	st := s.getStore()
 	u := currentUser(r)
@@ -267,7 +246,6 @@ func (s *Server) handleMessageHide(w http.ResponseWriter, r *http.Request) {
 	s.redirect(w, r, "/messages")
 }
 
-// handleMessageMute включает/выключает письма о диалоге (POST /messages/{id}/mute).
 func (s *Server) handleMessageMute(w http.ResponseWriter, r *http.Request) {
 	st := s.getStore()
 	u := currentUser(r)
@@ -289,7 +267,6 @@ func (s *Server) handleMessageMute(w http.ResponseWriter, r *http.Request) {
 	s.redirect(w, r, fmt.Sprintf("/messages/%d", convID))
 }
 
-// dmPollMessage — сообщение в JSON-ответе опроса.
 type dmPollMessage struct {
 	ID         int64  `json:"id"`
 	Body       string `json:"body"`

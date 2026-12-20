@@ -8,7 +8,6 @@ import (
 	"time"
 )
 
-// CreateSession сохраняет сессию пользователя.
 func (s *DBStore) CreateSession(ctx context.Context, id string, userID int64, expiresAt time.Time) error {
 	q := fmt.Sprintf(
 		"INSERT INTO sessions (id, user_id, expires_at) VALUES (%s, %s, %s)",
@@ -38,7 +37,6 @@ func (s *DBStore) GetSessionUser(ctx context.Context, id string) (*User, error) 
 	return u, nil
 }
 
-// DeleteSession удаляет сессию (logout).
 func (s *DBStore) DeleteSession(ctx context.Context, id string) error {
 	q := fmt.Sprintf("DELETE FROM sessions WHERE id = %s", s.ph(1))
 	if _, err := s.db.ExecContext(ctx, q, id); err != nil {
@@ -47,7 +45,6 @@ func (s *DBStore) DeleteSession(ctx context.Context, id string) error {
 	return nil
 }
 
-// PurgeExpiredSessions удаляет истёкшие сессии.
 func (s *DBStore) PurgeExpiredSessions(ctx context.Context) error {
 	q := fmt.Sprintf("DELETE FROM sessions WHERE expires_at <= %s", s.ph(1))
 	if _, err := s.db.ExecContext(ctx, q, time.Now().UTC()); err != nil {

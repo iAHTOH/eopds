@@ -30,7 +30,6 @@ func TestImportTruncatesIndexedNames(t *testing.T) {
 	}
 }
 
-// nopLogger — пустой логгер для миграций в тестах.
 type nopLogger struct{}
 
 func (nopLogger) Infof(module, format string, args ...any)  {}

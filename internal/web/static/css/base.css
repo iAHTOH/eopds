@@ -87,7 +87,6 @@ a:hover {
   align-items: center;
   gap: 10px;
   flex: 0 0 auto;
-  /* Прижимаем группу действий к правому краю шапки. */
   margin-left: auto;
 }
 
@@ -101,7 +100,6 @@ a:hover {
   align-items: stretch;
   gap: 0;
 }
-/* Строка поиска: растягивается на всю ширину центрального блока. */
 .topbar-search {
   display: flex;
   align-items: center;
@@ -113,10 +111,8 @@ a:hover {
   min-width: 0;
   flex: 1 1 auto;
 }
-/* Уменьшаем вертикальные отступы поиска и меню только внутри шапки. */
 .topbar-main .searchbar input[type="search"] { padding: 5px 14px; }
 .topbar-main .search-submit { padding: 5px 30px 5px 16px; }
-/* Меню категорий под строкой поиска — вплотную к строке поиска. */
 .topbar-main > .catnav {
   min-width: 0;
   margin-left: -12px;
@@ -173,8 +169,7 @@ a:hover {
   background: var(--hover-bg);
 }
 
-/* display:inline-flex у .icon-btn перебивает атрибут hidden, поэтому
-   скрытие задаём явно (кнопка «минус» у единственного каталога). */
+/* У .icon-btn приоритетное display, поэтому [hidden] задан явно. */
 .icon-btn[hidden] {
   display: none;
 }
@@ -198,7 +193,6 @@ a:hover {
   margin: 0 auto;
 }
 
-/* Рамка вокруг изображений (как у карточек-разделов). */
 .img-frame {
   display: inline-block;
   max-width: 100%;
@@ -271,8 +265,6 @@ textarea {
   transition: border-color .15s, box-shadow .15s;
 }
 
-/* Многострочное поле — как однострочное: тот же фон/рамка/радиус в тёмной
-   и светлой темах. Ручной ресайз по вертикали, чтобы не ломать строку «.row». */
 textarea {
   resize: vertical;
   min-height: 90px;
@@ -286,9 +278,16 @@ textarea:focus {
   box-shadow: 0 0 0 3px var(--focus-ring);
 }
 
-/* Выбор файла — в стиле кнопки «Загрузить» (как .btn): компактная рамка,
-   цвет текста muted, подсветка акцентом при наведении/фокусе. Нативный
-   вид контрола в тёмной теме выглядит как белая плашка — перекрываем. */
+#install-admin.passwords-match input[type=password] {
+  border-color: var(--success);
+}
+
+.password-match-status {
+  margin: 0;
+  color: var(--success);
+  font-size: 13px;
+}
+
 input[type=file] {
   padding: 4px 6px 4px 0;
   font-size: 13px;
@@ -370,7 +369,6 @@ input[type=file]:focus-visible::file-selector-button {
   border-color: rgba(89, 140, 184, .35);
 }
 
-/* «Прошлая неудача» — спокойная приглушённая плашка (не требует действий). */
 .alert-warn {
   color: var(--muted);
   background: var(--hover-bg, rgba(127, 127, 127, .08));
@@ -387,7 +385,6 @@ input[type=file]:focus-visible::file-selector-button {
 }
 .scan-stats b { font-variant-numeric: tabular-nums; }
 
-/* Кнопка в состоянии «идёт» — визуально неактивна. */
 .btn.is-busy, .btn-primary.is-busy {
   opacity: .6;
   cursor: progress;
@@ -552,12 +549,10 @@ input[type=file]:focus-visible::file-selector-button {
    Кнопки действий — стиль «Загрузить фото» из профиля:
    компактная кнопка с рамкой, не на всю ширину. */
 
-/* Секция формы: отступы между блоками едины везде. */
 .form-section { margin: 0 0 20px; }
 .form-section:last-child { margin-bottom: 0; }
 .form-section > .section-title { margin-top: 0; }
 
-/* Ряд кнопок под полями (сохранить, проверить, отправить…). */
 .form-actions {
   display: flex;
   align-items: center;
@@ -588,15 +583,12 @@ input[type=file]:focus-visible::file-selector-button {
 .btn:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--focus-ring); }
 .btn:disabled, .btn.is-busy { opacity: .55; cursor: default; }
 
-/* Главная кнопка секции — та же форма, но цветом акцента (для сохранения). */
 .btn-accent { color: var(--accent); border-color: var(--accent); }
 .btn-accent:hover { color: var(--btn-text); background: var(--accent); border-color: var(--accent); }
 
-/* Опасное действие — стиль тот же, цвет предупреждающий. */
 .btn-dark-danger { color: #b3261e; border-color: #b3261e; }
 .btn-dark-danger:hover { color: #fff; background: #b3261e; border-color: #b3261e; }
 
-/* Обёртка переключателя в строке действий — выравнивание по кнопкам. */
 .form-actions .switch { margin: 0; }
 
 /* Строка профиля/предпочтений: подпись слева, поле справа (прижато к
@@ -756,7 +748,6 @@ input[type=file]:focus-visible::file-selector-button {
 }
 
 /* --- Футер --- */
-/* Верхней линии нет: блоки футера — отдельные рамки (карточки). */
 .site-footer {
   color: var(--muted);
   font-size: 12px;
@@ -1045,7 +1036,6 @@ input[type=file]:focus-visible::file-selector-button {
 }
 
 
-/* Кнопка удаления с полки (в списке книг на полке). */
 .shelf-remove-form { margin-top: 8px; }
 .shelf-remove-btn {
   background: transparent;
@@ -1273,7 +1263,6 @@ input[type=file]:focus-visible::file-selector-button {
 .read-row { margin: 6px 0 4px; }
 .dl-link.read-wide { min-width: 210px; text-align: center; }
 
-/* Карточка книги: число скачиваний над блоком рейтинга. */
 .book-downloads { margin: 14px 0 4px; font-size: 14px; }
 
 /* Дашборд: блок «Популярные книги» (две колонки, как в футере). */
@@ -1317,11 +1306,9 @@ input[type=file]:focus-visible::file-selector-button {
 .ev-time { color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; font-size: 12px; }
 .ev-msg { color: var(--text); overflow-wrap: anywhere; }
 .ev-actor { font-weight: 600; color: var(--text); }
-/* Роли — мягкий отличительный цвет (не резкий). */
 .ev-role-reader { color: var(--muted); font-weight: 600; }
 .ev-role-moderator { color: var(--accent); font-weight: 600; }
 .ev-role-admin { color: var(--brand); font-weight: 700; }
-/* Уровни — мягкая подсветка слева, без резких цветов. */
 .ev-warn  { border-left: 3px solid var(--alert-border); background: var(--hint-bg); }
 .ev-error { border-left: 3px solid var(--alert-border); background: var(--alert-bg); }
 .ev-error .ev-msg { color: var(--alert-text); }

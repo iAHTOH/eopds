@@ -2,7 +2,6 @@ package store
 
 import "database/sql"
 
-// rowScanner — общий интерфейс *sql.Row и *sql.Rows.
 type rowScanner interface {
 	Scan(dest ...any) error
 }

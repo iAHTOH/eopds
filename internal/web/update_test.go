@@ -19,9 +19,7 @@ import (
 	"github.com/iAHTOH/eopds/internal/store"
 )
 
-// TestUpdateDataDisabled: при EOPDS_UPDATE_CHECK_INTERVAL=0 апдейтер не
-// создаётся, страница настроек сообщает об отключении, а API отвечает 200
-// со статусом enabled=false и 409 на действия.
+// При нулевом интервале апдейтер отключён, но API возвращает действительный статус.
 func TestUpdateDataDisabled(t *testing.T) {
 	rootSrv := newUpdateTestServer(t, 0)
 	if rootSrv.getUpdater() != nil {
@@ -53,7 +51,6 @@ func TestUpdateDataDisabled(t *testing.T) {
 	}
 }
 
-// TestUpdateEndpointsRequireAdmin: эндпоинты доступны только администратору.
 func TestUpdateEndpointsRequireAdmin(t *testing.T) {
 	srv := newUpdateTestServer(t, config.DefaultUpdateCheckInterval)
 	// Без входа — редирект на /login.
@@ -69,7 +66,6 @@ func TestUpdateEndpointsRequireAdmin(t *testing.T) {
 	}
 }
 
-// TestUpdateStatusHandlerAdmin: администратор получает снимок статуса.
 func TestUpdateStatusHandlerAdmin(t *testing.T) {
 	srv := newUpdateTestServer(t, config.DefaultUpdateCheckInterval)
 	hdr := map[string]string{"Authorization": "Basic " + basicAuth("root", "password")}
@@ -85,8 +81,6 @@ func TestUpdateStatusHandlerAdmin(t *testing.T) {
 	}
 }
 
-// TestUpdateSettingsPage: страница «Обновления» рендерится для админа
-// и показывает текущую версию; редирект /settings/update ведёт в раздел.
 func TestUpdateSettingsPage(t *testing.T) {
 	srv := newUpdateTestServer(t, config.DefaultUpdateCheckInterval)
 	hdr := map[string]string{"Authorization": "Basic " + basicAuth("root", "password")}
@@ -115,8 +109,6 @@ func TestUpdateSettingsPage(t *testing.T) {
 	}
 }
 
-// TestUpdatePageCheckDisabled: кнопка «Проверить» при выключенной проверке
-// возвращает редирект с ?upd=disabled.
 func TestUpdatePageCheckDisabled(t *testing.T) {
 	srv := newUpdateTestServer(t, 0)
 	hdr := map[string]string{"Authorization": "Basic " + basicAuth("root", "password")}
@@ -129,7 +121,6 @@ func TestUpdatePageCheckDisabled(t *testing.T) {
 	}
 }
 
-// TestUpdateErrorCode: коды ошибок апдейтера переводятся в машинные коды UI.
 func TestUpdateErrorCode(t *testing.T) {
 	cases := []struct {
 		err  error
@@ -148,7 +139,6 @@ func TestUpdateErrorCode(t *testing.T) {
 	}
 }
 
-// TestStatusRecorder: рекордер фиксирует код 200 при первом Write.
 func TestStatusRecorder(t *testing.T) {
 	base := &recorderStub{header: http.Header{}}
 	rec := &statusRecorder{ResponseWriter: base}
@@ -160,7 +150,6 @@ func TestStatusRecorder(t *testing.T) {
 	}
 }
 
-// recorderStub — минимальный ResponseWriter для проверки statusRecorder.
 type recorderStub struct {
 	header http.Header
 }
@@ -202,7 +191,6 @@ func newUpdateTestServer(t *testing.T, interval time.Duration) *Server {
 	return srv
 }
 
-// discardLogger — логгер, отбрасывающий вывод (чтобы тесты не шумели).
 func discardLogger() *slog.Logger {
 	return slog.New(slog.NewTextHandler(io.Discard, nil))
 }

@@ -6,8 +6,7 @@ import (
 	"testing"
 )
 
-// TestHelperScript проверяет, что скрипт helper'а: делает pull (если задан),
-// затем пишет prepared непосредственно перед up -d --no-deps и пишет результат.
+// Helper пишет prepared непосредственно перед up, способным остановить текущий процесс.
 func TestHelperScript(t *testing.T) {
 	env := &dockerEnv{
 		Service:     "eopds-go",
@@ -56,7 +55,6 @@ incomplete plain log entry
 	}
 }
 
-// TestHelperScriptNoPull: без pull образ не тягнется, но up выполняется.
 func TestHelperScriptNoPull(t *testing.T) {
 	env := &dockerEnv{Service: "eopds-go", ComposeFile: "/p/docker-compose.yml", WorkingDir: "/p"}
 	script := env.helperScript(env.ComposeFile, "/p/s", "/p/l", false)
@@ -68,7 +66,6 @@ func TestHelperScriptNoPull(t *testing.T) {
 	}
 }
 
-// TestShellQuote проверяет экранирование одиночных кавычек и спецсимволов.
 func TestShellQuote(t *testing.T) {
 	cases := map[string]string{
 		"abc":         "'abc'",
@@ -85,7 +82,6 @@ func TestShellQuote(t *testing.T) {
 	}
 }
 
-// TestIsHex проверяет распознавание id контейнера.
 func TestIsHex(t *testing.T) {
 	cases := map[string]bool{
 		"0123456789ab": true,
@@ -102,7 +98,6 @@ func TestIsHex(t *testing.T) {
 	}
 }
 
-// TestParseEnvList проверяет разбор окружения контейнера.
 func TestParseEnvList(t *testing.T) {
 	env := parseEnvList([]string{"A=1", "B=x=y", "NOEQ"})
 	if env["A"] != "1" || env["B"] != "x=y" {
@@ -113,7 +108,6 @@ func TestParseEnvList(t *testing.T) {
 	}
 }
 
-// TestOTAErrorCode проверяет коды ошибок OTA для UI.
 func TestOTAErrorCode(t *testing.T) {
 	cases := []struct {
 		err  error
@@ -131,7 +125,6 @@ func TestOTAErrorCode(t *testing.T) {
 	}
 }
 
-// TestTailLines проверяет хвост журнала.
 func TestTailLines(t *testing.T) {
 	in := "a\nb\nc\nd\n"
 	if got := tailLines(in, 2); got != "c\nd" {
@@ -142,7 +135,6 @@ func TestTailLines(t *testing.T) {
 	}
 }
 
-// TestUpdateInContainerEnv: IN_CONTAINER=1 включает режим контейнера.
 func TestUpdateInContainerEnv(t *testing.T) {
 	t.Setenv("IN_CONTAINER", "1")
 	if !updateInContainer() {
@@ -150,7 +142,6 @@ func TestUpdateInContainerEnv(t *testing.T) {
 	}
 }
 
-// TestImageHasRepository: образы из реестра отличаются от локальных сборок.
 func TestImageHasRepository(t *testing.T) {
 	cases := map[string]bool{
 		"ghcr.io/iahtoh/eopds:latest":  true,
@@ -168,7 +159,6 @@ func TestImageHasRepository(t *testing.T) {
 	}
 }
 
-// TestDockerOTAEnabledHost: вне контейнера OTA недоступна.
 func TestDockerOTAEnabledHost(t *testing.T) {
 	t.Setenv("IN_CONTAINER", "")
 	if updateInContainer() {

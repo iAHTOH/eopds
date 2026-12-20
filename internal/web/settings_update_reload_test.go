@@ -11,17 +11,7 @@ import (
 	"github.com/iAHTOH/eopds/internal/platform/version"
 )
 
-// TestUpdatesPageWithCacheBustKeepsCSS — регрессия к багу «страница без CSS
-// после OTA».
-//
-// После применения обновления скрипт блока #upd-restart делает полную
-// перезагрузку через location.replace с ?v=<время> (обход кеша браузера).
-// Страница по такому адресу обязана отдаваться с теми же <link
-// rel="stylesheet">, что и обычная: ссылки в layout абсолютные
-// (/static/css/...), а параметр запроса на них влиять не должен.
-//
-// Тест ловит и «порчу» разметки в таком ответе (например, если редирект на
-// ?v= попадёт в ветку, отдающую неполную страницу или ошибку).
+// После OTA меняется URL страницы, но ссылки префикса /static остаются рабочими.
 func TestUpdatesPageWithCacheBustKeepsCSS(t *testing.T) {
 	srv, _ := newTestServer(t)
 	hdr := map[string]string{"Authorization": "Basic " + basicAuth("root", "password")}
@@ -113,9 +103,6 @@ func TestUpdateProgressSurvivesPageReload(t *testing.T) {
 	}
 }
 
-// TestStaticCSSReachable проверяет, что ресурсы, на которые ссылается
-// страница, реально отдаются сервером (HTTP 200 и непустое тело). Без этого
-// ссылка в разметке может быть правильной, а стилей у пользователя — нет.
 func TestStaticCSSReachable(t *testing.T) {
 	srv, _ := newTestServer(t)
 	for _, p := range []string{

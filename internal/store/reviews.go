@@ -7,7 +7,6 @@ import (
 	"strings"
 )
 
-// RatingSummary — сводка оценок книги.
 type RatingSummary struct {
 	// Count — число оценок.
 	Count int64
@@ -18,7 +17,6 @@ type RatingSummary struct {
 	MyScore int
 }
 
-// BookComment — отзыв пользователя к книге.
 type BookComment struct {
 	ID         int64
 	BookID     int64
@@ -83,7 +81,6 @@ func (s *DBStore) BookRatingSummary(ctx context.Context, bookID, userID int64) (
 	return res, nil
 }
 
-// AddBookComment добавляет отзыв и возвращает его id.
 func (s *DBStore) AddBookComment(ctx context.Context, bookID, userID int64, body string) (int64, error) {
 	body = strings.TrimSpace(body)
 	if bookID <= 0 || userID <= 0 || body == "" {

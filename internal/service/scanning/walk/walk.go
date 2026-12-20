@@ -1,23 +1,6 @@
-// Package walk реализует параллельный обход файловой системы и ZIP-архивов
-// с извлечением метаданных книг через соответствующие парсеры.
-//
-// Модель параллелизма (три стадии, связанные каналами):
-//
-//  1. producer — обходит дерево каталогов и кладёт задачи (файл или архив)
-//     в канал jobs;
-//  2. воркеры (worker) читают задачи. Файл разбирается сразу, архив —
-//     особым образом: воркер проходит его записи, распаковывая КАЖДУЮ в
-//     память, и отправляет готовые []byte в канал entries;
-//  3. пул разборщиков (parser) берёт []byte из entries и разбирает XML,
-//     после чего пишет результат в общий Emitter (он потокобезопасен).
-//
-// Зачем разделение на чтение и разбор: у этих стадий разная природа.
-// Чтение+распаковка ограничены диском и DEFLATE (одно ядро на книгу),
-// разбор XML — памятью (0.2 мс на книгу, то есть в 150 раз дешевле).
-// Когда обе стадии живут в одном воркере, он простаивает то на диске,
-// то на CPU, и параллелизм внутри одного архива отсутствует: 16 воркеров
-// на одном 15-гигабайтном архиве давали ту же скорость, что один
-// (замерено: 13.7 книг/с и в том и в другом случае).
+// Package walk параллельно читает книги из файловой системы и ZIP-архивов.
+// Обход отправляет файлы и архивы в jobs. Воркеры распаковывают записи ZIP в entries.
+// Отдельный пул разбирает XML, чтобы записи одного архива обрабатывались параллельно.
 package walk
 
 import (
@@ -48,7 +31,6 @@ const (
 	CatINPX   = 2
 )
 
-// Options — параметры сканирования.
 type Options struct {
 	Root    string   // EOPDS_ROOT_LIB
 	Workers int      // число воркеров (горутин-обработчиков)
@@ -79,7 +61,6 @@ func ctxOf(opts Options) context.Context {
 	return opts.Ctx
 }
 
-// job — задача для воркера.
 type job struct {
 	kind    int    // jobFile | jobZip
 	absPath string // абсолютный путь к файлу/архиву
@@ -118,12 +99,10 @@ type Stats struct {
 	xmlParseNS int64
 }
 
-// addNS прибавляет длительность d к атомарному счётчику.
 func addNS(cnt *int64, d time.Duration) {
 	atomic.AddInt64(cnt, int64(d))
 }
 
-// ms переводит наносекунды в миллисекунды (float, с долями).
 func ms(ns int64) float64 { return float64(ns) / float64(time.Millisecond) }
 
 // numCPU возвращает число доступных ядер с учётом лимита контейнера.
@@ -312,7 +291,6 @@ func Run(opts Options) {
 	)
 }
 
-// produce обходит дерево каталогов и отправляет задачи в jobs.
 func produce(opts Options, jobs chan<- job, em *emit.Emitter, log *logx.Logger, stats *Stats, extSet map[string]struct{}) {
 	root := opts.Root
 	ctx := ctxOf(opts)
@@ -418,7 +396,6 @@ type zipEntry struct {
 	data           []byte // содержимое книги
 }
 
-// processJob обрабатывает одну задачу (файл или ZIP).
 func processJob(j job, opts Options, em *emit.Emitter, log *logx.Logger, stats *Stats, extSet map[string]struct{}, entries chan<- zipEntry) {
 	switch j.kind {
 	case jobFile:
@@ -429,7 +406,6 @@ func processJob(j job, opts Options, em *emit.Emitter, log *logx.Logger, stats *
 	}
 }
 
-// emitFileBook парсит отдельный файл книги и отправляет Record.
 func emitFileBook(j job, opts Options, em *emit.Emitter, log *logx.Logger, stats *Stats, catalogType int, relPath, name, absPath string, size int64) {
 	atomic.AddInt64(&stats.booksFound, 1)
 	if size == 0 {
@@ -666,7 +642,6 @@ func unchanged(opts Options, relPath string, info os.FileInfo) bool {
 	return fp.Size == info.Size() && fp.MTime == info.ModTime().UnixNano()
 }
 
-// parseBookFile открывает файл и парсит по формату.
 func parseBookFile(absPath, format string) (meta.BookData, error) {
 	f, err := os.Open(absPath)
 	if err != nil {
@@ -727,7 +702,6 @@ func readZipEntry(f *zip.File) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// parseBookBytes разбирает книгу из памяти.
 func parseBookBytes(data []byte, format string) (meta.BookData, error) {
 	return parseBookReader(bytes.NewReader(data), format)
 }

@@ -1,15 +1,6 @@
-// Package meta описывает контракт обмена между Go-сканером и Python-адаптером.
-//
-// Обмен идёт построчно в формате JSON Lines (по одному объекту на строку)
-// через stdout. Логи и диагностика — отдельно, в stderr (см. пакет logx),
-// чтобы не смешивать с потоком данных.
-//
-// Формат намеренно «плоский» и стабильный: Python-сторона читает строки
-// и вызывает существующую ORM-логику (opdsdb.addbook/addauthor/...).
-// Здесь НЕТ ничего про БД — только извлечённые из файлов метаданные.
+// Package meta описывает записи сканера. CLI выводит их как JSON Lines отдельно от журнала.
 package meta
 
-// RecordKind — тип записи в потоке JSON Lines.
 type RecordKind string
 
 const (
@@ -34,15 +25,12 @@ type Fingerprint struct {
 	MTime int64 `json:"mtime"`
 }
 
-// Series — информация о серии (если книга входит в серию).
 type Series struct {
 	Title string `json:"title,omitempty"`
 	Index int    `json:"index,omitempty"`
 }
 
-// BookData — метаданные книги, извлечённые парсером конкретного формата
-// (например, FB2). Это внутренний результат парсера, который затем
-// превращается в Record{Kind: KindBook}.
+// BookData — результат парсера. Сканер преобразует его в Record с KindBook.
 type BookData struct {
 	Title      string
 	Lang       string
@@ -51,10 +39,7 @@ type BookData struct {
 	Genres     []string
 	Authors    []string
 	Series     *Series
-	// Translator — имя переводчика из <document-info>/<translator>.
-	// Пусто у книг без перевода. Лежит в той же секции <description>,
-	// которую парсер читает до раннего выхода по её закрытии, поэтому
-	// получение переводчика не стоит ни одного лишнего чтения файла.
+	// Translator читается из document-info до закрытия description, без чтения тела FB2.
 	Translator string
 }
 
@@ -101,9 +86,7 @@ type Record struct {
 	Genres  []string `json:"genres,omitempty"`
 	Series  *Series  `json:"series,omitempty"`
 
-	// BookPath — путь для БД (для записи book.path).
-	// Для файла на диске совпадает с RelPath; для ZIP это путь к архиву
-	// (как в текущем Python-сканере: book.path = путь к .zip).
+	// BookPath совпадает с RelPath для отдельных файлов и указывает на сам архив для записей ZIP.
 	BookPath string `json:"book_path,omitempty"`
 
 	// LibRate — рейтинг книги из INPX (LIBRATE 0..5), переведённый в шкалу

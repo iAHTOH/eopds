@@ -5,18 +5,9 @@ import (
 	"strings"
 )
 
-// applyKoboSpans добавляет Kobo-разметку (koboSpan) в HTML-фрагмент книги.
-//
-// Kobo-читалка размечает текстовые узлы в <span class="koboSpan"
-// id="kobo.P.N"> для корректной пагинации и закладок. Здесь содержимое
-// каждого блочного элемента (<p>, <h1..h6>) оборачивается в один koboSpan;
-// P — порядковый номер блока, N=1.
-//
-// Реализация — линейный сканер, без регулярных выражений с backreference
-// (RE2 их не поддерживает) и без парсинга произвольного HTML. Опирается на
-// то, что fb2render выдаёт парные НЕвложенные <p>/<hN> (HTML5: <p> не
-// вкладывается в <p>). Вложенные <p> внутри <blockquote>/<section>
-// обрабатываются корректно, т.к. ищем именно парный закрывающий тег.
+// applyKoboSpans оборачивает содержимое каждого <p>/<hN> для пагинации и закладок Kobo.
+// Идентификатор kobo.P.1 использует порядковый номер блока.
+// Сканер рассчитан на парные невложенные <p>/<hN>, которые выдаёт fb2render.
 func applyKoboSpans(body string) string {
 	var sb strings.Builder
 	para := 0
@@ -113,7 +104,6 @@ func isTagBoundary(s string, pos int) bool {
 	return c == '>' || c == '/' || c == ' ' || c == '\t' || c == '\n' || c == '\r'
 }
 
-// findBlockEnd ищет закрывающий тег </tag> начиная с from.
 func findBlockEnd(s string, from int, tag string) int {
 	needle := "</" + tag
 	for {
@@ -145,7 +135,6 @@ const koboJS = `(function(){
 })();
 `
 
-// koboCSS — базовые стили Kobo.
 const koboCSS = `.koboSpan { -webkit-text-size-adjust: 100%; }
 body { orphans: 2; widows: 2; }
 `

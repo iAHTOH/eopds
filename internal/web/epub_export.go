@@ -62,7 +62,6 @@ func bookTitle(b store.LibraryBook) string {
 	return downloadBaseName(b)
 }
 
-// bookAuthorNames — имена авторов.
 func bookAuthorNames(b store.LibraryBook) []string {
 	names := make([]string, 0, len(b.Authors))
 	for _, a := range b.Authors {
@@ -73,7 +72,6 @@ func bookAuthorNames(b store.LibraryBook) []string {
 	return names
 }
 
-// bookGenreCodes — коды жанров.
 func bookGenreCodes(b store.LibraryBook) []string {
 	codes := make([]string, 0, len(b.Genres))
 	for _, g := range b.Genres {

@@ -15,7 +15,6 @@ import (
 // scanPathsKey — ключ настройки со списком каталогов для сканирования (JSON).
 const scanPathsKey = "scan.paths"
 
-// scanLastKey — ключ настройки с итогом последнего сканирования (JSON ScanSummary).
 const scanLastKey = "scan.last"
 
 // scanUseINPXKey — ключ настройки «читать метаданные из INPX-индекса»
@@ -49,7 +48,6 @@ func loadScanImportRestricted(ctx context.Context, st store.Store) bool {
 	return strings.TrimSpace(raw) != "0"
 }
 
-// ScanSummary — сохранённый итог последнего сканирования (для дашборда).
 type ScanSummary struct {
 	StartedAt    string `json:"started_at"` // RFC3339
 	ElapsedMS    int64  `json:"elapsed_ms"` // длительность в мс
@@ -100,7 +98,6 @@ func loadScanPaths(ctx context.Context, st store.Store) ([]string, error) {
 	return paths, nil
 }
 
-// handleSaveScanPaths сохраняет список каталогов сканирования.
 func (s *Server) handleSaveScanPaths(w http.ResponseWriter, r *http.Request) {
 	if err := r.ParseForm(); err != nil {
 		http.Error(w, "bad form", http.StatusBadRequest)

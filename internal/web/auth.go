@@ -19,7 +19,6 @@ const (
 	sessionTTL    = 30 * 24 * time.Hour
 )
 
-// ctxKey — ключ контекста для текущего пользователя.
 type ctxKey int
 
 const (
@@ -27,7 +26,6 @@ const (
 	csrfCtxKey ctxKey = 2 // CSRF-токен текущей страницы (см. csrf.go)
 )
 
-// currentUser достаёт пользователя из контекста запроса.
 func currentUser(r *http.Request) *store.User {
 	u, _ := r.Context().Value(userCtxKey).(*store.User)
 	return u
@@ -42,7 +40,6 @@ func newSessionID() (string, error) {
 	return base64.RawURLEncoding.EncodeToString(b), nil
 }
 
-// setSessionCookie выставляет cookie сессии.
 func setSessionCookie(w http.ResponseWriter, r *http.Request, id string, maxAge int) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     sessionCookie,
@@ -100,7 +97,6 @@ func (s *Server) authenticateBasic(r *http.Request) *store.User {
 	return u
 }
 
-// requireAuth — middleware: пускает только аутентифицированных.
 func (s *Server) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		u, r2 := s.authenticate(w, r)
@@ -120,8 +116,7 @@ func (s *Server) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-// mustChangeAllowedPath — пути, доступные при обязательной смене пароля
-// (профиль, смена пароля, выход, статика).
+// mustChangeAllowedPath ограничивает пользователя профилем, сменой пароля и выходом до смены пароля.
 func mustChangeAllowedPath(r *http.Request) bool {
 	p := r.URL.Path
 	switch {
@@ -197,7 +192,6 @@ func (s *Server) requireRole(role string, next http.HandlerFunc) http.HandlerFun
 	}
 }
 
-// handleLoginForm показывает форму входа.
 func (s *Server) handleLoginForm(w http.ResponseWriter, r *http.Request) {
 	if !s.isInstalled(r.Context()) {
 		http.Redirect(w, r, "/install", http.StatusSeeOther)
@@ -211,7 +205,6 @@ func (s *Server) handleLoginForm(w http.ResponseWriter, r *http.Request) {
 	s.renderLogin(w, r, "", "")
 }
 
-// handleLoginSubmit проверяет логин/пароль и создаёт сессию.
 func (s *Server) handleLoginSubmit(w http.ResponseWriter, r *http.Request) {
 	if !s.isInstalled(r.Context()) {
 		http.Redirect(w, r, "/install", http.StatusSeeOther)
@@ -271,7 +264,6 @@ func (s *Server) handleLoginSubmit(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, next, http.StatusSeeOther)
 }
 
-// handleLogout удаляет сессию и ведёт на главную.
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	if u := currentUser(r); u != nil {
 		s.logEvent(r.Context(), store.EventInfo, "auth.logout", nil)
@@ -285,7 +277,6 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 
-// renderLogin собирает данные и рендерит страницу входа.
 func (s *Server) renderLogin(w http.ResponseWriter, r *http.Request, errMsg, username string) {
 	data := s.baseData(r)
 	data["Title"] = "login"

@@ -12,9 +12,7 @@ import (
 	"github.com/iAHTOH/eopds/internal/store"
 )
 
-// TestClearLibraryRunsInBackground — POST /settings/clear-library отвечает
-// редиректом сразу, не дожидаясь очистки, а статус отдаётся через
-// /settings/clear-status. Раньше запрос висел минутами без обратной связи.
+// Очистка большой библиотеки не должна удерживать HTTP-запрос открытым.
 func TestClearLibraryRunsInBackground(t *testing.T) {
 	srv, st := newTestServer(t)
 	ctx := context.Background()
@@ -74,7 +72,6 @@ func TestClearLibraryRunsInBackground(t *testing.T) {
 	}
 }
 
-// TestClearStatusIdle — при отсутствии очистки статус спокойный (running=false).
 func TestClearStatusIdle(t *testing.T) {
 	srv, _ := newTestServer(t)
 	_, sess, csrfC := adminSession(t, srv)
@@ -92,8 +89,6 @@ func TestClearStatusIdle(t *testing.T) {
 	}
 }
 
-// TestClearPageHasProgressBox — на странице есть плашка прогресса очистки
-// и связка с эндпоинтом статуса.
 func TestClearPageHasProgressBox(t *testing.T) {
 	srv, _ := newTestServer(t)
 	_, sess, csrfC := adminSession(t, srv)

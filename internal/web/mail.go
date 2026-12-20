@@ -10,13 +10,8 @@ import (
 	"github.com/iAHTOH/eopds/internal/store"
 )
 
-// mailService — отправка писем портала: берёт настройки из БД, ставит запись
-// в журнал, отправляет в отдельной горутине и обновляет её итог.
-//
-// Очереди в БД нет: каждое письмо пишется в mail_sent со статусом queued и
-// затем обновляется до sent/error. После перезапуска процесса записи в
-// статусе queued остаются как след незавершённой отправки — ретраи не делаются
-// (для наших сценариев — сброс пароля и подтверждение адреса — это безопасно).
+// mailService отправляет письма в горутинах и фиксирует результат в БД.
+// Записи queued после перезапуска остаются в журнале без повторной отправки.
 type mailService struct {
 	srv *Server
 	mu  sync.RWMutex
@@ -32,21 +27,18 @@ func newMailService(srv *Server) *mailService {
 	return &mailService{srv: srv, snd: mail.NewClient(), timeout: 30 * time.Second}
 }
 
-// setSender подменяет отправителя (для тестов).
 func (m *mailService) setSender(s mail.Sender) {
 	m.mu.Lock()
 	m.snd = s
 	m.mu.Unlock()
 }
 
-// sender возвращает активного отправителя.
 func (m *mailService) sender() mail.Sender {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	return m.snd
 }
 
-// toMailSettings преобразует запись БД в настройки клиента.
 func toMailSettings(s store.MailSettings) mail.Settings {
 	return mail.Settings{
 		Enabled:    s.Enabled,

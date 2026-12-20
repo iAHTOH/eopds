@@ -96,7 +96,6 @@ func (s *Server) handleBookRate(w http.ResponseWriter, r *http.Request) {
 	s.redirect(w, r, bookPath(bookID))
 }
 
-// handleBookCommentAdd добавляет отзыв (POST /library/book/{id}/comment).
 func (s *Server) handleBookCommentAdd(w http.ResponseWriter, r *http.Request) {
 	u := currentUser(r)
 	st := s.getStore()
@@ -167,7 +166,6 @@ func formatStars(score int) string {
 	return strconv.FormatFloat(float64(score)/2.0, 'f', 1, 64)
 }
 
-// bookPath — путь карточки книги.
 func bookPath(id int64) string {
 	return "/library/book/" + strconv.FormatInt(id, 10)
 }

@@ -9,13 +9,11 @@ import (
 	"github.com/iAHTOH/eopds/internal/platform/config"
 )
 
-// AuthorRef — ссылка на автора (для ссылок в UI).
 type AuthorRef struct {
 	ID   int64
 	Name string
 }
 
-// GenreRef — ссылка на жанр (для ссылок в UI).
 type GenreRef struct {
 	ID                     int64
 	Code, TitleRU, TitleEN string
@@ -25,14 +23,12 @@ func (g GenreRef) Name(lang string) string {
 	return localizedGenreName(lang, g.TitleRU, g.TitleEN, g.Code)
 }
 
-// SeriesRef — ссылка на серию и номер книги в ней.
 type SeriesRef struct {
 	ID    int64
 	Title string
 	Seq   int
 }
 
-// LibraryBook — книга для списков библиотеки (с агрегированными связями).
 type LibraryBook struct {
 	ID         int64
 	Title      string
@@ -68,7 +64,6 @@ type AlphabetItem struct {
 	Count int64
 }
 
-// LibraryPage — результат постраничной выборки.
 type LibraryPage struct {
 	Items []LibraryBook
 	Total int64
@@ -80,7 +75,6 @@ type LibraryPage struct {
 // bookCols задаёт порядок полей книги в списках.
 const bookCols = "b.id, b.title, b.format, b.size_bytes, b.lang, b.docdate, b.annotation, b.path, b.filename"
 
-// BooksFilter — параметры выборки книг.
 type BooksFilter struct {
 	// Letter — фильтр по началу search_title (пусто — без фильтра).
 	Letter string
@@ -186,7 +180,6 @@ func (s *DBStore) readBookList(ctx context.Context, rows *sql.Rows) ([]LibraryBo
 	return items, nil
 }
 
-// fillBookRelations дозагружает авторов, жанры и серии для набора книг.
 func (s *DBStore) fillBookRelations(ctx context.Context, items []LibraryBook) error {
 	if len(items) == 0 {
 		return nil
@@ -275,7 +268,6 @@ func (s *DBStore) fillBookGenres(ctx context.Context, q string, ids []any, index
 	return rows.Err()
 }
 
-// inList строит список плейсхолдеров через запятую.
 func (s *DBStore) inList(n int) string {
 	parts := make([]string, n)
 	for i := 0; i < n; i++ {
@@ -298,14 +290,12 @@ func (s *DBStore) AuthorAlphabet(ctx context.Context) ([]AlphabetItem, error) {
 			"WHERE search_full_name <> '' GROUP BY k ORDER BY k")
 }
 
-// SeriesAlphabet — указатель серий по search_title.
 func (s *DBStore) SeriesAlphabet(ctx context.Context) ([]AlphabetItem, error) {
 	return s.alphabet(ctx,
 		"SELECT SUBSTR(search_title,1,1) AS k, COUNT(*) FROM series "+
 			"WHERE search_title <> '' GROUP BY k ORDER BY k")
 }
 
-// alphabet выполняет запрос вида (key, count).
 func (s *DBStore) alphabet(ctx context.Context, q string, args ...any) ([]AlphabetItem, error) {
 	rows, err := s.db.QueryContext(ctx, q, args...)
 	if err != nil {
@@ -375,12 +365,10 @@ func (s *DBStore) ListAuthors(ctx context.Context, prefix string, page, size int
 	return s.listNamed(ctx, "authors", "search_full_name", "full_name", "book_authors", "author_id", prefix, false, page, size)
 }
 
-// ListSeries возвращает серии постранично.
 func (s *DBStore) ListSeries(ctx context.Context, prefix string, page, size int) ([]NamedItem, int64, error) {
 	return s.listNamed(ctx, "series", "search_title", "title", "book_series", "series_id", prefix, false, page, size)
 }
 
-// listNamed — обобщённый листинг сущности (table/sortCol/labelCol/joinTable/joinCol).
 func (s *DBStore) listNamed(ctx context.Context, table, sortCol, labelCol, joinTable, joinCol,
 	prefix string, omitEmptyNames bool, page, size int) ([]NamedItem, int64, error) {
 	if page < 1 {
@@ -561,7 +549,6 @@ func (s *DBStore) RecentBooks(ctx context.Context, limit int) ([]LibraryBook, er
 	return s.readBookList(ctx, rows)
 }
 
-// dialectIsPG сообщает, используется ли PostgreSQL.
 func (s *DBStore) dialectIsPG() bool {
 	return s.kind == config.DBPostgres
 }

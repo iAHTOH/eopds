@@ -1,8 +1,4 @@
-// Package epub собирает EPUB (2.0/3.0) из отрендеренного содержимого книги.
-//
-// Вход — нейтральные данные (метаданные + HTML-тело + оглавление + картинки),
-// без зависимости от store. Выход — ZIP-байты, пригодные для отдачи как
-// application/epub+zip. Вёрстку тела выполняет fb2render.
+// Package epub собирает EPUB 2, EPUB 3 и Kobo EPUB из метаданных и HTML, подготовленного fb2render.
 package epub
 
 import (
@@ -14,21 +10,18 @@ import (
 	"time"
 )
 
-// Image — картинка для включения в архив.
 type Image struct {
 	ID        string // исходный ссылочный id (href без '#')
 	MediaType string
 	Data      []byte
 }
 
-// TOCItem — элемент оглавления.
 type TOCItem struct {
 	ID    string
 	Title string
 	Level int
 }
 
-// Book — данные для сборки EPUB.
 type Book struct {
 	Title      string
 	Lang       string // код языка (ru/en/...); пусто — "ru"
@@ -45,7 +38,6 @@ type Book struct {
 	Images   []Image
 }
 
-// Options — параметры генерации.
 type Options struct {
 	// Version: "3.0" (по умолчанию) или "2.0".
 	Version string
@@ -56,7 +48,6 @@ type Options struct {
 
 const nsXHTML = "http://www.w3.org/1999/xhtml"
 
-// Build собирает EPUB и возвращает байты ZIP.
 func Build(b Book, opt Options) ([]byte, error) {
 	version := opt.Version
 	if version == "" {
@@ -132,7 +123,6 @@ func writeStored(zw *zip.Writer, name string, data []byte) error {
 	return err
 }
 
-// writeDeflated пишет файл со сжатием.
 func writeDeflated(zw *zip.Writer, name string, data []byte) error {
 	w, err := zw.CreateHeader(&zip.FileHeader{Name: name, Method: zip.Deflate})
 	if err != nil {
@@ -169,7 +159,6 @@ func contentXHTML(b Book, lang string, kobo bool, bodyHTML string) string {
 	return sb.String()
 }
 
-// koboHeadLinks возвращает теги <link>/<script> для kepub в <head>.
 func koboHeadLinks(kobo bool) string {
 	if !kobo {
 		return ""
@@ -308,7 +297,6 @@ table td, table th { border: 1px solid #999; padding: 2px 6px; }
 .epigraph { margin: 0.5em 2em; font-style: italic; }
 `
 
-// extForMime — расширение файла по MIME.
 func extForMime(mt string) string {
 	switch strings.ToLower(strings.TrimSpace(mt)) {
 	case "image/png":

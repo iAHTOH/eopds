@@ -1,6 +1,4 @@
-# goreleaser: бинарники linux amd64/arm64 + multi-arch образ в GHCR.
-# Публикация выполняется в GitHub Actions (.github/workflows/release.yml)
-# при пуше тега v*.*.*.
+# Публикация бинарников и образа GHCR запускается тегами v*.*.* (release.yml).
 version: 2
 
 project_name: eopds
@@ -74,8 +72,7 @@ release:
 
     Документация: https://github.com/iAHTOH/eopds/tree/dev/docs
 
-# Multi-arch образ в GHCR через dockers_v2: один manifest-список, платформы
-# amd64/arm64. Dockerfile.release берёт готовые бинарники из контекста.
+# Dockerfile.release упаковывает готовые бинарники для amd64 и arm64.
 dockers_v2:
   - id: eopds
     dockerfile: Dockerfile.release

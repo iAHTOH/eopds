@@ -10,8 +10,6 @@ import (
 	"testing"
 )
 
-// TestScanRunSavesInputs — «Запустить сканирование» сохраняет каталоги и
-// переключатель INPX (отдельной кнопки сохранения больше нет).
 func TestScanRunSavesInputs(t *testing.T) {
 	srv, st := newTestServer(t)
 	ctx := context.Background()
@@ -36,7 +34,6 @@ func TestScanRunSavesInputs(t *testing.T) {
 	}
 }
 
-// TestScanRunUncheckedDisablesINPX — снятый чекбокс выключает настройку.
 func TestScanRunUncheckedDisablesINPX(t *testing.T) {
 	srv, st := newTestServer(t)
 	ctx := context.Background()
@@ -60,8 +57,6 @@ func TestScanRunUncheckedDisablesINPX(t *testing.T) {
 	}
 }
 
-// TestScanRunKeepsINPXWhenFieldAbsent — если поле не пришло (прямой POST),
-// настройка не сбрасывается.
 func TestScanRunKeepsINPXWhenFieldAbsent(t *testing.T) {
 	srv, st := newTestServer(t)
 	ctx := context.Background()
@@ -78,8 +73,6 @@ func TestScanRunKeepsINPXWhenFieldAbsent(t *testing.T) {
 	}
 }
 
-// TestScanSectionHasNoSaveButton — на странице сканирования нет кнопки
-// «Сохранить»: настройки применяются запуском.
 func TestScanSectionHasNoSaveButton(t *testing.T) {
 	srv, st := newTestServer(t)
 	ctx := context.Background()

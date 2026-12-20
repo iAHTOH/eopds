@@ -1,21 +1,7 @@
-// Package mail — отправка исходящей почты EOPDS (SMTP).
-//
-// Единственное место, знающее про SMTP-библиотеку. Всё остальное (админка,
-// сценарии сброса пароля) работает через интерфейс Sender, что позволяет
-// подменять отправку в тестах.
-//
-// Настройки SMTP задаются структурой Settings (они же хранятся в БД):
-// host, port, security (smtps | starttls | none), username, password,
-// адрес/имя отправителя и Reply-To.
-//
-// Режимы безопасности:
-//   - smtps    — неявный TLS с первого байта (обычно порт 465);
-//   - starttls — обычное соединение + обязательный STARTTLS (обычно 587);
-//   - none     — без шифрования (порт 25; только для локального relay,
-//     админ предупреждается в интерфейсе).
-//
-// Проверка соединения выполняет реальный диалог с сервером: TCP/TLS,
-// EHLO и, если задан пользователь, AUTH — без отправки письма.
+// Package mail отправляет письма через SMTP. Sender позволяет подменить отправку в тестах.
+// SMTPS использует TLS с начала соединения, STARTTLS требует перехода на TLS.
+// Режим без TLS предназначен для локального ретранслятора.
+// Проверка соединения выполняет EHLO и при необходимости AUTH без отправки письма.
 package mail
 
 import (
@@ -85,7 +71,6 @@ func (s Settings) Configured() bool {
 		strings.TrimSpace(s.FromAddr) != ""
 }
 
-// Validate проверяет настройки перед сохранением.
 func (s Settings) Validate() error {
 	if strings.TrimSpace(s.Host) == "" {
 		return fmt.Errorf("%w: host is empty", ErrInvalidSettings)
@@ -116,7 +101,6 @@ func (s Settings) Validate() error {
 	return nil
 }
 
-// Message — письмо к отправке.
 type Message struct {
 	To       string // адрес получателя
 	ToName   string // имя получателя ('' — нет)
@@ -128,7 +112,6 @@ type Message struct {
 	UserID   int64  // получатель-пользователь (0 — нет; для журнала)
 }
 
-// Result — итог отправки.
 type Result struct {
 	MessageID string
 	Err       error
@@ -149,7 +132,6 @@ type Client struct {
 // NewClient создаёт SMTP-клиент с таймаутом по умолчанию.
 func NewClient() *Client { return &Client{Timeout: 20 * time.Second} }
 
-// newClient собирает go-mail клиент из настроек.
 func (c *Client) newClient(s Settings) (*gomail.Client, error) {
 	timeout := c.Timeout
 	if timeout <= 0 {
@@ -201,7 +183,6 @@ func heloName() string {
 	return "localhost"
 }
 
-// Send отправляет письмо через SMTP.
 func (c *Client) Send(ctx context.Context, s Settings, m Message) Result {
 	if !s.Enabled {
 		return Result{Err: ErrDisabled}
@@ -229,7 +210,6 @@ func (c *Client) Send(ctx context.Context, s Settings, m Message) Result {
 	return Result{MessageID: msg.GetMessageID()}
 }
 
-// buildMsg собирает go-mail сообщение из письма и настроек.
 func buildMsg(s Settings, m Message) (*gomail.Msg, error) {
 	opts := []gomail.MsgOption{}
 	msg := gomail.NewMsg(opts...)
@@ -283,7 +263,6 @@ func (c *Client) Verify(ctx context.Context, s Settings) error {
 	return cl.Close()
 }
 
-// DefaultPort возвращает порт по умолчанию для режима безопасности.
 func DefaultPort(security string) int {
 	switch security {
 	case SecuritySMTPS:

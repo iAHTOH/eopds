@@ -91,13 +91,7 @@ func TestJoinRel(t *testing.T) {
 	}
 }
 
-// TestAdaptArchiveFromInpName — путь к ZIP строится по имени .inp-файла,
-// а не по LIBID/FILE.
-//
-// Регрессия: раньше BookPath собирался из LIBID (195279.zip), хотя ZIP в
-// библиотеке Flibusta называются по .inp (d.fb2-009373-367300.zip). В итоге
-// все 599 432 книги после INPX-скана указывали на несуществующий файл:
-// не скачивались ни книги, ни обложки.
+// Имя ZIP задаёт файл .inp. FILE и LIBID используются для идентификации книги.
 func TestAdaptArchiveFromInpName(t *testing.T) {
 	e := inpx.Entry{
 		Title:   "Книга",
@@ -115,7 +109,6 @@ func TestAdaptArchiveFromInpName(t *testing.T) {
 	}
 }
 
-// TestAdaptArchiveAlreadyZip — если имя архива уже с .zip, второй не добавляем.
 func TestAdaptArchiveAlreadyZip(t *testing.T) {
 	e := inpx.Entry{File: "1", LibID: "1", Ext: "fb2", Archive: "a.zip"}
 	b := Adapt(e, "", "x.inpx", "")

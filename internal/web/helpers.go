@@ -14,10 +14,8 @@ import (
 	"github.com/iAHTOH/eopds/internal/store"
 )
 
-// goVersion возвращает версию Go, которой собрано приложение.
 func goVersion() string { return runtime.Version() }
 
-// itoa — int в строку.
 func itoa(n int) string { return strconv.Itoa(n) }
 
 // div2 переводит оценку в шкале 0..10 в звёзды 0..5 (половинки).
@@ -32,13 +30,10 @@ func seq(n int) []int {
 	return out
 }
 
-// mul2 — число удвоенное (i*2) для шаблонов.
 func mul2(n int) int { return n * 2 }
 
-// itoa64 — int64 в строку.
 func itoa64(n int64) string { return strconv.FormatInt(n, 10) }
 
-// atoi — строка в int с дефолтом.
 func atoi(s string, def int) int {
 	if s == "" {
 		return def
@@ -105,7 +100,6 @@ func isUILang(v string) bool {
 	}
 }
 
-// langName — человекочитаемое название языка для переключателя.
 func langName(code string) string {
 	switch code {
 	case "ru":
@@ -117,7 +111,6 @@ func langName(code string) string {
 	}
 }
 
-// langCode — двухбуквенный код языка в верхнем регистре (RU, EN).
 func langCode(code string) string {
 	if i := strings.IndexAny(code, "-_"); i > 0 {
 		code = code[:i]
@@ -125,7 +118,6 @@ func langCode(code string) string {
 	return strings.ToUpper(code)
 }
 
-// roleName — локализованное имя роли (ключ T).
 func roleName(role string) string {
 	switch role {
 	case "admin":
@@ -160,7 +152,6 @@ func (a loggerAdapter) Debugf(module, format string, args ...any) {
 	a.l.Debug(module + ": " + fmt.Sprintf(format, args...))
 }
 
-// LoggerAdapter экспортирует адаптер migrate.Logger для внешних пакетов.
 func LoggerAdapter(l *slog.Logger) loggerAdapter { return loggerAdapter{l: l} }
 
 // kb переводит байты в килобайты (округление вниз).
@@ -197,7 +188,6 @@ func splitParas(s string) []string {
 	return out
 }
 
-// trimText обрезает строку до max рун, добавляя многоточие.
 func trimText(s string, max int) string {
 	r := []rune(s)
 	if len(r) <= max {

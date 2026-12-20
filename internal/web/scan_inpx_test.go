@@ -11,8 +11,6 @@ import (
 	"github.com/iAHTOH/eopds/internal/store"
 )
 
-// TestSaveScanPathsStoresINPXFlag — переключатель «использовать INPX»
-// сохраняется вместе с каталогами и читается обратно.
 func TestSaveScanPathsStoresINPXFlag(t *testing.T) {
 	srv, st := newTestServer(t)
 	form := url.Values{}
@@ -39,7 +37,6 @@ func TestSaveScanPathsStoresINPXFlag(t *testing.T) {
 	}
 }
 
-// TestSaveScanPathsUncheckedStoresZero — снятый чекбокс пишет "0".
 func TestSaveScanPathsUncheckedStoresZero(t *testing.T) {
 	srv, st := newTestServer(t)
 	if err := st.SetSetting(context.Background(), scanUseINPXKey, "1", 0); err != nil {
@@ -60,8 +57,6 @@ func TestSaveScanPathsUncheckedStoresZero(t *testing.T) {
 	}
 }
 
-// TestScanPageShowsCheckedSwitch — settingsData отдаёт в шаблон ScanUseINPX=true,
-// то есть переключатель на странице будет отмечен.
 func TestScanPageShowsCheckedSwitch(t *testing.T) {
 	srv, st := newTestServer(t)
 	ctx := context.Background()

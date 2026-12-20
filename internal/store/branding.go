@@ -9,11 +9,7 @@ import (
 	"github.com/iAHTOH/eopds/internal/platform/config"
 )
 
-// Branding — брендирование сайта (таблица branding, одна строка).
-//
-// Пустые поля означают «не задано»: сайт показывает встроенные значения
-// (название из i18n, стандартный логотип, картинку из static). Тексты —
-// пользовательский контент, они НЕ переводятся.
+// Branding хранит пользовательские тексты и изображения. Пустое поле включает встроенное значение.
 type Branding struct {
 	Title   string // название сайта
 	Tagline string // подпись под названием в шапке
@@ -33,7 +29,6 @@ type Branding struct {
 	UpdatedAt string // RFC3339 ('' — не сохранялось)
 }
 
-// BrandingLogo возвращает логотип из таблицы branding.
 func (s *DBStore) BrandingLogo(ctx context.Context) ([]byte, string, error) {
 	q := "SELECT logo, logo_type FROM branding WHERE id = 1"
 	var (

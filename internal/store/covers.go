@@ -14,15 +14,10 @@ import (
 	"github.com/iAHTOH/eopds/internal/media/metadata"
 )
 
-// Cover — обложка книги для отдачи HTTP-клиенту.
 type Cover = fb2.Cover
 
-// BookCover возвращает обложку книги по id.
-//
-// Извлечение ленивое: сначала проверяется файловый кэш (<cacheDir>/<id>.<ext>);
-// при промахе обложка извлекается из файла книги (FB2, в т.ч. внутри ZIP) и
-// кладётся в кэш + регистрируется в book_covers. Для не-FB2/без обложки
-// возвращается ErrNoCover.
+// BookCover сначала ищет обложку в файловом кеше, затем извлекает её из FB2, в том числе из ZIP.
+// Извлечённая обложка попадает в кеш и book_covers. Книга без обложки даёт fb2.ErrNoCover.
 func (s *DBStore) BookCover(ctx context.Context, id int64) (Cover, error) {
 	// 1) Кэш на диске.
 	if c, ok := s.readCoverCache(id); ok {

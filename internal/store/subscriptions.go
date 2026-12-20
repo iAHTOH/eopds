@@ -14,7 +14,6 @@ import (
 // Сейчас используется одна: SubscriptionNewBooks — письмо о новых
 // поступлениях библиотеки.
 
-// SubscriptionNewBooks — подписка «сообщать о новых поступлениях».
 const SubscriptionNewBooks = "new_books"
 
 // SubscriptionRecipient — пользователь, которому можно отправить сводку.
@@ -25,7 +24,6 @@ type SubscriptionRecipient struct {
 	Lang   string // pref_lang ("" — по умолчанию)
 }
 
-// SetSubscription включает (on=true) или выключает подписку пользователя.
 func (s *DBStore) SetSubscription(ctx context.Context, userID int64, kind string, on bool) error {
 	if userID <= 0 || kind == "" {
 		return fmt.Errorf("store: subscription: bad args")
@@ -46,7 +44,6 @@ func (s *DBStore) SetSubscription(ctx context.Context, userID int64, kind string
 	return nil
 }
 
-// GetSubscriptions возвращает множество включённых подписок пользователя.
 func (s *DBStore) GetSubscriptions(ctx context.Context, userID int64) (map[string]bool, error) {
 	out := make(map[string]bool)
 	if userID <= 0 {

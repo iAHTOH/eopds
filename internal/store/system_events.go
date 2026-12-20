@@ -101,7 +101,6 @@ func (s *DBStore) SystemEvents(ctx context.Context, limit int) ([]SystemEvent, e
 	return out, rows.Err()
 }
 
-// CountSystemEvents — число хранимых событий.
 func (s *DBStore) CountSystemEvents(ctx context.Context) (int64, error) {
 	var n int64
 	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(1) FROM system_events").Scan(&n); err != nil {
@@ -110,7 +109,6 @@ func (s *DBStore) CountSystemEvents(ctx context.Context) (int64, error) {
 	return n, nil
 }
 
-// ClearSystemEvents очищает журнал сообщений системы.
 func (s *DBStore) ClearSystemEvents(ctx context.Context) error {
 	if _, err := s.db.ExecContext(ctx, "DELETE FROM system_events"); err != nil {
 		return fmt.Errorf("store: clear system events: %w", err)

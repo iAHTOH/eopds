@@ -19,14 +19,12 @@ var files embed.FS
 // DefaultLang — язык по умолчанию (на него откатываемся при отсутствии перевода).
 const DefaultLang = "en"
 
-// Bundle — загруженные переводы.
 type Bundle struct {
 	langs []string
 	msgid string                       // язык, в котором хранятся ключи msgid
 	table map[string]map[string]string // lang -> msgid -> text
 }
 
-// Load читает встроенные переводы.
 func Load() (*Bundle, error) {
 	raw, err := files.ReadFile("translations.json")
 	if err != nil {
@@ -62,13 +60,11 @@ func Load() (*Bundle, error) {
 // Languages возвращает доступные языки (в порядке LINGUAS).
 func (b *Bundle) Languages() []string { return append([]string(nil), b.langs...) }
 
-// Has сообщает, поддерживается ли язык.
 func (b *Bundle) Has(lang string) bool {
 	_, ok := b.table[lang]
 	return ok
 }
 
-// Translator возвращает функцию перевода для указанного языка.
 func (b *Bundle) Translator(lang string) func(string) string {
 	if !b.Has(lang) {
 		lang = DefaultLang

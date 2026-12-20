@@ -1,22 +1,6 @@
-// Package inpx разбирает индекс библиотеки в формате INPX/INP.
-//
-// INPX — это ZIP-архив, содержащий:
-//   - collection.info  — произвольный комментарий о коллекции (не обязателен);
-//   - structure.info   — список кодов полей в порядке следования (не обязателен);
-//   - *.inp            — собственно индекс: по одной книге на строку.
-//
-// Поля в строке разделены байтом 0x04 (EOT), поля внутри значения — 0x3A
-// (двоеточие). Пустое значение после разделителя означает пустой список.
-// Кодировка — UTF-8 (у Flibusta), допускается BOM в начале файлов.
-//
-// Если structure.info отсутствует, используется дефолтный порядок полей,
-// который совпадает с распространённой раскладкой Flibusta:
-//
-//	AUTHOR; GENRE; TITLE; SERIES; SERNO; FILE; SIZE; LIBID; DEL;
-//	EXT; DATE; LANG; LIBRATE; KEYWORDS
-//
-// Пакет намеренно не знает ничего о БД: он отдаёт строки индекса (Entry),
-// а адаптацией под схему занимается вызывающая сторона (scanning).
+// Package inpx читает ZIP-индекс. Каждая строка .inp описывает одну книгу в UTF-8.
+// Поля разделяются байтом 0x04, значения списков двоеточием. Допускается BOM.
+// structure.info задаёт порядок полей. Без него применяется defaultStructure для Flibusta.
 package inpx
 
 import (
@@ -54,7 +38,6 @@ const (
 	FieldKeywords Field = "KEYWORDS"
 )
 
-// defaultStructure — порядок полей по умолчанию (см. комментарий пакета).
 var defaultStructure = []Field{
 	FieldAuthor, FieldGenre, FieldTitle, FieldSeries, FieldSerno, FieldFile,
 	FieldSize, FieldLibID, FieldDel, FieldExt, FieldDate, FieldLang,
@@ -68,7 +51,6 @@ const (
 	valueEmpty = 0x00 // пустое значение
 )
 
-// Entry — одна запись индекса (книга).
 type Entry struct {
 	Missing  meta.MissingFields
 	Authors  []string // полные имена авторов
@@ -86,15 +68,10 @@ type Entry struct {
 	LibRate  int    // рейтинг библиотеки 0..5 (0 = нет оценки)
 	Keywords string // ключевые слова
 
-	// Archive — базовое имя .inp-файла, из которого прочитана запись
-	// (без расширения). В библиотеке Flibusta именно оно задаёт ZIP-архив
-	// с файлами книг: строки из "d.fb2-009373-367300.inp" лежат в
-	// "d.fb2-009373-367300.zip". Поле FILE/LIBID к имени архива отношения
-	// не имеет.
+	// Archive — базовое имя .inp без расширения. В Flibusta оно задаёт имя ZIP.
 	Archive string
 }
 
-// Structure — разобранный порядок полей индекса.
 type Structure struct {
 	fields []Field
 }
@@ -112,7 +89,6 @@ func NewStructure(codes []string) *Structure {
 	return s
 }
 
-// DefaultStructure возвращает структуру с дефолтным порядком полей.
 func DefaultStructure() *Structure { return NewStructure(nil) }
 
 // ParseStructure разбирает содержимое structure.info.
@@ -371,7 +347,6 @@ func (r *Reader) Next() (Entry, error) {
 	}
 }
 
-// closeCur закрывает текущий .inp-файл.
 func (r *Reader) closeCur() {
 	if r.cur != nil {
 		_ = r.cur.Close()
@@ -394,7 +369,6 @@ func (r *Reader) Rewind() {
 	r.curName = ""
 }
 
-// Close освобождает ресурсы архива.
 func (r *Reader) Close() error {
 	if r.closed {
 		return nil

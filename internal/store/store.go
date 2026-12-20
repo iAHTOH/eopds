@@ -1,11 +1,4 @@
-// Package store — слой доступа к БД для Go-ядра EOPDS.
-//
-// Вся SQL-логика изолирована здесь; HTTP-обработчики работают через интерфейс
-// Store (см. конвенции проекта). Поддерживаются PostgreSQL (jackc/pgx через
-// database/sql) и SQLite (modernc.org/sqlite, чистый Go, CGO выключен).
-//
-// При открытии БД автоматически применяются встроенные миграции (internal/
-// migrate) под блокировкой, безопасной для одновременного запуска процессов.
+// Package store изолирует SQL для SQLite и PostgreSQL. HTTP-обработчики используют интерфейс Store.
 package store
 
 import (
@@ -34,7 +27,6 @@ var (
 	ErrRootExists = errors.New("store: root admin already exists")
 )
 
-// Store — абстракция хранилища.
 type Store interface {
 	// LibraryRoot returns the fixed base of legacy relative book paths.
 	LibraryRoot() string
@@ -363,7 +355,6 @@ type Store interface {
 	Close() error
 }
 
-// Stats — счётчики для дашборда админки.
 type Stats struct {
 	Books   int64
 	Authors int64
@@ -371,7 +362,6 @@ type Stats struct {
 	Users   int64
 }
 
-// User — пользователь системы.
 type User struct {
 	ID           int64
 	Username     string
@@ -409,7 +399,6 @@ func (u *User) NameForGreeting() string {
 	return u.Username
 }
 
-// DBStore — реализация Store поверх database/sql.
 type DBStore struct {
 	libraryUserID atomic.Int64
 	db            *sql.DB
@@ -432,7 +421,6 @@ type DBStore struct {
 	randomBooksUntil time.Time
 }
 
-// initIngestCaches готовит кэши импорта (вызывается при открытии).
 func (s *DBStore) initIngestCaches() {
 	s.cacheMu.Lock()
 	s.catalogs = make(map[string]int64)
@@ -494,7 +482,6 @@ func (s *DBStore) PreloadIngestCaches(ctx context.Context) error {
 	return nil
 }
 
-// openDB открывает database/sql для указанной конфигурации.
 func openDB(cfg config.Config) (*sql.DB, error) {
 	switch cfg.DBType {
 	case config.DBPostgres:
@@ -519,7 +506,6 @@ func openDB(cfg config.Config) (*sql.DB, error) {
 	}
 }
 
-// migrateDialect сопоставляет тип БД диалекту миграций.
 func migrateDialect(kind config.DBType) migrate.Dialect {
 	if kind == config.DBSQLite {
 		return migrate.DialectSQLite
@@ -605,12 +591,10 @@ func lockMigrations(ctx context.Context, db *sql.DB, kind config.DBType) (func()
 	}, nil
 }
 
-// SchemaVersion возвращает версию схемы.
 func (s *DBStore) SchemaVersion(ctx context.Context) (int, error) {
 	return migrate.CurrentVersion(ctx, s.db, migrateDialect(s.kind))
 }
 
-// Ping проверяет соединение.
 func (s *DBStore) Ping(ctx context.Context) error {
 	return s.db.PingContext(ctx)
 }
@@ -636,7 +620,6 @@ func (s *DBStore) Stats(ctx context.Context) (Stats, error) {
 	return st, nil
 }
 
-// Close закрывает БД.
 func (s *DBStore) Close() error {
 	return s.db.Close()
 }

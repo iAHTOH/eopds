@@ -108,7 +108,6 @@ func TestAddDownload(t *testing.T) {
 	}
 }
 
-// itoa — локальный хелпер для тестов (strconv для наглядности аргументов).
 func itoa(i int) string {
 	if i == 0 {
 		return "0"

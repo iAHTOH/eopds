@@ -66,7 +66,6 @@ func (s *Server) mailReady(ctx context.Context) bool {
 	return toMailSettings(raw).Configured()
 }
 
-// handleResetForm показывает форму запроса сброса пароля (GET /reset).
 func (s *Server) handleResetForm(w http.ResponseWriter, r *http.Request) {
 	if !s.isInstalled(r.Context()) {
 		http.Redirect(w, r, "/install", http.StatusSeeOther)

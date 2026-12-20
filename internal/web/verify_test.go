@@ -45,7 +45,6 @@ func hasFlash(w *http.Response, page, kind, key string) bool {
 	return false
 }
 
-// tokenFromLetter вытаскивает token из ссылки /verify?token= в письме.
 func tokenFromLetter(t *testing.T, msg mail.Message) string {
 	t.Helper()
 	const marker = "/verify?token="

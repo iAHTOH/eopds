@@ -13,7 +13,6 @@ import (
 	"time"
 )
 
-// Level — уровень логирования.
 type Level int
 
 const (
@@ -62,7 +61,6 @@ type Logger struct {
 	off   bool // журнал выключен целиком (Nil): ни вывода, ни форматирования
 }
 
-// New создаёт логгер с заданным уровнем.
 func New(level Level) *Logger {
 	return &Logger{level: level}
 }
@@ -86,7 +84,6 @@ func (l *Logger) EnabledOff() bool {
 	return l.off
 }
 
-// Enabled сообщает, включён ли данный уровень.
 func (l *Logger) Enabled(level Level) bool {
 	if l == nil {
 		return false

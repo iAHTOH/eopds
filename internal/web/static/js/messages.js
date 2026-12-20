@@ -1,9 +1,4 @@
-// Переписка: «живое» обновление и отправка без перезагрузки.
-//
-// Новые сообщения подгружаются опросом /messages/{id}/poll?after=<id> каждые
-// 5 секунд; отправка идёт обычной POST-формой через fetch, чтобы не терять
-// введённый текст и не перезагружать страницу. Без JS всё работает как
-// обычная форма (сервер отвечает 303 на /messages/{id}).
+// Без JavaScript отправка остаётся обычной формой с редиректом от сервера.
 (function () {
   'use strict';
 
@@ -33,7 +28,6 @@
     scroller.scrollTop = scroller.scrollHeight;
   }
 
-  // append добавляет сообщение в конец списка (без перерисовки прочих).
   function append(m) {
     if (!list) {
       list = document.createElement('ol');
@@ -53,7 +47,6 @@
     list.appendChild(li);
   }
 
-  // poll запрашивает сообщения после последнего известного id.
   function poll() {
     fetch(url + '?after=' + lastId, {
       headers: { 'Accept': 'application/json' },
@@ -86,11 +79,9 @@
         poll();
         atBottom();
       }).catch(function () {
-        // Без JS-варианта — обычная отправка формы (с перезагрузкой).
         form.submit();
       });
     });
-    // Enter — отправить, Shift+Enter — перенос строки.
     area.addEventListener('keydown', function (e) {
       if (e.key === 'Enter' && !e.shiftKey) {
         e.preventDefault();

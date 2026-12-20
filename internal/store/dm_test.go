@@ -8,7 +8,6 @@ import (
 
 // Тесты личных сообщений и подписок (миграция 11).
 
-// createDMUser создаёт пользователя и возвращает его id.
 func createDMUser(t *testing.T, st Store, name string) int64 {
 	t.Helper()
 	id, err := st.(*DBStore).CreateUser(context.Background(), name, name+"@example.com", "hash", "reader")
@@ -18,8 +17,6 @@ func createDMUser(t *testing.T, st Store, name string) int64 {
 	return id
 }
 
-// TestDMDirectFlow — основной сценарий: диалог, отправка, непрочитанные,
-// прочтение, повторное открытие того же диалога.
 func TestDMDirectFlow(t *testing.T) {
 	st := newTestStore(t)
 	ctx := context.Background()
@@ -87,7 +84,6 @@ func TestDMDirectFlow(t *testing.T) {
 	}
 }
 
-// TestDMStrangerDenied — посторонний пользователь не видит диалог.
 func TestDMStrangerDenied(t *testing.T) {
 	st := newTestStore(t)
 	ctx := context.Background()
@@ -116,7 +112,6 @@ func TestDMStrangerDenied(t *testing.T) {
 	}
 }
 
-// TestDMHideAndReopen — «удалить у себя» скрывает диалог до нового сообщения.
 func TestDMHideAndReopen(t *testing.T) {
 	st := newTestStore(t)
 	ctx := context.Background()
@@ -148,8 +143,7 @@ func TestDMHideAndReopen(t *testing.T) {
 	}
 }
 
-// TestDMNotifications — очередь писем: одно уведомление на диалог, учёт
-// прочтения, заглушения и задержки.
+// Письма группируются по диалогу, а прочтение и заглушение отменяют рассылку.
 func TestDMNotifications(t *testing.T) {
 	st := newTestStore(t)
 	ctx := context.Background()
@@ -239,7 +233,6 @@ func TestDMNotifications(t *testing.T) {
 	}
 }
 
-// TestSubscriptionsAndNewBooks — подписка на новинки и выборка книг по дате.
 func TestSubscriptionsAndNewBooks(t *testing.T) {
 	st := newTestStore(t)
 	ctx := context.Background()

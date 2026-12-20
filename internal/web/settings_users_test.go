@@ -6,7 +6,6 @@ import (
 	"github.com/iAHTOH/eopds/internal/store"
 )
 
-// TestUserPermissionMatrix проверяет матрицу прав управления пользователями.
 func TestUserPermissionMatrix(t *testing.T) {
 	root := &store.User{ID: 1, Username: "root", Role: "admin", IsRoot: true}
 	admin := &store.User{ID: 2, Username: "admin", Role: "admin"}
@@ -56,7 +55,6 @@ func TestUserPermissionMatrix(t *testing.T) {
 	}
 }
 
-// TestAssignableRole проверяет, какие роли актор вправе выдать.
 func TestAssignableRole(t *testing.T) {
 	admin := &store.User{Role: "admin"}
 	mod := &store.User{Role: "moderator"}

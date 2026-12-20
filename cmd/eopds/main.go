@@ -1,15 +1,5 @@
-// Command eopds — единая точка входа Go-ядра EOPDS.
-//
-// Подкоманды:
-//
-//	eopds serve   — HTTP-сервер (портал, OPDS, админка)
-//	eopds admin   — то же, что serve (синоним)
-//	eopds scan    — сканер коллекции (JSON Lines в stdout)
-//	eopds version — печать версии
-//
-// Контракт развёртывания: ENV EOPDS_DB_*, порт 8080, каталоги /config и /books
-// (см. docs/deploy/configuration.md). Если БД не сконфигурирована/недоступна —
-// сервер показывает мастер установки.
+// Command eopds запускает веб-сервер и сканер библиотеки.
+// Без рабочей БД сервер открывает мастер установки (см. docs/deploy/configuration.md).
 package main
 
 import (
@@ -72,7 +62,6 @@ func usage() {
   version  показать версию`)
 }
 
-// serve запускает HTTP-сервер.
 func serve() error {
 	// Конфиг читается ДО логгера: уровень журнала задаётся в config.json/ENV.
 	// Ошибку конфигурации запомним и сообщим уже через настроенный логгер.

@@ -18,7 +18,6 @@ var csrfTestFuncs = template.FuncMap{
 	"printfMsg": printfMsgAny,
 }
 
-// addCSRF добавляет заглушки CSRF в набор функций шаблона.
 func addCSRF(fm template.FuncMap) template.FuncMap {
 	for k, v := range csrfTestFuncs {
 		fm[k] = v
@@ -26,9 +25,6 @@ func addCSRF(fm template.FuncMap) template.FuncMap {
 	return fm
 }
 
-// TestLibBookListRendersSeriesSeq проверяет, что в мини-карточке списка книг
-// серия выводится вместе с номером книги в серии (например, «Конан #119»),
-// как и на странице книги.
 func TestLibBookListRendersSeriesSeq(t *testing.T) {
 	tmpl := template.New("lib_book_list").Funcs(addCSRF(template.FuncMap{
 		"T":    func(k string) string { return k },
@@ -67,8 +63,6 @@ func TestLibBookListRendersSeriesSeq(t *testing.T) {
 	}
 }
 
-// TestBookCardRendersRatingAndComments проверяет, что карточка книги рендерит
-// блок рейтинга (5 звёзд, половина) и отзывы для авторизованного пользователя.
 func TestBookCardRendersRatingAndComments(t *testing.T) {
 	tmpl := template.New("layout").Funcs(addCSRF(template.FuncMap{
 		"T":        func(k string) string { return k },
@@ -134,10 +128,7 @@ func TestBookCardRendersRatingAndComments(t *testing.T) {
 	}
 }
 
-// TestScanSettingsHasRowTemplate проверяет регрессию: на чистой установке
-// каталоги сканирования ещё не заданы, поэтому список пуст. JS «плюсика»
-// клонирует эталон строки из <template id="scan-dir-tpl"> — без него кнопка
-// «+» молча не работала (cloneNode(null) → return).
+// На чистой установке список пуст, и первая строка создаётся из отдельного шаблона.
 func TestScanSettingsHasRowTemplate(t *testing.T) {
 	tmpl := template.New("layout").Funcs(addCSRF(template.FuncMap{
 		"T":        func(k string) string { return k },
@@ -209,7 +200,6 @@ func TestScanSettingsHasRowTemplate(t *testing.T) {
 	}
 }
 
-// TestScanSettingsINPXChecked — включённая настройка отмечает переключатель.
 func TestScanSettingsINPXChecked(t *testing.T) {
 	tmpl := template.New("layout").Funcs(addCSRF(template.FuncMap{
 		"T":        func(k string) string { return k },
@@ -257,13 +247,7 @@ func TestScanSettingsINPXChecked(t *testing.T) {
 	}
 }
 
-// TestScanDirRowButtons — строка каталога содержит обе кнопки: «минус»
-// и «плюс» рядом в конце строки.
-//
-// Управление списком (скрытие «минуса» при единственном каталоге) делает JS,
-// поэтому проверяем: разметка единая для списка и эталона <template>,
-// и в строке есть именно .dir-remove и .dir-add — иначе обработчик
-// делегирования не найдёт кнопки и они молча не работают.
+// Обе кнопки нужны в каждой строке. Удаление единственной строки очищает поле.
 func TestScanDirRowButtons(t *testing.T) {
 	tmpl := template.New("layout").Funcs(addCSRF(template.FuncMap{
 		"T":        func(k string) string { return k },

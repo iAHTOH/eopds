@@ -14,7 +14,6 @@ import (
 // ErrNoCover — в файле нет обложки (нет <coverpage> или <binary>).
 var ErrNoCover = errors.New("fb2: no cover")
 
-// Cover — извлечённая обложка.
 type Cover struct {
 	Data        []byte
 	ContentType string

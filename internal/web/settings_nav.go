@@ -2,13 +2,11 @@ package web
 
 import "github.com/iAHTOH/eopds/internal/store"
 
-// NavItem — пункт левого меню раздела «Настройки».
 type NavItem struct {
 	Sec   string // значение ?sec=
 	Label string // ключ i18n подписи
 }
 
-// NavGroup — группа пунктов меню с заголовком.
 type NavGroup struct {
 	Title string // ключ i18n заголовка группы
 	Items []NavItem
@@ -25,11 +23,7 @@ func rank(role string, isRoot bool) int {
 	return 1
 }
 
-// settingsNav возвращает сгруппированное меню «Настроек» с учётом роли.
-// Роль определяет, какие группы/пункты доступны:
-//   - reader     — раздел недоступен (пусто);
-//   - moderator  — Пользователи, Заявки, Жанры;
-//   - admin      — всё, включая библиотеку, систему и обновления (в конце).
+// settingsNav строит меню по роли и скрывает системные разделы в деморежиме.
 func settingsNav(u *store.User, demoMode bool) []NavGroup {
 	if u == nil {
 		return nil

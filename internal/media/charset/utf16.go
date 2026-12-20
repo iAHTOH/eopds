@@ -8,7 +8,6 @@ import (
 	"unicode/utf8"
 )
 
-// bomKind — обнаруженная метка порядка байтов.
 type bomKind int
 
 const (
@@ -55,7 +54,6 @@ func stripUTF16DeclByName(src *bufio.Reader, label string) *bufio.Reader {
 	return stripUTF16Decl(src, bigEndian)
 }
 
-// stripBytes вырезает атрибут encoding="..." из объявления.
 func stripBytes(decl []byte) string {
 	var fixed bytes.Buffer
 	fixed.WriteString("<?xml")
@@ -183,7 +181,6 @@ func newUTF16ReaderNoBOM(src io.Reader, label string) *UTF16Reader {
 	return &UTF16Reader{src: br, bigEndian: bigEndian}
 }
 
-// Read реализует io.Reader.
 func (r *UTF16Reader) Read(p []byte) (int, error) {
 	for {
 		if len(r.pending) > 0 {

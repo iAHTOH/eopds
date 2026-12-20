@@ -1,9 +1,4 @@
-// Package emit — потокобезопасная запись записей (Record) в stdout
-// в формате JSON Lines.
-//
-// Один экземпляр Emitter используется всеми воркерами одновременно,
-// поэтому внутри есть мьютекс. Каждая запись — одна строка JSON + '\n'.
-// Python-адаптер читает stdout построчно.
+// Package emit записывает JSON Lines, сериализуя обращения параллельных воркеров.
 package emit
 
 import (
@@ -23,7 +18,6 @@ type Emitter struct {
 	writeRecord func(meta.Record)
 }
 
-// New создаёт Emitter поверх writer.
 func New(w io.Writer) *Emitter {
 	return &Emitter{w: bufio.NewWriterSize(w, 64*1024)}
 }

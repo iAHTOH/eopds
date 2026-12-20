@@ -92,7 +92,6 @@ func adminSession(t *testing.T, srv *Server) (string, *http.Cookie, *http.Cookie
 	return tok, sess, csrfC
 }
 
-// pngBytes — небольшой PNG нужного размера.
 func pngBytes(t *testing.T, w, h int) []byte {
 	t.Helper()
 	img := image.NewRGBA(image.Rect(0, 0, w, h))
@@ -108,8 +107,7 @@ func pngBytes(t *testing.T, w, h int) []byte {
 	return buf.Bytes()
 }
 
-// TestBrandingTextsSaved проверяет, что название, подпись и текст главной
-// сохраняются без перевода и сразу видны на главной странице.
+// Тексты администратора сохраняются без перевода и сразу видны на главной.
 func TestBrandingTextsSaved(t *testing.T) {
 	srv, st := newTestServer(t)
 	// Запросы идут без cookie языка → интерфейс английский, умолчания тоже.
@@ -168,7 +166,6 @@ func TestBrandingTextsSaved(t *testing.T) {
 	}
 }
 
-// TestBrandingLogoUpload проверяет загрузку, отдачу (?v=) и сброс логотипа.
 func TestBrandingLogoUpload(t *testing.T) {
 	srv, st := newTestServer(t)
 	png := pngBytes(t, 40, 20)
@@ -211,8 +208,6 @@ func TestBrandingLogoUpload(t *testing.T) {
 	}
 }
 
-// TestBrandingHeroUpload проверяет загрузку картинки главной, уменьшение
-// широкой картинки и сброс.
 func TestBrandingHeroUpload(t *testing.T) {
 	srv, st := newTestServer(t)
 	wide := pngBytes(t, brandingHeroMaxW*2, 400) // шире лимита → уменьшается
@@ -258,8 +253,6 @@ func TestBrandingHeroUpload(t *testing.T) {
 	}
 }
 
-// TestBrandingRejectsBadInput проверяет валидацию: не картинка, слишком
-// длинный текст и многострочное название.
 func TestBrandingRejectsBadInput(t *testing.T) {
 	srv, st := newTestServer(t)
 

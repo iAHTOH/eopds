@@ -122,7 +122,6 @@ func (s *DBStore) SaveMailSettings(ctx context.Context, m MailSettings, updatedB
 	return nil
 }
 
-// AddMailSent добавляет запись журнала отправок, возвращает её id.
 func (s *DBStore) AddMailSent(ctx context.Context, m MailSent) (int64, error) {
 	if m.TS == 0 {
 		m.TS = time.Now().UTC().UnixMilli()
@@ -156,7 +155,6 @@ func (s *DBStore) AddMailSent(ctx context.Context, m MailSent) (int64, error) {
 	return res.LastInsertId()
 }
 
-// UpdateMailSent меняет статус записи журнала.
 func (s *DBStore) UpdateMailSent(ctx context.Context, id int64, status, errMsg, messageID string) error {
 	q := fmt.Sprintf("UPDATE mail_sent SET status = %s, error = %s, message_id = %s WHERE id = %s",
 		s.ph(1), s.ph(2), s.ph(3), s.ph(4))
@@ -192,7 +190,6 @@ func (s *DBStore) ListMailSent(ctx context.Context, limit int) ([]MailSent, erro
 	return out, rows.Err()
 }
 
-// ClearMailSent очищает журнал отправок.
 func (s *DBStore) ClearMailSent(ctx context.Context) error {
 	if _, err := s.db.ExecContext(ctx, "DELETE FROM mail_sent"); err != nil {
 		return fmt.Errorf("store: clear mail sent: %w", err)
@@ -282,7 +279,6 @@ func (s *DBStore) UsedEmailToken(ctx context.Context, tokenHash, kind string) (E
 	return t, nil
 }
 
-// UseEmailToken помечает токен использованным.
 func (s *DBStore) UseEmailToken(ctx context.Context, id int64) error {
 	q := fmt.Sprintf("UPDATE email_tokens SET used_at = %s WHERE id = %s AND used_at = 0",
 		s.ph(1), s.ph(2))

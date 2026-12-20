@@ -16,11 +16,7 @@
 </details>
 {{end}}
 
-{{/* pw_input — поле пароля с «глазиком» показа/скрытия.
-     Параметры: dict "id" (id поля) "name" (имя поля) "placeholder" "value"
-     "autocomplete" (по умолчанию new-password).
-     Используется в формах настроек; скрипт подключается здесь же
-     (template pw_toggle_script) или через {{template "pw_toggle_script"}}. */}}
+{{/* Параметры поля пароля задаёт pwInput. Переключатель работает через pw_toggle_script. */}}
 {{define "pw_input"}}
 <span class="pw-wrap">
   <input id="{{.ID}}" name="{{.Name}}" type="password"
@@ -48,7 +44,6 @@
 </span>
 {{end}}
 
-{{/* Скрипт подключается один раз на страницу (id === "pw_toggle_script"). */}}
 {{define "pw_toggle_script"}}
 <script>
 (function () {

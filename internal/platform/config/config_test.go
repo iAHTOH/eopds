@@ -5,9 +5,7 @@ import (
 	"time"
 )
 
-// TestResolveLibraryPath проверяет маппинг «хост-путь → контейнерный путь»:
-// пользователь вводит абсолютный путь на хосте, а сканер/чтение файлов
-// работают с точкой монтирования внутри контейнера (/books).
+// Пользователь вводит путь хоста, а сканер работает с путём внутри контейнера.
 func TestResolveLibraryPath(t *testing.T) {
 	cfg := Config{
 		HostLib: "/srv/dev-disk-by-uuid-e831/e-Book",
@@ -37,8 +35,6 @@ func TestResolveLibraryPath(t *testing.T) {
 	}
 }
 
-// TestResolveLibraryPathNoMapping: если HostLib не задан (развёртывание без
-// маппинга), путь возвращается без изменений.
 func TestResolveLibraryPathNoMapping(t *testing.T) {
 	cfg := Config{RootLib: "/books"}
 	if got := cfg.ResolveLibraryPath("/some/host/path"); got != "/some/host/path" {
@@ -46,8 +42,6 @@ func TestResolveLibraryPathNoMapping(t *testing.T) {
 	}
 }
 
-// TestLibraryRootResolves: LibraryRoot берёт первый путь сканирования и
-// резолвит его в контейнерный.
 func TestLibraryRootResolves(t *testing.T) {
 	cfg := Config{
 		HostLib:   "/srv/disk/e-Book",
@@ -64,8 +58,6 @@ func TestLibraryRootResolves(t *testing.T) {
 	}
 }
 
-// TestApplyUpdateEnv проверяет разбор ENV самообновления: период проверки
-// (duration, 0 — выключено), учёт пре-релизов и токен GitHub.
 func TestApplyUpdateEnv(t *testing.T) {
 	cases := []struct {
 		name     string

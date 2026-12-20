@@ -50,13 +50,7 @@ func TestParseAnnotationNested(t *testing.T) {
 	}
 }
 
-// TestParseTranslator — переводчик из document-info и ранний выход.
-//
-// <document-info> идёт в FB2 ПОСЛЕ <title-info>, но ВНУТРИ <description>,
-// а парсер выходит по закрытии <description>, не читая тело книги. Значит
-// переводчик достаётся бесплатно: ни одного лишнего байта файла.
-// Тест заодно фиксирует этот порядок — если кто-то перенастроит ранний
-// выход на </title-info>, переводчик молча пропадёт.
+// В FB2 блок document-info идёт после title-info, где завершается быстрый разбор.
 func TestParseTranslator(t *testing.T) {
 	src := `<?xml version="1.0" encoding="utf-8"?>
 <FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0">
@@ -93,7 +87,6 @@ func TestParseTranslator(t *testing.T) {
 	}
 }
 
-// TestParseWithoutTranslator — у книги без <translator> поле остаётся пустым.
 func TestParseWithoutTranslator(t *testing.T) {
 	src := `<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0">
 <description><title-info>

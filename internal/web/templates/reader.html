@@ -1,6 +1,5 @@
 {{define "content"}}
 <style>
-  /* Цвета — из переменных темы (light/dark), без захардкоженных значений. */
   .reader-page{min-height:0}
   .reader-viewport{display:flex;flex-direction:column;height:100vh;height:100dvh}
   .reader-viewport>.topbar{flex:none}
@@ -246,7 +245,7 @@
     downloadToggle.focus({preventScroll: true});
   });
 
-  // На телефоне жесты обрабатывает браузер. На компьютере колесо листает страницами.
+  // На телефоне прокрутка нативная, на компьютере колесо листает страницы.
   let lastWheel = -Infinity;
   scrollBox.addEventListener('wheel', event => {
     if (mobile.matches || event.ctrlKey || !event.deltaY) return;

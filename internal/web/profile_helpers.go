@@ -5,7 +5,6 @@ import (
 	"strings"
 )
 
-// tr — функция перевода для языка запроса.
 func (s *Server) tr(r *http.Request) func(string) string {
 	return s.translatorFor(r)
 }
@@ -41,7 +40,6 @@ func takeFlash(w http.ResponseWriter, r *http.Request, page, kind string) string
 	return c.Value
 }
 
-// setThemeCookie запоминает тему в cookie (light/dark).
 func setThemeCookie(w http.ResponseWriter, theme string) {
 	if !isKnownTheme(theme) {
 		return
@@ -52,7 +50,6 @@ func setThemeCookie(w http.ResponseWriter, theme string) {
 	})
 }
 
-// setLangCookie запоминает язык интерфейса в cookie (ru/en).
 func setLangCookie(w http.ResponseWriter, lang string) {
 	lang = strings.TrimSpace(lang)
 	if !isUILang(lang) {

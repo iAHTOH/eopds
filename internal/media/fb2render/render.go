@@ -1,15 +1,5 @@
-// Package fb2render преобразует тело FB2 (<body>) в безопасный HTML для
-// онлайн-читалки.
-//
-// Парсер потоковый и «терпимый» (как internal/fb2): битые места не валят
-// рендер, а по возможности пропускаются. Поддерживаются основные элементы
-// FB2: section, title, subtitle, p, strong, emphasis, style, epigraph,
-// poem/stanza/v, text-author, cite, empty-line, table/tr/td/th, image
-// (берётся из <binary> и встраивается как data URI), сноски
-// (<a type="note"> → ссылка на <body name="notes">).
-//
-// Весь текстовый контент экранируется (html.EscapeString), поэтому
-// результат безопасно вставлять в страницу.
+// Package fb2render преобразует тело FB2 в HTML для читалки и EPUB.
+// Текст и атрибуты экранируются, встроенные изображения и сноски обрабатываются отдельно.
 package fb2render
 
 import (
@@ -45,7 +35,6 @@ type Image struct {
 	Data []byte
 }
 
-// Result — результат рендера тела книги.
 type Result struct {
 	// HTML — тело книги в виде HTML-фрагмента (без <html>/<body>).
 	HTML string
@@ -55,7 +44,6 @@ type Result struct {
 	Images []Image
 }
 
-// Options управляют рендером.
 type Options struct {
 	// ImageURL, если задан, используется для построения адреса картинки
 	// по её id вместо встраивания data URI. Например, для
@@ -90,21 +78,18 @@ type item struct {
 	elem *node
 }
 
-// node — упрощённое дерево FB2.
 type node struct {
 	name    string
 	attrs   map[string]string
 	content []item
 }
 
-// binary — встроенная картинка (<binary>).
 type binary struct {
 	id        string
 	mediaType string // content-type
 	data      string // base64 (как в исходнике)
 }
 
-// doc — разобранный FB2.
 type doc struct {
 	body  *node // первое <body> (основной текст)
 	notes *node // <body name="notes"> (примечания), если есть
@@ -248,7 +233,6 @@ func (n *node) children() []*node {
 	return out
 }
 
-// plainText возвращает склеенный текст узла (для заголовков и т.п.).
 func (n *node) plainText() string {
 	var sb strings.Builder
 	var walk func(*node)
@@ -270,7 +254,6 @@ func (n *node) plainText() string {
 	return sb.String()
 }
 
-// render — общий проход рендера.
 func (d *doc) render(opt Options) (Result, error) {
 	var sb strings.Builder
 	var toc []TOCItem
@@ -320,7 +303,6 @@ func (d *doc) binAll() []*binary {
 	return out
 }
 
-// renderer — состояние одного прохода рендера.
 type renderer struct {
 	sb  *strings.Builder
 	d   *doc
@@ -328,14 +310,12 @@ type renderer struct {
 	toc *[]TOCItem
 }
 
-// renderChildren рендерит дочерние элементы узла.
 func (r *renderer) renderChildren(n *node, level int) {
 	for _, c := range n.children() {
 		r.renderNode(c, level)
 	}
 }
 
-// renderNode рендерит блочный элемент в HTML.
 func (r *renderer) renderNode(n *node, level int) {
 	switch n.name {
 	case "section":
@@ -425,7 +405,6 @@ func sectionTitle(n *node) string {
 	return ""
 }
 
-// renderTitle рендерит <title> как заголовок нужного уровня.
 func (r *renderer) renderTitle(n *node, level int) {
 	if level < 1 {
 		level = 1
@@ -455,7 +434,6 @@ func (r *renderer) renderTitle(n *node, level int) {
 	r.sb.WriteString("</" + tag + ">")
 }
 
-// renderPoem рендерит стихотворение: строфы + автор/дата.
 func (r *renderer) renderPoem(n *node) {
 	r.sb.WriteString(`<div class="fb2-poem">`)
 	for _, c := range n.children() {
@@ -485,7 +463,6 @@ func (r *renderer) renderStanza(n *node) {
 	r.sb.WriteString("</div>")
 }
 
-// renderTable рендерит таблицу (tr/td/th).
 func (r *renderer) renderTable(n *node) {
 	r.sb.WriteString(`<table class="fb2-table">`)
 	for _, row := range n.children() {
@@ -653,7 +630,6 @@ func (r *renderer) renderNotes(n *node) {
 	r.sb.WriteString(`</section>`)
 }
 
-// hasElems сообщает, есть ли у узла дочерние элементы.
 func hasElems(n *node) bool {
 	for _, it := range n.content {
 		if it.elem != nil {
@@ -663,14 +639,12 @@ func hasElems(n *node) bool {
 	return false
 }
 
-// formatText нормализует переводы строк и экранирует HTML.
 func formatText(s string) string {
 	s = strings.ReplaceAll(s, "\r\n", "\n")
 	s = strings.ReplaceAll(s, "\n", " ")
 	return html.EscapeString(s)
 }
 
-// escapeAttr экранирует значение для атрибута.
 func escapeAttr(s string) string {
 	return html.EscapeString(s)
 }

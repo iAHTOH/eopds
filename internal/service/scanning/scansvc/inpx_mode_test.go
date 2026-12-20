@@ -52,7 +52,6 @@ func writeINPX(t *testing.T, path string) {
 	_ = f.Close()
 }
 
-// TestScanWithINPXUsesIndex — при включённом INPX книги берутся из индекса.
 func TestScanWithINPXUsesIndex(t *testing.T) {
 	root := t.TempDir()
 	lib := filepath.Join(root, "lib")
@@ -86,8 +85,6 @@ func TestScanWithINPXUsesIndex(t *testing.T) {
 	}
 }
 
-// TestScanINPXFallbackWhenNoIndex — INPX включён, индекса нет: обычный обход,
-// без аварии и без пустого результата.
 func TestScanINPXFallbackWhenNoIndex(t *testing.T) {
 	root := t.TempDir()
 	// Простой FB2 в корне.

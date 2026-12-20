@@ -14,7 +14,6 @@ func buildLine(fields ...string) string {
 	return strings.Join(fields, string(rune(fieldSep))) + "\r\n"
 }
 
-// makeINPX создаёт во временном каталоге INPX-архив с заданными файлами.
 func makeINPX(t *testing.T, files map[string]string) string {
 	t.Helper()
 	dir := t.TempDir()

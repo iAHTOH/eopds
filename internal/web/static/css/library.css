@@ -1,4 +1,3 @@
-/* Библиотека EOPDS — современное оформление поверх легаси eopds.css */
 :root {
   --lib-radius: 10px;
 }
@@ -115,8 +114,7 @@ table.lib-index span { margin-left: .4rem; opacity: .75; }
 .star.half  { background-image: linear-gradient(to right, var(--star-fill) 50%, var(--star-empty) 50%); }
 .star.empty { background-image: linear-gradient(to right, var(--star-empty) 100%, var(--star-empty) 100%); }
 
-/* Интерактивный виджет оценки: 5 крупных звёзд, клик по левой/правой
-   половине = половинка/целая звезда. Заливка управляется JS через --fill. */
+/* Левая половина звезды выбирает дробную оценку. */
 .rating-pick-label {
   margin: 12px 0 4px;
   font-size: 13px;
@@ -142,7 +140,6 @@ table.lib-index span { margin-left: .4rem; opacity: .75; }
   --fill: 0;
   color: var(--star-empty);
 }
-/* Подложка звезды + оранжевая заливка поверх (обрезаем по ширине). */
 .rw-star::before,
 .rw-star::after {
   content: "★";
@@ -172,7 +169,6 @@ table.lib-index span { margin-left: .4rem; opacity: .75; }
 /* --- Отзывы --- */
 .book-comments { margin-top: 16px; }
 .comment-form { margin-bottom: 18px; }
-/* Поле отзыва — как тело читалки: фон и шрифт темы. */
 .comment-input {
   width: 100%;
   box-sizing: border-box;
@@ -193,7 +189,6 @@ table.lib-index span { margin-left: .4rem; opacity: .75; }
   box-shadow: 0 0 0 3px var(--focus-ring);
 }
 .comment-form-foot { margin-top: 8px; }
-/* Кнопка «Отправить» — стиль как у «Читать» (.dl-link): не яркая, не растянута. */
 .comment-send {
   background: transparent;
   cursor: pointer;

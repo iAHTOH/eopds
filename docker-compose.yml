@@ -1,20 +1,5 @@
-# Стек eopds: сервер + PostgreSQL (демо/самостоятельный запуск).
-#
-# Конфигурация приложения (БД, root-администратор, каталоги сканирования)
-# хранится в ./config/config.json: его создаёт мастер установки, каталог
-# монтируется (bind-mount) — удобно для бэкапа и ручных правок.
-#
-# Креды PostgreSQL-сервиса берутся из .env (см. .env.example).
-# Пароль ОБЯЗАТЕЛЕН и должен быть задан явно: дефолтного пароля нет
-# (${EOPDS_DB_PASSWORD:?...} завершит запуск, если .env не настроен).
-#
-# Запуск:   cp .env.example .env  (заполнить пароль)  &&  docker compose up -d
-# Открыть:  http://localhost:8080/   (мастер установки)
-# Логи:     docker compose logs -f eopds
-#
-# Образ: по умолчанию тянется готовый образ из GHCR (image:). Для сборки
-# из исходников раскомментируйте блок build: и выполните
-#   docker compose up -d --build
+# Заполните .env по .env.example и запустите docker compose up -d.
+# Мастер установки на http://localhost:8080/ сохраняет ./config/config.json.
 services:
   db:
     image: postgres:16-alpine
@@ -34,7 +19,7 @@ services:
 
   eopds:
     image: ${EOPDS_IMAGE:-ghcr.io/iahtoh/eopds:latest}
-    # Сборка из исходников (вместо готового образа выше):
+    # Для локальной сборки раскомментируйте build и выполните docker compose up -d --build.
     # build:
     #   context: .
     #   dockerfile: Dockerfile

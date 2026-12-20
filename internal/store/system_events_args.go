@@ -2,7 +2,6 @@ package store
 
 import "encoding/json"
 
-// marshalArgs сериализует подстановки события в JSON.
 func marshalArgs(m map[string]string) (string, error) {
 	b, err := json.Marshal(m)
 	if err != nil {

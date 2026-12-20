@@ -51,8 +51,6 @@ func TestUpgradeGenreCatalogue(t *testing.T) {
 	}
 }
 
-// TestApplySQLite проверяет, что baseline-миграции создают схему на SQLite,
-// повторный Apply идемпотентен, а ключевые таблицы существуют.
 func TestApplySQLite(t *testing.T) {
 	db, err := sql.Open("sqlite", "file::memory:?cache=shared")
 	if err != nil {

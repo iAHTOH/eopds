@@ -70,9 +70,7 @@ func annotationLoadedFlag(t *testing.T, st Store, id int64) (int64, bool) {
 	}
 }
 
-// TestLazyAnnotationFilledOnFirstOpen — до открытия книги аннотация пуста
-// и флаг не выставлен; после первого обращения за обложкой аннотация
-// дочитывается из файла и флаг выставляется.
+// Запрос обложки также дочитывает ленивую аннотацию.
 func TestLazyAnnotationFilledOnFirstOpen(t *testing.T) {
 	libDir := t.TempDir()
 	writeBook(t, libDir, "god.fb2", fb2WithAnnotation)
@@ -117,8 +115,7 @@ func TestLazyAnnotationFilledOnFirstOpen(t *testing.T) {
 	}
 }
 
-// TestLazyAnnotationEmptyIsStored — книга без аннотации помечается прочитанной
-// (флаг = 1), чтобы её не перечитывать при каждом показе карточки.
+// Флаг загрузки предотвращает повторный разбор книги без аннотации.
 func TestLazyAnnotationEmptyIsStored(t *testing.T) {
 	libDir := t.TempDir()
 	writeBook(t, libDir, "none.fb2", fb2WithoutAnnotation)
@@ -146,11 +143,7 @@ func TestLazyAnnotationEmptyIsStored(t *testing.T) {
 	}
 }
 
-// TestBookMetaNotOverwrittenByPartialFill — если файл дочитывается ради
-// одного поля, другое не должно затираться существующим значением.
-//
-// Сценарий: аннотация уже есть в БД (файловый скан), а переводчик ещё нет.
-// Дозаполнение переводчика не должно стереть аннотацию.
+// Дочитывание одного поля из FB2 должно сохранять уже заполненное другое поле.
 func TestBookMetaNotOverwrittenByPartialFill(t *testing.T) {
 	const withBoth = `<?xml version="1.0" encoding="utf-8"?>
 <FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0">

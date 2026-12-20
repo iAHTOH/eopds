@@ -8,9 +8,7 @@ import (
 	"testing"
 )
 
-// TestPullImage: образ helper'а скачивается через POST /images/create —
-// Docker Engine API не тянет образ при create, поэтому без явного pull на
-// хосте без образа получаем «404 No such image: docker:cli».
+// Docker Engine не скачивает образ при создании контейнера, поэтому helper требует явного pull.
 func TestPullImage(t *testing.T) {
 	var gotMethod, gotPath, gotQuery string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -37,8 +35,7 @@ func TestPullImage(t *testing.T) {
 	}
 }
 
-// TestPullImageError: ошибка скачивания возвращается (вызывающий её только
-// логирует — образ мог уже быть локально).
+// Неудачный pull возвращает ошибку, а вызывающий код может использовать локальный образ.
 func TestPullImageError(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"message":"no such image"}`, http.StatusNotFound)

@@ -24,7 +24,6 @@ import (
 	"github.com/iAHTOH/eopds/internal/service/scanning/inpx"
 )
 
-// Options — параметры чтения INPX.
 type Options struct {
 	Root   string // корень сканирования (контейнерный путь)
 	Logger *logx.Logger
@@ -44,7 +43,6 @@ type Options struct {
 	ImportRestricted bool
 }
 
-// Result — итог чтения индексов.
 type Result struct {
 	IndexesFound    int
 	Archives        int64
@@ -110,7 +108,6 @@ func Run(ctx context.Context, opts Options) (Result, error) {
 	return res, nil
 }
 
-// readOne читает один INPX-архив и отправляет записи книг.
 func readOne(ctx context.Context, abs string, opts Options, res *Result, report func(string, error)) error {
 	relDir, relName := splitRel(opts.Root, abs)
 	r, err := inpx.Open(abs)

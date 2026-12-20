@@ -1,8 +1,4 @@
-// Пакет main — подкоманда сканирования (eopds scan).
-//
-// Сканер обходит файловую систему и ZIP-архивы, извлекает метаданные книг
-// (FB2) и пишет их потоком JSON Lines в stdout (см. internal/events/emit).
-// Логи и диагностика — в stderr (internal/platform/logx).
+// Команда scan пишет метаданные книг как JSON Lines в stdout, а диагностику — в stderr.
 package main
 
 // runScan — запуск сканера: eopds scan --root /library --workers 8.

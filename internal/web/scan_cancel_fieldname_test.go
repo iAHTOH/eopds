@@ -6,12 +6,7 @@ import (
 	"testing"
 )
 
-// TestScanCancelJSFieldNameMatchesServer — JS кнопки «Остановить» обязан
-// отправлять CSRF под тем же именем, что проверяет сервер (csrfFormField).
-//
-// Регрессия из 0.1.20: в скрипте стояло body.set('csrf_token', ...), сервер
-// ждал "_csrf", запрос отклонялся с «csrf: токен не совпал», и кнопка
-// молча ничего не делала.
+// Кнопка «Остановить» должна отправлять CSRF-поле с именем, которое проверяет сервер.
 func TestScanCancelJSFieldNameMatchesServer(t *testing.T) {
 	srv, _ := newTestServer(t)
 	_, sess, csrfC := adminSession(t, srv)

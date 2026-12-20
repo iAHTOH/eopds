@@ -6,12 +6,7 @@ import (
 	"testing"
 )
 
-// TestSharedCatalogCacheAcrossBatches — общий кэш каталогов экономит
-// повторные SELECT между пачками ImportBooks.
-//
-// Регрессия: кэш создавался заново на каждую пачку (500 книг), поэтому
-// родительские каталоги (например fb2.Flibusta.Net у тысяч ZIP) запрашивались
-// многократно: на стенде было 1.4 млн idx_scan при 89k каталогов.
+// Кеш каталогов общий для пачек, чтобы скан не повторял запросы к одним и тем же путям.
 func TestSharedCatalogCacheAcrossBatches(t *testing.T) {
 	plain := newTestStore(t)
 	st := plain.(*DBStore)
@@ -55,8 +50,7 @@ func TestSharedCatalogCacheAcrossBatches(t *testing.T) {
 	}
 }
 
-// TestResetIngestCachesClears — сброс очищает общий кэш (нужен после
-// очистки библиотеки: id становятся недействительными).
+// После очистки сохранённые в кеше идентификаторы могут стать недействительными.
 func TestResetIngestCachesClears(t *testing.T) {
 	plain := newTestStore(t)
 	st := plain.(*DBStore)
@@ -75,8 +69,7 @@ func TestResetIngestCachesClears(t *testing.T) {
 	}
 }
 
-// TestClearLibraryResetsCache — ClearLibrary обязана сбрасывать кэш,
-// иначе следующий скан положит книги на удалённые id каталогов.
+// Без сброса кеша следующий скан сошлётся на удалённые каталоги.
 func TestClearLibraryResetsCache(t *testing.T) {
 	plain := newTestStore(t)
 	st := plain.(*DBStore)
@@ -108,11 +101,7 @@ func TestClearLibraryResetsCache(t *testing.T) {
 	}
 }
 
-// TestZipBooksShareCatalog — книги из ZIP-архивов одного каталога лежат
-// в ОДНОМ каталоге-полке, а не по каталогу на архив.
-//
-// Регрессия: полкой считался полный путь (BookPath = .../110119.zip),
-// поэтому у Flibusta появилось 358k каталогов вида 110119.zip.
+// Книги из разных ZIP в одной папке относятся к одному каталогу.
 func TestZipBooksShareCatalog(t *testing.T) {
 	plain := newTestStore(t)
 	st := plain.(*DBStore)
@@ -156,11 +145,7 @@ func TestZipBooksShareCatalog(t *testing.T) {
 	}
 }
 
-// TestSharedAuthorCacheAcrossBatches — один и тот же автор во многих пачках
-// ищется в БД один раз (кэш скана), а не заново в каждой пачке.
-//
-// Регрессия: кэш авторов жил 500 книг. На Flibusta популярный автор есть в
-// тысячах книг, то есть его SELECT повторялся сотни раз.
+// Один и тот же автор ищется в БД один раз за скан, даже при нескольких пачках.
 func TestSharedAuthorCacheAcrossBatches(t *testing.T) {
 	plain := newTestStore(t)
 	st := plain.(*DBStore)
@@ -221,8 +206,6 @@ func TestSharedAuthorCacheAcrossBatches(t *testing.T) {
 	}
 }
 
-// TestPreloadIngestCaches — предзагрузка читает существующие справочники
-// в кэш и последующий импорт не создаёт дубликатов.
 func TestPreloadIngestCaches(t *testing.T) {
 	plain := newTestStore(t)
 	st := plain.(*DBStore)
@@ -267,8 +250,7 @@ func TestPreloadIngestCaches(t *testing.T) {
 	}
 }
 
-// TestVerifyBatchIntegrityCatchesDangling — страховка обязана находить
-// «висячую» ссылку, которую пропустило отключение FK.
+// Проверяем старый каталог, где запись со сломанной связью появилась без контроля FK.
 func TestVerifyBatchIntegrityCatchesDangling(t *testing.T) {
 	plain := newTestStore(t)
 	st := plain.(*DBStore)

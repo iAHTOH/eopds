@@ -37,10 +37,8 @@ func slogLevel(level string) slog.Level {
 	}
 }
 
-// logLevelKey — ключ настройки уровня журнала в settings.
 const logLevelKey = "log.level"
 
-// logHTTPKey — ключ настройки «писать строку на каждый HTTP-запрос».
 const logHTTPKey = "log.http"
 
 // logState хранит текущие настройки журнала и позволяет менять их на лету.
@@ -57,7 +55,6 @@ type logState struct {
 	slogLevel *slog.LevelVar
 }
 
-// newLogState создаёт состояние с уровнем из конфига.
 func newLogState(cfg config.Config) *logState {
 	lv := &slog.LevelVar{}
 	lv.Set(slogLevel(cfg.LogLevel))
@@ -74,14 +71,12 @@ func (s *Server) SlogLevelVar() *slog.LevelVar {
 	return s.logs.slogLevel
 }
 
-// logLevel возвращает текущий уровень журнала (для шаблона и сканера).
 func (s *Server) logLevel() string {
 	s.logs.mu.RLock()
 	defer s.logs.mu.RUnlock()
 	return s.logs.level
 }
 
-// logHTTPEnabled сообщает, включён ли построчный журнал запросов.
 func (s *Server) logHTTPEnabled() bool {
 	s.logs.mu.RLock()
 	defer s.logs.mu.RUnlock()
@@ -158,7 +153,6 @@ func (s *Server) scanLoggerFor() *logx.Logger {
 	}
 }
 
-// logData заполняет данные раздела «Журнал».
 func (s *Server) logData(r *http.Request, data map[string]any) {
 	data["LogLevel"] = s.logLevel()
 	data["LogHTTP"] = s.logHTTPEnabled()

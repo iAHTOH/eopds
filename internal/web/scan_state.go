@@ -12,7 +12,6 @@ import (
 	"github.com/iAHTOH/eopds/internal/store"
 )
 
-// ScanStateSnapshot — снимок состояния фонового сканирования (для /scan/status).
 type ScanStateSnapshot struct {
 	Running    bool   `json:"running"`
 	StartedAt  string `json:"started_at,omitempty"` // RFC3339
@@ -60,7 +59,6 @@ func (st *scanState) cancelScan() bool {
 	return true
 }
 
-// wasCancelled сообщает, был ли текущий/последний скан прерван пользователем.
 func (st *scanState) wasCancelled() bool {
 	st.mu.RLock()
 	defer st.mu.RUnlock()
@@ -85,14 +83,12 @@ func (st *scanState) begin(cancel context.CancelFunc) bool {
 	return true
 }
 
-// setProgress обновляет счётчики по мере обработки книг.
 func (st *scanState) setProgress(p scansvc.Progress) {
 	st.mu.Lock()
 	st.progress = p
 	st.mu.Unlock()
 }
 
-// finish завершает сканирование (в т.ч. с ошибкой).
 func (st *scanState) finish(err error) {
 	st.mu.Lock()
 	st.running = false
@@ -104,7 +100,6 @@ func (st *scanState) finish(err error) {
 	st.mu.Unlock()
 }
 
-// snapshot возвращает текущее состояние для UI.
 func (st *scanState) snapshot() ScanStateSnapshot {
 	st.mu.RLock()
 	defer st.mu.RUnlock()
@@ -129,7 +124,6 @@ func (st *scanState) snapshot() ScanStateSnapshot {
 	return s
 }
 
-// handleScanStatus отдаёт JSON-снимок фонового сканирования (для поллинга).
 func (s *Server) handleScanStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.scan.snapshot())
 }

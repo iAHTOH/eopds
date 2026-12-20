@@ -53,7 +53,6 @@ const fb2WithoutTranslator = `<?xml version="1.0" encoding="utf-8"?>
 <body><section><p>Текст.</p></section></body>
 </FictionBook>`
 
-// writeBook кладёт файл книги в каталог коллекции.
 func writeBook(t *testing.T, libDir, name, content string) {
 	t.Helper()
 	dir := filepath.Join(libDir, "lib")
@@ -65,7 +64,6 @@ func writeBook(t *testing.T, libDir, name, content string) {
 	}
 }
 
-// importOne импортирует одну книгу из каталога lib и возвращает её id.
 func importOne(t *testing.T, st Store, name, title string) int64 {
 	t.Helper()
 	res, err := st.ImportBook(context.Background(), IngestBook{
@@ -81,8 +79,6 @@ func importOne(t *testing.T, st Store, name, title string) int64 {
 	return res.BookID
 }
 
-// TestLazyTranslatorFilledOnFirstOpen — переводчик дочитывается при первом
-// открытии книги (обращение за обложкой) и сохраняется в БД.
 func TestLazyTranslatorFilledOnFirstOpen(t *testing.T) {
 	libDir := t.TempDir()
 	writeBook(t, libDir, "gip.fb2", fb2WithTranslator)
@@ -116,8 +112,7 @@ func TestLazyTranslatorFilledOnFirstOpen(t *testing.T) {
 	}
 }
 
-// TestLazyTranslatorEmptyIsStored — книга без переводчика записывается
-// пустой строкой, то есть «посмотрели»: повторно файл не читается.
+// Пустая строка означает, что переводчика уже искали. NULL требует ещё одного чтения.
 func TestLazyTranslatorEmptyIsStored(t *testing.T) {
 	libDir := t.TempDir()
 	writeBook(t, libDir, "plain.fb2", fb2WithoutTranslator)

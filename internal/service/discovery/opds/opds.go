@@ -3,7 +3,6 @@
 // без дублирования логики выборки (её выполняет слой store).
 package opds
 
-// Link — ссылка записи/каталога.
 type Link struct {
 	Rel  string
 	Href string
@@ -12,7 +11,6 @@ type Link struct {
 	Title string
 }
 
-// Author — автор записи.
 type Author struct {
 	Name string
 	URI  string
@@ -32,7 +30,6 @@ type Entry struct {
 	Categories []Category
 }
 
-// Category — категория записи (жанр).
 type Category struct {
 	Term  string
 	Label string

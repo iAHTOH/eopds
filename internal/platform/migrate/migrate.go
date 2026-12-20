@@ -1,16 +1,5 @@
-// Package migrate — встроенные миграции схемы БД для Go-ядра EOPDS.
-//
-// Миграции — упорядоченные SQL-файлы, встроенные в бинарник через go:embed.
-// Отдельные наборы для PostgreSQL (migrations/pg) и SQLite (migrations/sqlite).
-//
-// Применение (см. Apply) идемпотентно:
-//   - пустая БД    → создаётся вся схема (baseline + последующие миграции);
-//   - есть миграции, которых нет в БД → докатываются по одной, каждая в своей
-//     транзакции;
-//   - повторный запуск ничего не делает.
-//
-// Вызывающая сторона (пакет store) обеспечивает блокировку от одновременного
-// применения миграций несколькими процессами.
+// Package migrate применяет встроенные миграции PostgreSQL и SQLite по одной транзакции на версию.
+// Пакет store блокирует одновременные миграции из нескольких процессов.
 package migrate
 
 import (
@@ -28,7 +17,6 @@ import (
 //go:embed migrations/pg/*.sql migrations/sqlite/*.sql migrations/common/*.sql
 var migrationsFS embed.FS
 
-// Dialect — СУБД, для которой применяются миграции.
 type Dialect string
 
 const (
@@ -42,7 +30,6 @@ type Logger interface {
 	Debugf(module, format string, args ...any)
 }
 
-// migration — одна миграция (файл).
 type migration struct {
 	version int
 	name    string
@@ -110,7 +97,6 @@ func tableExists(ctx context.Context, db *sql.DB, d Dialect, name string) (bool,
 	return ok, nil
 }
 
-// appliedVersions возвращает уже применённые версии.
 func appliedVersions(ctx context.Context, db *sql.DB) (map[int]bool, error) {
 	rows, err := db.QueryContext(ctx, `SELECT version FROM schema_migrations`)
 	if err != nil {

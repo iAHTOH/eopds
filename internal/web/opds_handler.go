@@ -12,7 +12,6 @@ import (
 	"github.com/iAHTOH/eopds/internal/store"
 )
 
-// opdsPageSize — книг/section на один OPDS-feed.
 const opdsPageSize = 50
 
 // opdsKind определяет формат ответа: 1.2 (Atom) или 2.0 (JSON).
@@ -48,7 +47,6 @@ func opdsContentType(f opds.Feed, wantJSON bool) string {
 	return opds.TypeAcquisition
 }
 
-// writeOPDS сериализует feed в выбранном формате.
 func (s *Server) writeOPDS(w http.ResponseWriter, r *http.Request, f opds.Feed) {
 	wantJSON := opdsWantJSON(r)
 	w.Header().Set("Content-Type", opdsContentType(f, wantJSON)+"; charset=utf-8")
@@ -107,7 +105,6 @@ func bookAcquisitions(base, source, preference string) []opds.Link {
 	}
 }
 
-// bookEntry формирует OPDS-запись книги с acquisition-ссылками.
 func bookEntry(b store.LibraryBook, preference string) opds.Entry {
 	id := "urn:eopds:book:" + strconv.FormatInt(b.ID, 10)
 	e := opds.Entry{
@@ -135,7 +132,6 @@ func bookEntry(b store.LibraryBook, preference string) opds.Entry {
 	return e
 }
 
-// mimeForFormat — MIME-тип для формата книги.
 func mimeForFormat(format string) string {
 	switch strings.ToLower(format) {
 	case "fb2":
@@ -153,7 +149,6 @@ func mimeForFormat(format string) string {
 	}
 }
 
-// navEntry — навигационная запись (ссылка на подкаталог).
 func navEntry(title, href, summary string) opds.Entry {
 	return opds.Entry{
 		ID:      "urn:eopds:nav:" + href,
@@ -164,7 +159,6 @@ func navEntry(title, href, summary string) opds.Entry {
 	}
 }
 
-// handleOPDSRoot — корневой navigation feed.
 func (s *Server) handleOPDSRoot(w http.ResponseWriter, r *http.Request) {
 	feed := opds.Feed{
 		ID:      "urn:eopds:root",
@@ -242,7 +236,6 @@ func (s *Server) handleOPDSBooks(w http.ResponseWriter, r *http.Request) {
 	s.writeOPDS(w, r, feed)
 }
 
-// handleOPDSSearch — поиск по названию (?q=).
 func (s *Server) handleOPDSSearch(w http.ResponseWriter, r *http.Request) {
 	st := s.getStore()
 	if st == nil {
@@ -275,17 +268,14 @@ func (s *Server) handleOPDSSearch(w http.ResponseWriter, r *http.Request) {
 	s.writeOPDS(w, r, feed)
 }
 
-// handleOPDSAuthors — navigation feed авторов (постранично).
 func (s *Server) handleOPDSAuthors(w http.ResponseWriter, r *http.Request) {
 	s.opdsEntities(w, r, "authors")
 }
 
-// handleOPDSSeries — navigation feed серий.
 func (s *Server) handleOPDSSeries(w http.ResponseWriter, r *http.Request) {
 	s.opdsEntities(w, r, "series")
 }
 
-// handleOPDSGenres — navigation feed жанров.
 func (s *Server) handleOPDSGenres(w http.ResponseWriter, r *http.Request) {
 	st := s.getStore()
 	if st == nil {
@@ -321,7 +311,6 @@ func (s *Server) handleOPDSGenres(w http.ResponseWriter, r *http.Request) {
 	s.writeOPDS(w, r, feed)
 }
 
-// opdsEntities — общий обработчик навигационных списков авторов и серий.
 func (s *Server) opdsEntities(w http.ResponseWriter, r *http.Request, kind string) {
 	st := s.getStore()
 	if st == nil {
@@ -386,7 +375,6 @@ func (s *Server) handleOPDSSearchDescription(w http.ResponseWriter, r *http.Requ
 </OpenSearchDescription>`)
 }
 
-// booksToEntries конвертирует книги в OPDS-записи.
 func booksToEntries(items []store.LibraryBook, preference string) []opds.Entry {
 	out := make([]opds.Entry, 0, len(items))
 	for _, b := range items {

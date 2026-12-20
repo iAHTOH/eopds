@@ -30,7 +30,6 @@ type Invite struct {
 // ErrInviteNotFound — приглашение не найдено/истекло/уже использовано.
 var ErrInviteNotFound = errors.New("store: invite not found")
 
-// newInviteID генерирует идентификатор приглашения.
 func newInviteID() string {
 	b := make([]byte, 12)
 	if _, err := rand.Read(b); err != nil {
@@ -109,7 +108,6 @@ func (s *DBStore) GetInviteByHash(ctx context.Context, tokenHash string) (Invite
 	return inv, nil
 }
 
-// MarkInviteAccepted помечает приглашение принятым.
 func (s *DBStore) MarkInviteAccepted(ctx context.Context, id string) error {
 	var q string
 	var args []any

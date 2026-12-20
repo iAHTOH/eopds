@@ -5,8 +5,6 @@ import (
 	"testing"
 )
 
-// TestLinkManyInsertsAllRows — linkMany пишет несколько связей одним запросом
-// и игнорирует дубликаты.
 func TestLinkManyInsertsAllRows(t *testing.T) {
 	plain := newTestStore(t)
 	st := plain.(*DBStore)
@@ -69,7 +67,6 @@ func TestLinkManyInsertsAllRows(t *testing.T) {
 	}
 }
 
-// TestLinkManyRejectsBadShape — защита от неверного числа значений.
 func TestLinkManyRejectsBadShape(t *testing.T) {
 	plain := newTestStore(t)
 	st := plain.(*DBStore)

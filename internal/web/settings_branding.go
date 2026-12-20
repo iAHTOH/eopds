@@ -31,7 +31,6 @@ const (
 	brandingHeroMaxH = 1600    // ограничение высоты
 )
 
-// brandingView — данные формы раздела «Общие» (то, что рисует шаблон).
 type brandingView struct {
 	Title   string // введённые (или сохранённые) значения
 	Tagline string
@@ -88,7 +87,6 @@ func (s *Server) brandingDir() (string, error) {
 	return dir, nil
 }
 
-// heroPath — путь файла картинки главной страницы.
 func heroPath(dir string) string { return filepath.Join(dir, "hero.img") }
 
 // defaultsBranding возвращает встроенные значения (из i18n текущего языка).
@@ -129,7 +127,6 @@ func (s *Server) effectiveBranding(r *http.Request, b store.Branding) EffectiveB
 	return e
 }
 
-// brandingLogoHeight — высота логотипа в шапке, px.
 const brandingLogoHeight = 36
 
 // loadBranding читает брендирование из БД (без ошибок наружу: при сбое
@@ -162,7 +159,6 @@ func (s *Server) applyBranding(r *http.Request, data map[string]any) {
 	}
 }
 
-// brandingData наполняет раздел «Настройки → Общие».
 func (s *Server) brandingData(r *http.Request, data map[string]any) {
 	st := s.getStore()
 	if st == nil {
@@ -402,7 +398,6 @@ var (
 	errImageSize   = errors.New("too large")
 )
 
-// brandErrKey — ключ i18n для ошибки загрузки картинки.
 func brandErrKey(err error) string {
 	switch {
 	case errors.Is(err, errImageNone):
@@ -500,7 +495,6 @@ func encodeBrandingImage(img image.Image, mime string) ([]byte, string, error) {
 	}
 }
 
-// imageMIME — MIME-тип поддерживаемых форматов декодирования.
 func imageMIME(format string) string {
 	switch format {
 	case "png":
@@ -558,7 +552,6 @@ func (s *Server) handleBrandingLogoServe(w http.ResponseWriter, r *http.Request)
 	_, _ = w.Write(data)
 }
 
-// handleBrandingHeroServe отдаёт картинку главной страницы.
 func (s *Server) handleBrandingHeroServe(w http.ResponseWriter, r *http.Request) {
 	dir, err := s.brandingDir()
 	if err != nil {
@@ -601,7 +594,6 @@ func readHead(f *os.File, n int) ([]byte, error) {
 	return buf[:k], nil
 }
 
-// detectImageMIME — MIME-тип по сигнатуре файла.
 func detectImageMIME(b []byte) string {
 	switch {
 	case bytes.HasPrefix(b, []byte("\x89PNG\r\n\x1a\n")):
