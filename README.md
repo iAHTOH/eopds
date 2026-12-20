@@ -1,14 +1,35 @@
-# eopds — Easy OPDS
+# EOPDS — Easy OPDS
 
-[Русский](README_RUS.md) · [Documentation in Russian](docs/README.md)
+[Русский](README_RUS.md) · [Documentation in Russian](docs/README.md) · [Latest release](https://github.com/iAHTOH/eopds/releases/latest)
 
-A self-hosted ebook library in a single Go executable. EOPDS scans FB2 files
-and ZIP archives, serves OPDS 1.2 and 2.0, and lets you read books in a browser.
-Downloads can convert FB2 to EPUB 2, EPUB 3, or Kobo EPUB. The web interface
-includes search, a bookshelf, ratings, and reviews. Registered users can
-also search for books and receive files in a private Telegram chat.
+**A personal ebook library on your own server.** Bring your FB2 files and
+ZIP archives into one catalogue. Read in your browser, connect an OPDS app,
+or get books in Telegram and WhatsApp.
 
-![EOPDS main page](docs/img/main-page.jpg)
+## Catalogue and reader
+
+These screenshots show EOPDS with a demo collection. Select an image to
+open it at full size.
+
+| Mobile catalogue | Book details | Open book in the mobile reader |
+| --- | --- | --- |
+| [<img src="docs/img/catalog-mobile.webp" width="240" alt="EOPDS mobile catalogue with search and book covers">](docs/img/catalog-mobile.webp) | [<img src="docs/img/book-mobile.webp" width="240" alt="Book details with a cover, description, and read button">](docs/img/book-mobile.webp) | [<img src="docs/img/reader-mobile.webp" width="240" alt="Open book text and page counter in the EOPDS mobile reader">](docs/img/reader-mobile.webp) |
+
+### On a computer
+
+| Library home | Open book in the desktop reader |
+| --- | --- |
+| [<img src="docs/img/library-desktop.webp" width="360" alt="EOPDS home page with new arrivals and a personal bookshelf">](docs/img/library-desktop.webp) | [<img src="docs/img/reader-desktop.webp" width="360" alt="Open book in the desktop reader with dark theme and page navigation">](docs/img/reader-desktop.webp) |
+
+[Online reader guide](docs/go/reader.md)
+
+## Features
+
+- **Read on a phone or computer.** The FB2 reader saves your place and supports footnotes, illustrations, and jumping to a page. The web interface has light and dark themes.
+- **Browse large collections.** Search by title, author, or series, browse FictionBook genres and new arrivals, and keep a personal bookshelf. A book can belong to several genres. Book pages show covers, descriptions, ratings, and reviews.
+- **Use OPDS and download books.** Connect a reading app over OPDS 1.2 or 2.0. Download original files or convert FB2 to EPUB 2, EPUB 3, or Kobo EPUB.
+- **Get books and notifications in chat.** Registered readers can search and receive files in a private bot chat. Readers can opt in to new-arrival digests and private message notifications in their profiles.
+- **Host it yourself.** Run a single Go executable or a Docker image on Linux amd64 or arm64, with SQLite or PostgreSQL.
 
 ## Quick start
 
@@ -18,30 +39,32 @@ cd eopds
 cp .env.example .env
 ```
 
-Set a PostgreSQL password in `.env` and use `EOPDS_BOOKS_DIR` to point to
-your books on the host. Run `docker compose up -d` and open
-`http://localhost:8080/install`. In the PostgreSQL setup, use host `db`,
-port `5432`, and the database name and credentials from `.env`. Sign in as
-the administrator and scan `/books` from Settings.
+1. Set a PostgreSQL password in `.env` and use `EOPDS_BOOKS_DIR` to point to your books on the host.
+2. Run `docker compose up -d` and open <http://localhost:8080/install>. In the setup wizard, use PostgreSQL host `db`, port `5432`, and the database details from `.env`.
+3. Sign in as the administrator and scan `/books` from Settings.
 
-See the [Docker guide](docs/deploy/docker.md) for SQLite, networking, and
-building from source. Add the `/opds` URL and your EOPDS credentials to
-your reading app. [OPDS guide](docs/go/opds.md)
+File scans skip unchanged FB2 files and ZIP archives. EOPDS can import
+metadata from an INPX index when available, and loads covers and missing
+descriptions on demand. [Scanner guide](docs/go/scanner.md)
 
-To enable the bot, enter a BotFather token under **Settings → Telegram**.
-Users link their account under **Profile → Telegram**.
-[Telegram setup guide (Russian)](docs/go/telegram.md)
+To use an external reading app, add your server's `/opds` URL and EOPDS
+credentials. For OPDS 2.0, you can use `/opds?format=json`.
+[OPDS guide](docs/go/opds.md)
 
-## Scanning
+[Docker and SQLite setup](docs/deploy/docker.md) · [Updating from the web interface](docs/go/self-update.md)
 
-File scans skip unchanged FB2 files and ZIP archives. With INPX enabled,
-EOPDS uses indexed metadata when an index is present. The book page loads
-a missing annotation from FB2, and the cover is extracted on request.
+## Telegram and WhatsApp
 
-INPX entries marked `DEL=1` represent books removed from the public
-catalogue. Their import is configurable. Reading or downloading a book
-marked Restricted requires the corresponding permission.
-[Scanner guide](docs/go/scanner.md)
+An administrator connects the bot in the web interface. Readers link
+their chat accounts from their EOPDS profiles. In a private chat, they can
+search by title, author, or series and receive original files allowed by
+their account permissions. Books received in chat appear on their
+personal bookshelf.
+
+| Messenger | Setup |
+| --- | --- |
+| **Telegram** | Create a bot in BotFather and enter the token under **Settings → Telegram**. Readers go to **Profile → Telegram** and start the bot from the linking URL. [Telegram setup guide](docs/go/telegram.md) |
+| **WhatsApp** | Open **Settings → WhatsApp** and scan the QR code as a linked device. Readers go to **Profile → WhatsApp** and send a one-time code to the chat. [WhatsApp setup guide](docs/go/whatsapp.md) |
 
 ## License
 

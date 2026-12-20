@@ -160,7 +160,7 @@
     <p class="muted small">{{T "telegram.already_linked"}}</p>
     <form class="form-actions" method="post" action="/settings/profile/telegram/unlink">
       {{csrfField}}
-      {{if .TelegramUsername}}<a class="btn" href="https://t.me/{{.TelegramUsername}}">{{T "telegram.open"}}</a>{{end}}
+      {{if .TelegramUsername}}<a class="btn" href="https://t.me/{{.TelegramUsername}}" target="_blank" rel="noopener noreferrer">{{T "telegram.open"}}</a>{{end}}
       <button type="submit" class="btn">{{T "telegram.unlink"}}</button>
     </form>
     {{if .TelegramUsername}}
@@ -182,7 +182,7 @@
     {{end}}
     {{else if .TelegramUsername}}
     <p class="muted small">{{T "telegram.profile_hint"}}</p>
-    <form class="form-actions" method="post" action="/settings/profile/telegram/link">
+    <form class="form-actions" method="post" action="/settings/profile/telegram/link" target="_blank" rel="noopener noreferrer">
       {{csrfField}}
       <button type="submit" class="btn btn-accent">{{T "telegram.link"}}</button>
     </form>

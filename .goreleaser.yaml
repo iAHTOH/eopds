@@ -36,6 +36,7 @@ archives:
       - LICENSE
       - NOTICE
       - README*.md
+      - docs/img/*.webp
       - docs/third-party/*.LICENSE
 
 checksum:

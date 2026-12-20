@@ -100,8 +100,8 @@ func TestTelegramAdminSettings(t *testing.T) {
 	assertStored(firstToken)
 	post(url.Values{"token": {badToken}}, "telegram.admin.invalid_token")
 	assertStored(firstToken)
-	if !strings.Contains(get(), "@first_bot") {
-		t.Fatal("first bot missing from settings")
+	if !strings.Contains(get(), `href="https://t.me/first_bot" target="_blank" rel="noopener noreferrer"`) {
+		t.Fatal("bot link in settings did not open a new tab")
 	}
 
 	post(url.Values{"token": {secondToken}}, "telegram.admin.saved")

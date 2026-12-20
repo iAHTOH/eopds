@@ -107,8 +107,9 @@ func TestTelegramLinkSearchAndReceiveBook(t *testing.T) {
 	if w := request(http.MethodPost, linkPath, true, false); w.Code != http.StatusForbidden {
 		t.Fatalf("link without CSRF returned %d", w.Code)
 	}
-	if w := request(http.MethodGet, "/settings/profile", true, false); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), linkPath) {
-		t.Fatalf("profile didn't show Telegram link: %d", w.Code)
+	if w := request(http.MethodGet, "/settings/profile", true, false); w.Code != http.StatusOK ||
+		!strings.Contains(w.Body.String(), `action="`+linkPath+`" target="_blank" rel="noopener noreferrer"`) {
+		t.Fatalf("profile didn't show a new-tab linking form: %d", w.Code)
 	}
 	newLink := func() string {
 		t.Helper()
@@ -145,6 +146,10 @@ func TestTelegramLinkSearchAndReceiveBook(t *testing.T) {
 	linked, err := st.TelegramUser(ctx, telegramID)
 	if err != nil || linked.ID != uid {
 		t.Fatalf("link did not resolve to reader: %v", err)
+	}
+	if w := request(http.MethodGet, "/settings/profile", true, false); w.Code != http.StatusOK ||
+		!strings.Contains(w.Body.String(), `href="https://t.me/eopds_test_bot" target="_blank" rel="noopener noreferrer"`) {
+		t.Fatalf("profile didn't show a new-tab bot link: %d", w.Code)
 	}
 	other := telegram.User{ID: telegramID + 1, LanguageCode: "ru"}
 	message(telegram.Chat{ID: other.ID, Type: "private"}, other, "/start "+code)

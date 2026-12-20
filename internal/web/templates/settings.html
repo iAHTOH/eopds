@@ -868,7 +868,7 @@
 {{if .TelegramError}}<div class="alert" role="alert">{{T .TelegramError}}</div>{{end}}
 
 <p>
-  {{if .TelegramUsername}}{{T "telegram.admin.connected"}} <a href="https://t.me/{{.TelegramUsername}}">@{{.TelegramUsername}}</a>
+  {{if .TelegramUsername}}{{T "telegram.admin.connected"}} <a href="https://t.me/{{.TelegramUsername}}" target="_blank" rel="noopener noreferrer">@{{.TelegramUsername}}</a>
   {{else if .TelegramTokenSet}}{{T "telegram.admin.pending"}}
   {{else}}{{T "telegram.admin.disabled"}}{{end}}
 </p>
@@ -881,7 +881,7 @@
     {{csrfField}}
     <label class="row"><span>{{T "telegram.admin.token"}}</span>
       <input type="password" name="token" autocomplete="new-password" spellcheck="false" maxlength="256" required></label>
-    <p class="muted small">{{T "telegram.admin.get_token"}} <a href="https://t.me/BotFather">@BotFather</a></p>
+    <p class="muted small">{{T "telegram.admin.get_token"}} <a href="https://t.me/BotFather" target="_blank" rel="noopener noreferrer">@BotFather</a></p>
     <div class="form-actions">
       <button type="submit" class="btn btn-accent">{{T "settings.save"}}</button>
       {{if .TelegramTokenSet}}
@@ -895,7 +895,7 @@
 <section class="form-section" aria-labelledby="telegram-setup">
   <h2 class="section-title" id="telegram-setup">{{T "telegram.admin.setup_title"}}</h2>
   <ol>
-    <li>{{T "telegram.admin.setup_botfather"}} <a href="https://t.me/BotFather">@BotFather</a> {{T "telegram.admin.setup_command"}} <code>/newbot</code>. {{T "telegram.admin.setup_name"}}</li>
+    <li>{{T "telegram.admin.setup_botfather"}} <a href="https://t.me/BotFather" target="_blank" rel="noopener noreferrer">@BotFather</a> {{T "telegram.admin.setup_command"}} <code>/newbot</code>. {{T "telegram.admin.setup_name"}}</li>
     <li>{{T "telegram.admin.setup_save"}}</li>
     <li>{{T "telegram.admin.setup_test"}}</li>
   </ol>
@@ -904,7 +904,7 @@
   <ul>
     <li>{{T "telegram.admin.setup_token"}}</li>
     <li>{{T "telegram.admin.setup_network"}} <code>api.telegram.org:443</code>.</li>
-    <li>{{T "telegram.admin.setup_polling"}} <a href="https://core.telegram.org/bots/api#deletewebhook"><code>deleteWebhook</code></a>.</li>
+    <li>{{T "telegram.admin.setup_polling"}} <a href="https://core.telegram.org/bots/api#deletewebhook" target="_blank" rel="noopener noreferrer"><code>deleteWebhook</code></a>.</li>
     <li>{{T "telegram.admin.setup_env"}} <code>EOPDS_TELEGRAM_BOT_TOKEN</code>.</li>
   </ul>
 </section>
