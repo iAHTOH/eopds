@@ -60,10 +60,10 @@
       {{if .Email}}
       <div class="prof-verify">
         {{if .EmailVerified}}
-        <span class="badge badge-admin">{{T "profile.email_verified"}}</span>
+        <span class="badge badge-reader">{{T "profile.email_verified"}}</span>
         <span class="muted small">{{.EmailVerifiedDate}}</span>
         {{else}}
-        <span class="badge badge-reader">{{T "profile.email_unverified"}}</span>
+        <span class="badge badge-admin">{{T "profile.email_unverified"}}</span>
         {{if .EmailVerifyAvailable}}
         <button type="submit" class="btn" formaction="/settings/profile/verify">{{T "profile.email_verify_send"}}</button>
         {{else}}

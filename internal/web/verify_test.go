@@ -195,6 +195,10 @@ func TestEmailVerificationFlow(t *testing.T) {
 	// 2. Страница профиля показывает «не подтверждён» и кнопку отправки.
 	w = do(t, srv, http.MethodGet, "/settings/profile", nil, hdr)
 	body := w.Body.String()
+	tr := srv.i18n.Translator("en")
+	if !strings.Contains(body, `<span class="badge badge-admin">`+tr("profile.email_unverified")+`</span>`) {
+		t.Error("в профиле нет оранжевого статуса неподтверждённой почты")
+	}
 	if !strings.Contains(body, `action="/settings/profile/verify"`) {
 		t.Error("в профиле нет кнопки повторной отправки письма")
 	}
@@ -208,6 +212,10 @@ func TestEmailVerificationFlow(t *testing.T) {
 	u, _ = st.GetUserByID(context.Background(), uid)
 	if u.EmailVerifiedAt == 0 {
 		t.Fatal("адрес не подтверждён после перехода по ссылке")
+	}
+	w = do(t, srv, http.MethodGet, "/settings/profile", nil, hdr)
+	if !strings.Contains(w.Body.String(), `<span class="badge badge-reader">`+tr("profile.email_verified")+`</span>`) {
+		t.Error("в профиле нет зелёного статуса подтверждённой почты")
 	}
 
 	// 4. Повторный переход по той же ссылке — идемпотентно, «уже подтверждён».
