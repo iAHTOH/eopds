@@ -46,6 +46,9 @@ var errPublicURLBad = errors.New("invalid base URL")
 
 // configuredBaseURL returns the administrator's public address, when set.
 func (s *Server) configuredBaseURL(ctx context.Context, st store.Store) string {
+	if s.cfg.DemoMode {
+		return s.cfg.DemoBaseURL
+	}
 	if st == nil {
 		return ""
 	}

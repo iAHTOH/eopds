@@ -65,6 +65,9 @@ type Config struct {
 	// Сервер.
 	Addr string // например ":8080"
 
+	DemoMode    bool
+	DemoBaseURL string
+
 	// Каталоги.
 	ConfigDir string   // /config
 	ScanPaths []string // каталоги сканирования — пути КАК ВВОДИТ ПОЛЬЗОВАТЕЛЬ
@@ -225,6 +228,30 @@ func Configured(cfg Config) bool {
 // Load собирает конфигурацию: ENV > config.json > db.json (legacy) > defaults.
 func Load() (Config, error) {
 	cfg := Default()
+	if value := os.Getenv("DEMO_MODE"); value != "" {
+		demo, err := strconv.ParseBool(value)
+		if err != nil {
+			cfg.DemoMode = true
+			return cfg, fmt.Errorf("DEMO_MODE: %w", err)
+		}
+		if demo {
+			cfg.DemoMode = true
+			cfg.DBType = DBSQLite
+			cfg.ConfigDir = strings.TrimSpace(os.Getenv("EOPDS_DEMO_DIR"))
+			if !filepath.IsAbs(cfg.ConfigDir) || filepath.Clean(cfg.ConfigDir) == "/" {
+				return cfg, fmt.Errorf("DEMO_MODE requires a dedicated absolute EOPDS_DEMO_DIR")
+			}
+			cfg.DemoBaseURL = strings.TrimSpace(os.Getenv("EOPDS_DEMO_BASE_URL"))
+			cfg.UpdateCheckInterval = 0
+			if root := os.Getenv("EOPDS_ROOT_LIB"); root != "" {
+				cfg.RootLib = root
+			}
+			if addr := os.Getenv("EOPDS_SERVER_ADDR"); addr != "" {
+				cfg.Addr = addr
+			}
+			return cfg, nil
+		}
+	}
 
 	// Базовые пути из ENV (влияют на поиск файла конфига).
 	if v := os.Getenv("EOPDS_CONFIG_DIR"); v != "" {

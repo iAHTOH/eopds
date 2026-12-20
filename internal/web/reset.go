@@ -52,6 +52,9 @@ func hashToken(token string) string {
 
 // mailReady сообщает, настроена ли отправка (для показа ссылки «Забыли пароль?»).
 func (s *Server) mailReady(ctx context.Context) bool {
+	if s.cfg.DemoMode {
+		return false
+	}
 	st := s.getStore()
 	if st == nil {
 		return false

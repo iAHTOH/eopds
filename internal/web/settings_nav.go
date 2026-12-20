@@ -30,7 +30,7 @@ func rank(role string, isRoot bool) int {
 //   - reader     — раздел недоступен (пусто);
 //   - moderator  — Пользователи, Заявки, Жанры;
 //   - admin      — всё, включая библиотеку, систему и обновления (в конце).
-func settingsNav(u *store.User) []NavGroup {
+func settingsNav(u *store.User, demoMode bool) []NavGroup {
 	if u == nil {
 		return nil
 	}
@@ -46,7 +46,7 @@ func settingsNav(u *store.User) []NavGroup {
 	if r >= 2 {
 		users = append(users, NavItem{Sec: "requests", Label: "settings.nav_requests"})
 	}
-	if r >= 3 {
+	if r >= 3 && !demoMode {
 		users = append(users, NavItem{Sec: "invites", Label: "settings.nav_invites"})
 	}
 	if len(users) > 0 {
@@ -55,7 +55,7 @@ func settingsNav(u *store.User) []NavGroup {
 
 	// Сканирование доступно админам, справочник жанров — и модераторам.
 	var library []NavItem
-	if r >= 3 {
+	if r >= 3 && !demoMode {
 		library = append(library, NavItem{Sec: "scan", Label: "settings.nav_scan"})
 	}
 	if r >= 2 {
@@ -67,7 +67,7 @@ func settingsNav(u *store.User) []NavGroup {
 	}
 
 	// Система (только админ).
-	if r >= 3 {
+	if r >= 3 && !demoMode {
 		groups = append(groups, NavGroup{
 			Title: "settings.group_system",
 			Items: []NavItem{
@@ -81,7 +81,7 @@ func settingsNav(u *store.User) []NavGroup {
 	}
 
 	// Обслуживание (только админ) — в самом конце.
-	if r >= 3 {
+	if r >= 3 && !demoMode {
 		groups = append(groups, NavGroup{
 			Title: "settings.group_maint",
 			Items: []NavItem{{Sec: "updates", Label: "settings.nav_updates"}},

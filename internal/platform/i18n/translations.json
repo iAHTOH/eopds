@@ -1,5 +1,12 @@
 {
   "en": {
+    "demo.banner": "Demo mode. Data resets every 30 minutes. Administrator login and password are admin.",
+    "demo.admin": "Sign in as administrator",
+    "demo.moderator": "Sign in as moderator",
+    "demo.reader": "Sign in as reader",
+    "demo.unavailable": "This action is unavailable in the public demo.",
+    "demo.busy": "The demo is busy. Try again in a few seconds.",
+    "demo.protected_account": "The built-in demo account is protected.",
     "app.name": "Easy OPDS",
     "app.tagline": "Home library",
     "footer.quote": "Life should be filled with books that are filled with life.",
@@ -788,6 +795,13 @@
     "ev.settings.branding.hero": "Changed the home page image"
   },
   "ru": {
+    "demo.banner": "Демо-режим. Данные сбрасываются каждые 30 минут. Логин и пароль администратора — admin / admin.",
+    "demo.admin": "Войти как администратор",
+    "demo.moderator": "Войти как модератор",
+    "demo.reader": "Войти как читатель",
+    "demo.unavailable": "Это действие недоступно в публичном демо.",
+    "demo.busy": "Демо перегружено. Повторите через несколько секунд.",
+    "demo.protected_account": "Встроенная демо-учётная запись защищена.",
     "app.name": "Easy OPDS",
     "app.tagline": "Домашняя библиотека",
     "footer.quote": "Жизнь должна быть наполнена книгами, которые наполнены жизнью.",

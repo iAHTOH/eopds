@@ -48,6 +48,8 @@ func run(args []string) error {
 		return nil
 	case "serve", "admin":
 		return serve()
+	case "demo-seed":
+		return refreshDemoSeed(args[1:])
 	case "scan":
 		return runScan(args[1:])
 	case "-h", "--help", "help":
@@ -66,6 +68,7 @@ func usage() {
   serve    HTTP-сервер (портал, OPDS, админка, установка)
   admin    синоним serve
   scan     сканер коллекции (--root DIR)
+  demo-seed  подготовить эталон SQLite для демостенда
   version  показать версию`)
 }
 
@@ -74,6 +77,12 @@ func serve() error {
 	// Конфиг читается ДО логгера: уровень журнала задаётся в config.json/ENV.
 	// Ошибку конфигурации запомним и сообщим уже через настроенный логгер.
 	cfg, cfgErr := config.Load()
+	if cfg.DemoMode {
+		if cfgErr != nil {
+			return cfgErr
+		}
+		return serveDemo(cfg)
+	}
 
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{
 		Level: slogLevel(cfg.LogLevel),
@@ -139,10 +148,21 @@ func serve() error {
 	stopMaintenance := srv.StartMaintenance(ctxUpdate)
 	defer stopMaintenance()
 
+	return runHTTP(cfg, srv, log)
+}
+
+func runHTTP(cfg config.Config, srv *web.Server, log *slog.Logger) error {
 	httpSrv := &http.Server{
 		Addr:              cfg.Addr,
 		Handler:           srv.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
+	}
+
+	if cfg.DemoMode {
+		httpSrv.ReadTimeout = 20 * time.Second
+		httpSrv.WriteTimeout = 30 * time.Second
+		httpSrv.IdleTimeout = 30 * time.Second
+		httpSrv.MaxHeaderBytes = 16 << 10
 	}
 
 	errCh := make(chan error, 1)

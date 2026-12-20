@@ -22,6 +22,7 @@
       <div class="prof-identity-body">
         <p class="prof-greet">{{T "profile.greeting_now"}}: <b>{{.GreetName}}</b></p>
         <p class="muted">@{{.User.Username}} · <span class="badge badge-{{.User.Role}}">{{roleName .User.Role}}</span></p>
+        {{if not .DemoMode}}
         <div class="prof-avatar-actions form-actions">
           <form method="post" action="/settings/profile/avatar" enctype="multipart/form-data" class="avatar-upload">
   {{csrfField}}
@@ -39,6 +40,7 @@
           {{end}}
         </div>
         <p class="muted small">{{T "profile.avatar_hint"}}</p>
+        {{end}}
       </div>
     </section>
 
@@ -50,6 +52,7 @@
         <input name="display_name" value="{{.DisplayName}}" maxlength="100" placeholder="{{T "profile.display_name_ph"}}"></label>
       <p class="muted small">{{T "profile.display_name_hint"}}</p>
 
+      {{if not .DemoMode}}
       <label class="row"><span>{{T "profile.email"}}</span>
         <input type="email" name="email" value="{{.Email}}" placeholder="name@example.com"></label>
       <p class="muted small">{{T "profile.email_hint"}}</p>
@@ -118,6 +121,8 @@
       </label>
       <label class="row pref-row"><span>{{T "profile.read_font_size"}}</span>
         <input type="number" name="read_font_size" min="50" max="300" step="10" value="{{.ReadFontSize}}" placeholder="100"></label>
+      {{end}}
+      {{if not .DemoMode}}
       <h2 class="section-title" id="notify">{{T "profile.section_notify"}}</h2>
       {{/* Подписки на письма. Отправляются отдельной формой на каждой
            странице: здесь — на новой странице, на странице профиля НЕ
@@ -132,6 +137,7 @@
       </label>
       <p class="muted small">{{T "profile.notify_new_books_hint"}}</p>
 
+      {{end}}
       <div class="form-actions">
         <button type="submit" class="btn btn-accent">{{T "profile.save"}}</button>
       </div>
@@ -267,6 +273,7 @@
 </div>
 {{end}}
 
+{{if not .DemoProtected}}
 <div class="card settings-content">
   <section class="form-section">
     <h2 class="section-title" id="password">{{T "profile.section_password"}}</h2>
@@ -298,6 +305,7 @@
     </form>
   </section>
 </div>
+{{end}}
 
 </div>
 {{template "pw_toggle_script"}}

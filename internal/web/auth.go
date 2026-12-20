@@ -43,12 +43,13 @@ func newSessionID() (string, error) {
 }
 
 // setSessionCookie выставляет cookie сессии.
-func setSessionCookie(w http.ResponseWriter, id string, maxAge int) {
+func setSessionCookie(w http.ResponseWriter, r *http.Request, id string, maxAge int) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     sessionCookie,
 		Value:    id,
 		Path:     "/",
 		HttpOnly: true,
+		Secure:   isHTTPS(r),
 		SameSite: http.SameSiteLaxMode,
 		MaxAge:   maxAge,
 	})
@@ -68,7 +69,7 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) (*store.Us
 			return u, r.WithContext(context.WithValue(r.Context(), userCtxKey, u))
 		}
 		if errors.Is(err, store.ErrNotFound) {
-			setSessionCookie(w, "", -1) // устаревшая сессия — чистим cookie
+			setSessionCookie(w, r, "", -1) // устаревшая сессия — чистим cookie
 		}
 		// Пробуем Basic ниже (cookie могла протухнуть, а клиент — с Basic).
 	}
@@ -223,6 +224,9 @@ func (s *Server) handleLoginSubmit(w http.ResponseWriter, r *http.Request) {
 	tr := s.i18n.Translator(resolveLang(r))
 	username := r.PostFormValue("username")
 	password := r.PostFormValue("password")
+	if demo := r.PostFormValue("demo_login"); s.cfg.DemoMode && demoAccount(demo) {
+		username, password = demo, demo
+	}
 	next := r.PostFormValue("next")
 	// Разрешаем только локальные пути ("/" и не "//host" — защита от open redirect).
 	if next == "" || next[0] != '/' || strings.HasPrefix(next, "//") {
@@ -261,7 +265,7 @@ func (s *Server) handleLoginSubmit(w http.ResponseWriter, r *http.Request) {
 		s.renderLogin(w, r, tr("login.err.internal"), username)
 		return
 	}
-	setSessionCookie(w, id, int(sessionTTL.Seconds()))
+	setSessionCookie(w, r, id, int(sessionTTL.Seconds()))
 	s.log.Info("вход выполнен", "user", u.Username)
 	s.logEventUser(r.Context(), u, store.EventInfo, "auth.login", nil)
 	http.Redirect(w, r, next, http.StatusSeeOther)
@@ -277,7 +281,7 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 			_ = st.DeleteSession(r.Context(), c.Value)
 		}
 	}
-	setSessionCookie(w, "", -1)
+	setSessionCookie(w, r, "", -1)
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 

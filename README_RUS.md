@@ -69,6 +69,8 @@ INPX, EOPDS может импортировать метаданные из ин
 | **Telegram** | Создайте бота в BotFather и вставьте токен в **Настройки → Telegram**. Читатель открывает **Профиль → Telegram** и запускает бота по ссылке привязки. [Настройка Telegram](docs/go/telegram.md) |
 | **WhatsApp** | Откройте **Настройки → WhatsApp** и отсканируйте QR-код как связанное устройство. Читатель открывает **Профиль → WhatsApp** и отправляет одноразовый код в чат. [Настройка WhatsApp](docs/go/whatsapp.md) |
 
+[Развёртывание публичного демо](docs/deploy/demo.md)
+
 ## Лицензия
 
 GNU General Public License v3.0 или более поздняя. [Лицензия](LICENSE) · [NOTICE](NOTICE)

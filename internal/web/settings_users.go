@@ -116,6 +116,10 @@ func (s *Server) loadUserParam(w http.ResponseWriter, r *http.Request) (*store.U
 		http.Error(w, "load failed", http.StatusInternalServerError)
 		return nil, false
 	}
+	if s.protectedDemoUser(target) {
+		http.Error(w, s.tr(r)("demo.protected_account"), http.StatusForbidden)
+		return nil, false
+	}
 	return target, true
 }
 
@@ -145,6 +149,9 @@ func (s *Server) handleUserCreate(w http.ResponseWriter, r *http.Request) {
 
 	username := strings.TrimSpace(r.PostFormValue("username"))
 	email := strings.TrimSpace(r.PostFormValue("email"))
+	if s.cfg.DemoMode {
+		email = ""
+	}
 	role := r.PostFormValue("role")
 	if role == "" {
 		role = roleReader

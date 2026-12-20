@@ -181,8 +181,7 @@ func (s *Server) handleSaveScanPaths(w http.ResponseWriter, r *http.Request) {
 // settingsSectionAllowed определяет активный раздел «Настроек» (?sec=),
 // проверяя право доступа текущего пользователя. Неизвестный или запрещённый
 // раздел заменяется первым доступным (или "general").
-func settingsSectionAllowed(u *store.User, want string) string {
-	groups := settingsNav(u)
+func settingsSectionAllowed(groups []NavGroup, want string) string {
 	allowed := make(map[string]bool, 8)
 	var first string
 	for _, g := range groups {
@@ -206,9 +205,10 @@ func settingsSectionAllowed(u *store.User, want string) string {
 // активный раздел, сгруппированное меню и содержимое выбранного раздела.
 func (s *Server) settingsData(r *http.Request, data map[string]any) {
 	u := currentUser(r)
-	sec := settingsSectionAllowed(u, r.URL.Query().Get("sec"))
+	groups := settingsNav(u, s.cfg.DemoMode)
+	sec := settingsSectionAllowed(groups, r.URL.Query().Get("sec"))
 	data["Sec"] = sec
-	data["NavGroups"] = settingsNav(u)
+	data["NavGroups"] = groups
 	if u != nil {
 		data["IsAdmin"] = rank(u.Role, u.IsRoot) >= 3
 	}
@@ -241,9 +241,9 @@ func (s *Server) settingsData(r *http.Request, data map[string]any) {
 			t := &users[i]
 			rows = append(rows, userRowView{
 				User:      t,
-				CanManage: actor != nil && canManageUser(actor, t),
-				CanRole:   actor != nil && canChangeRole(actor, t),
-				CanDelete: actor != nil && canDelete(actor, t),
+				CanManage: !s.protectedDemoUser(t) && canManageUser(actor, t),
+				CanRole:   actor != nil && !s.protectedDemoUser(t) && canChangeRole(actor, t),
+				CanDelete: actor != nil && !s.protectedDemoUser(t) && canDelete(actor, t),
 			})
 		}
 		data["UserRows"] = rows

@@ -34,6 +34,13 @@
       </span>
     </label>
     <button type="submit" class="btn-primary">{{T "login.submit"}}</button>
+    {{if .DemoMode}}
+    <div class="form-actions">
+      <button type="submit" class="btn" name="demo_login" value="admin" formnovalidate>{{T "demo.admin"}}</button>
+      <button type="submit" class="btn" name="demo_login" value="moderator" formnovalidate>{{T "demo.moderator"}}</button>
+      <button type="submit" class="btn" name="demo_login" value="reader" formnovalidate>{{T "demo.reader"}}</button>
+    </div>
+    {{end}}
   </form>
   {{if .MailReady}}
   <p class="muted small" style="margin-top:12px">

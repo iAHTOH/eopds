@@ -1863,3 +1863,10 @@ input[type=file]:focus-visible::file-selector-button {
   .settings-content { min-width: 0; overflow-wrap: anywhere; }
   .settings-content .table { display: block; max-width: 100%; overflow-x: auto; }
 }
+
+.demo-banner {
+  padding: .5rem .75rem;
+  text-align: center;
+  background: var(--card);
+  border-bottom: 1px solid var(--border);
+}

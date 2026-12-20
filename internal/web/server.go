@@ -13,6 +13,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"html/template"
 	"log/slog"
 	"net/http"
@@ -49,10 +50,11 @@ func newInstanceID() string {
 
 // Server — HTTP-сервер админки/установщика.
 type Server struct {
-	cfg   config.Config
-	log   *slog.Logger
-	mu    sync.RWMutex
-	store store.Store // nil, пока не установлено/не подключено
+	cfg          config.Config
+	log          *slog.Logger
+	mu           sync.RWMutex
+	store        store.Store // nil, пока не установлено/не подключено
+	demoRequests sync.RWMutex
 
 	// Наборы шаблонов: каждая страница = layout + страница (изолированно).
 	pages map[string]*template.Template
@@ -101,6 +103,13 @@ type Server struct {
 
 // New создаёт сервер и строит наборы шаблонов.
 func New(cfg config.Config, log *slog.Logger) (*Server, error) {
+	if cfg.DemoMode {
+		base, err := normalizePublicURL(cfg.DemoBaseURL)
+		if err != nil {
+			return nil, fmt.Errorf("EOPDS_DEMO_BASE_URL: %w", err)
+		}
+		cfg.DemoBaseURL = base
+	}
 	bundle, err := i18n.Load()
 	if err != nil {
 		return nil, err
@@ -328,7 +337,7 @@ func (s *Server) Handler() http.Handler {
 	// CSRF-middleware подключается после неё — внутри requireAuth (см. ниже):
 	// иначе currentUser ещё пуст и привязка токена к пользователю не сработает.
 	mux.Handle("GET /static/", http.FileServer(http.FS(staticFS)))
-	return s.withAccessLog(s.withThemeCookie(mux))
+	return s.demoGuard(mux, s.withAccessLog(s.withThemeCookie(mux)))
 }
 
 // slowHTTPThreshold — порог, после которого запрос попадает в журнал даже
@@ -486,13 +495,14 @@ func (s *Server) baseData(r *http.Request) map[string]any {
 		user = u
 	}
 	data := map[string]any{
-		"User":    user,
-		"IsAdmin": user != nil && (user.IsRoot || user.Role == "admin"),
-		"Version": version.String(),
-		"Theme":   resolveThemeFor(r, user),
-		"Lang":    resolveLangFor(r, user),
-		"Langs":   s.i18n.Languages(),
-		"Nav":     "",
+		"User":     user,
+		"IsAdmin":  user != nil && (user.IsRoot || user.Role == "admin"),
+		"Version":  version.String(),
+		"DemoMode": s.cfg.DemoMode,
+		"Theme":    resolveThemeFor(r, user),
+		"Lang":     resolveLangFor(r, user),
+		"Langs":    s.i18n.Languages(),
+		"Nav":      "",
 	}
 	// Бейдж непрочитанных ЛС в шапке: считаем на каждой странице (короткий
 	// запрос по индексу). Число > 99 показываем как «99+».

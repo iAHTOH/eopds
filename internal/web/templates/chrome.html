@@ -1,5 +1,6 @@
 {{define "site_top"}}
 <header class="topbar">
+  {{if .DemoMode}}<div class="demo-banner">{{T "demo.banner"}}</div>{{end}}
   <div class="topbar-inner">
     <button type="button" class="icon-btn mobile-menu-toggle" id="mobile-menu-toggle"
             aria-label="{{T "nav.menu"}}" aria-haspopup="dialog" aria-controls="mobile-menu" aria-expanded="false">

@@ -69,6 +69,8 @@ personal bookshelf.
 | **Telegram** | Create a bot in BotFather and enter the token under **Settings → Telegram**. Readers go to **Profile → Telegram** and start the bot from the linking URL. [Telegram setup guide](docs/go/telegram.md) |
 | **WhatsApp** | Open **Settings → WhatsApp** and scan the QR code as a linked device. Readers go to **Profile → WhatsApp** and send a one-time code to the chat. [WhatsApp setup guide](docs/go/whatsapp.md) |
 
+[Deploy a public demo (Russian)](docs/deploy/demo.md)
+
 ## License
 
 GNU General Public License v3.0 or later. [License](LICENSE) · [NOTICE](NOTICE)

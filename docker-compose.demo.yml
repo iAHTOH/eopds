@@ -1,0 +1,74 @@
+name: eopds-demo
+
+x-demo: &demo
+  image: ${EOPDS_DEMO_IMAGE:-ghcr.io/iahtoh/eopds:latest}
+  user: "1000:1000"
+  working_dir: /tmp
+  read_only: true
+  cap_drop: [ALL]
+  security_opt:
+    - no-new-privileges:true
+  pids_limit: 64
+  cpus: 1.0
+  mem_limit: 512m
+  tmpfs:
+    - /tmp:rw,noexec,nosuid,nodev,size=128m,uid=1000,gid=1000,mode=0700
+  logging:
+    driver: json-file
+    options:
+      max-size: "5m"
+      max-file: "3"
+  environment:
+    DEMO_MODE: "true"
+    EOPDS_DEMO_DIR: /seed
+    EOPDS_DEMO_BASE_URL: ${EOPDS_DEMO_BASE_URL:-https://demo.eopds.ru}
+    EOPDS_ROOT_LIB: /books
+    EOPDS_SERVER_ADDR: ":8080"
+  volumes:
+    - &books
+      type: bind
+      source: ${EOPDS_DEMO_BOOKS:?Set EOPDS_DEMO_BOOKS to the dedicated collection directory}
+      target: /books
+      read_only: true
+      bind:
+        create_host_path: false
+    - &seed
+      type: bind
+      source: ${EOPDS_DEMO_SEED:?Set EOPDS_DEMO_SEED to the dedicated seed directory}
+      target: /seed
+      read_only: true
+      bind:
+        create_host_path: false
+
+services:
+  eopds-demo-seed:
+    <<: *demo
+    command: ["demo-seed", "--if-missing"]
+    network_mode: none
+    restart: "no"
+    healthcheck:
+      disable: true
+    volumes:
+      - *books
+      - <<: *seed
+        read_only: false
+
+  eopds-demo:
+    <<: *demo
+    command: ["serve"]
+    restart: unless-stopped
+    depends_on:
+      eopds-demo-seed:
+        condition: service_completed_successfully
+    networks:
+      - ingress
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/healthz | grep -q '\"status\":\"ok\"'"]
+      interval: 15s
+      timeout: 4s
+      retries: 5
+
+networks:
+  ingress:
+    external: true
+    name: ${EOPDS_DEMO_NETWORK:-eopds-demo-ingress}

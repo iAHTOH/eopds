@@ -55,6 +55,8 @@ release:
   draft: false
   prerelease: auto
   name_template: "eopds {{ .Version }}"
+  extra_files:
+    - glob: docker-compose.demo.yml
   footer: |
     ────────────
 

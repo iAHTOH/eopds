@@ -124,6 +124,7 @@ func (s *Server) profileData(r *http.Request, data map[string]any) {
 	if u.Email != nil {
 		email = *u.Email
 	}
+	data["DemoProtected"] = s.protectedDemoUser(u)
 	data["DisplayName"] = strings.TrimSpace(u.DisplayName)
 	data["Email"] = email
 	// Состояние подтверждения адреса: показываем бейдж и кнопку переотправки.
@@ -217,7 +218,7 @@ func (s *Server) handleProfileSave(w http.ResponseWriter, r *http.Request) {
 
 	// Email меняем только если поле присутствовало в форме.
 	newEmail := oldEmail
-	if _, ok := r.PostForm["email"]; ok {
+	if _, ok := r.PostForm["email"]; ok && !s.cfg.DemoMode {
 		newEmail = strings.TrimSpace(r.PostFormValue("email"))
 		if newEmail != "" && !looksLikeEmail(newEmail) {
 			s.flash(w, r, "profile", "err", "profile.err_email")
@@ -296,6 +297,10 @@ func (s *Server) handleProfileSave(w http.ResponseWriter, r *http.Request) {
 // handlePasswordChange меняет пароль с проверкой текущего.
 func (s *Server) handlePasswordChange(w http.ResponseWriter, r *http.Request) {
 	u := currentUser(r)
+	if s.protectedDemoUser(u) {
+		http.Error(w, s.tr(r)("demo.protected_account"), http.StatusForbidden)
+		return
+	}
 	st := s.getStore()
 	if u == nil || st == nil {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
@@ -482,6 +487,10 @@ func (s *Server) handleAvatarServe(w http.ResponseWriter, r *http.Request) {
 // handleLogoutOthers завершает все прочие сессии пользователя.
 func (s *Server) handleLogoutOthers(w http.ResponseWriter, r *http.Request) {
 	u := currentUser(r)
+	if s.protectedDemoUser(u) {
+		http.Error(w, s.tr(r)("demo.protected_account"), http.StatusForbidden)
+		return
+	}
 	st := s.getStore()
 	if u == nil || st == nil {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)

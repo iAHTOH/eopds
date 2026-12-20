@@ -64,8 +64,10 @@
   <label class="row"><span>{{T "users.username"}}</span>
     <input name="username" required minlength="3" maxlength="32" spellcheck="false"
            pattern="[A-Za-z0-9_.\-]{3,32}" placeholder="reader"></label>
+  {{if not .DemoMode}}
   <label class="row"><span>{{T "users.email_optional"}}</span>
     <input name="email" type="email" spellcheck="false" placeholder="user@example.com"></label>
+  {{end}}
   <label class="row"><span>{{T "users.role"}}</span>
     <select name="role">
       <option value="reader">{{roleName "reader"}}</option>
