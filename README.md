@@ -1,10 +1,13 @@
 # EOPDS — Easy OPDS
 
-[Русский](README_RUS.md) · [Documentation in Russian](docs/README.md) · [Latest release](https://github.com/iAHTOH/eopds/releases/latest)
+[Live demo](https://demo.eopds.ru/) · [Русский](README_RUS.md) · [Documentation in Russian](docs/README.md) · [Latest release](https://github.com/iAHTOH/eopds/releases/latest)
 
 **A personal ebook library on your own server.** Bring your FB2 files and
 ZIP archives into one catalogue. Read in your browser, connect an OPDS app,
 or get books in Telegram and WhatsApp.
+
+On the [demo sign-in page](https://demo.eopds.ru/login), choose Reader,
+Moderator, or Administrator. Demo data resets every 30 minutes.
 
 ## Catalogue and reader
 

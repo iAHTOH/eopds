@@ -1,10 +1,13 @@
 # EOPDS — Easy OPDS
 
-[English](README.md) · [Документация](docs/README.md) · [Последний релиз](https://github.com/iAHTOH/eopds/releases/latest)
+[Попробовать демо](https://demo.eopds.ru/) · [English](README.md) · [Документация](docs/README.md) · [Последний релиз](https://github.com/iAHTOH/eopds/releases/latest)
 
 **Личная электронная библиотека на вашем сервере.** Соберите FB2 и ZIP-архивы
 в одном каталоге, читайте в браузере, подключайте OPDS-читалки и получайте
 книги через Telegram или WhatsApp.
+
+На [странице входа в демо](https://demo.eopds.ru/login) выберите роль
+читателя, модератора или администратора. Данные сбрасываются каждые 30 минут.
 
 ## Каталог и читалка
 
