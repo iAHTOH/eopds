@@ -421,6 +421,9 @@ func Run(ctx context.Context, st store.Store, opts Options) (Result, error) {
 	}
 	close(records)
 	wg.Wait()
+	if res.BooksCreated > 0 {
+		st.InvalidateRandomBooks()
+	}
 
 	// Убрать каталоги, пропавшие с диска (без книг и без детей).
 	// Только если скан не был прерван — иначе prune удалит «ещё не дойденные».

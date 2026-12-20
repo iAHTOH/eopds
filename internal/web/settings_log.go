@@ -125,26 +125,6 @@ func (s *Server) LoadLogSettings(ctx context.Context) error {
 	return firstErr
 }
 
-// loadLogSettings оставлен как внутренний синоним (для тестов и вызовов
-// из пакета) — см. LoadLogSettings.
-func (s *Server) loadLogSettings(ctx context.Context, st store.Store) {
-	if st == nil {
-		return
-	}
-	if raw, err := st.GetSetting(ctx, logLevelKey); err == nil {
-		if config.ValidLogLevel(raw) {
-			s.applyLogLevel(raw)
-		}
-	}
-	if raw, err := st.GetSetting(ctx, logHTTPKey); err == nil {
-		if b, perr := strconv.ParseBool(raw); perr == nil {
-			s.logs.mu.Lock()
-			s.logs.http = b
-			s.logs.mu.Unlock()
-		}
-	}
-}
-
 // saveLogSettings сохраняет настройки журнала в БД и применяет их.
 func (s *Server) saveLogSettings(ctx context.Context, st store.Store, level string, httpOn bool, uid int64) error {
 	lvl := config.NormalizeLogLevel(level)

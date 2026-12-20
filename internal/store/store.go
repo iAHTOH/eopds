@@ -297,6 +297,8 @@ type Store interface {
 	// EntityName — название автора/серии/жанра по id (kind: author|series|genre).
 	EntityName(ctx context.Context, kind string, id int64) (string, error)
 	RandomBook(ctx context.Context) (LibraryBook, error)
+	// InvalidateRandomBooks обновляет выборку случайных книг при следующем запросе.
+	InvalidateRandomBooks()
 	RecentBooks(ctx context.Context, limit int) ([]LibraryBook, error)
 	// BooksAddedSince — книги, добавленные после момента since (unix ms).
 	BooksAddedSince(ctx context.Context, since int64, limit int) ([]LibraryBook, error)
@@ -397,6 +399,10 @@ type DBStore struct {
 	authors  map[string]int64 // full_name -> id
 	genres   map[string]int64 // code -> id
 	series   map[string]int64 // title -> id
+
+	randomBookMu     sync.Mutex
+	randomBookIDs    []int64
+	randomBooksUntil time.Time
 }
 
 // initIngestCaches готовит кэши импорта (вызывается при открытии).

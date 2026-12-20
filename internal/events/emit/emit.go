@@ -72,10 +72,3 @@ func (e *Emitter) Flush() error {
 	}
 	return e.w.Flush()
 }
-
-// Err возвращает накопленную ошибку записи (если была).
-func (e *Emitter) Err() error {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	return e.err
-}

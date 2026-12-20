@@ -11,12 +11,8 @@ import (
 
 	"github.com/iAHTOH/eopds/internal/comms/mail"
 	"github.com/iAHTOH/eopds/internal/platform/config"
-	"github.com/iAHTOH/eopds/internal/platform/version"
 	"github.com/iAHTOH/eopds/internal/store"
 )
-
-// appVersion возвращает версию приложения.
-func appVersion() string { return version.Version }
 
 // goVersion возвращает версию Go, которой собрано приложение.
 func goVersion() string { return runtime.Version() }

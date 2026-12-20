@@ -46,15 +46,6 @@ func (m *mailService) sender() mail.Sender {
 	return m.snd
 }
 
-// loadSettings читает настройки SMTP из БД (с дефолтами).
-func (m *mailService) loadSettings(ctx context.Context, st store.Store) (mail.Settings, error) {
-	raw, err := st.GetMailSettings(ctx)
-	if err != nil {
-		return mail.Settings{}, err
-	}
-	return toMailSettings(raw), nil
-}
-
 // toMailSettings преобразует запись БД в настройки клиента.
 func toMailSettings(s store.MailSettings) mail.Settings {
 	return mail.Settings{

@@ -107,28 +107,15 @@ func (s *DBStore) ListBooksInCatalog(ctx context.Context, catalogID int64, page,
 		return LibraryPage{}, fmt.Errorf("store: catalog books count: %w", err)
 	}
 	offset := (page - 1) * size
-	q := "SELECT id, title, format, size_bytes, lang, docdate, annotation, path, filename " +
-		"FROM books WHERE catalog_id = " + s.ph(1) +
+	q := "SELECT " + bookCols + " " +
+		"FROM books b WHERE catalog_id = " + s.ph(1) +
 		" ORDER BY search_title, id LIMIT " + s.ph(2) + " OFFSET " + s.ph(3)
 	rows, err := s.db.QueryContext(ctx, q, catalogID, size, offset)
 	if err != nil {
 		return LibraryPage{}, fmt.Errorf("store: catalog books: %w", err)
 	}
-	defer rows.Close()
-	var items []LibraryBook
-	for rows.Next() {
-		var b LibraryBook
-		if err := rows.Scan(&b.ID, &b.Title, &b.Format, &b.SizeBytes, &b.Lang, &b.DocDate,
-			&b.Annotation, &b.Path, &b.Filename); err != nil {
-			return LibraryPage{}, err
-		}
-		items = append(items, b)
-	}
-	if err := rows.Err(); err != nil {
-		return LibraryPage{}, err
-	}
-	// Связи (авторы/жанры/серии) — для отображения в списке.
-	if err := s.fillBookRelations(ctx, items); err != nil {
+	items, err := s.readBookList(ctx, rows)
+	if err != nil {
 		return LibraryPage{}, err
 	}
 	pages := int((total + int64(size) - 1) / int64(size))
@@ -158,27 +145,11 @@ func (s *DBStore) SuggestBooks(ctx context.Context, q, by string, limit int) ([]
 	default: // title
 		where = "b.search_title LIKE " + s.ph(1)
 	}
-	sqlText := "SELECT b.id, b.title, b.format, b.size_bytes, b.lang, b.docdate, b.annotation, b.path, b.filename " +
+	sqlText := "SELECT " + bookCols + " " +
 		"FROM books b WHERE " + where + " ORDER BY b.search_title, b.id LIMIT " + s.ph(2)
 	rows, err := s.db.QueryContext(ctx, sqlText, like, limit)
 	if err != nil {
 		return nil, fmt.Errorf("store: suggest books: %w", err)
 	}
-	defer rows.Close()
-	var items []LibraryBook
-	for rows.Next() {
-		var b LibraryBook
-		if err := rows.Scan(&b.ID, &b.Title, &b.Format, &b.SizeBytes, &b.Lang, &b.DocDate,
-			&b.Annotation, &b.Path, &b.Filename); err != nil {
-			return nil, err
-		}
-		items = append(items, b)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	if err := s.fillBookRelations(ctx, items); err != nil {
-		return nil, err
-	}
-	return items, nil
+	return s.readBookList(ctx, rows)
 }

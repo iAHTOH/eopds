@@ -12,6 +12,7 @@ package charset
 import (
 	"bufio"
 	"bytes"
+	"encoding/xml"
 	"io"
 	"regexp"
 	"strings"
@@ -107,6 +108,14 @@ func DecodeReader(input io.Reader) io.Reader {
 		br = buffered(newUTF16ReaderFromBuffered(stripUTF16Decl(br, true), true))
 	}
 	return normalizeXMLVersion(br)
+}
+
+// NewXMLDecoder создаёт терпимый XML-декодер с поддержкой кодировок FB2.
+func NewXMLDecoder(input io.Reader) *xml.Decoder {
+	dec := xml.NewDecoder(DecodeReader(input))
+	dec.Strict = false
+	dec.CharsetReader = Reader
+	return dec
 }
 
 var xmlVersion101 = regexp.MustCompile(`^<\?xml[ \t\r\n]+version[ \t\r\n]*=[ \t\r\n]*("1\.01"|'1\.01')`)

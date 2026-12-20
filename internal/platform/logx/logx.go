@@ -86,13 +86,6 @@ func (l *Logger) EnabledOff() bool {
 	return l.off
 }
 
-// SetLevel меняет минимальный уровень вывода.
-func (l *Logger) SetLevel(level Level) {
-	l.mu.Lock()
-	l.level = level
-	l.mu.Unlock()
-}
-
 // Enabled сообщает, включён ли данный уровень.
 func (l *Logger) Enabled(level Level) bool {
 	if l == nil {

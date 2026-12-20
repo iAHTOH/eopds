@@ -322,9 +322,6 @@ func Open(file string) (*Reader, error) {
 	return r, nil
 }
 
-// Structure возвращает разобранную структуру полей индекса.
-func (r *Reader) Structure() *Structure { return r.st }
-
 // Next возвращает следующую запись индекса. io.EOF — конец архива.
 func (r *Reader) Next() (Entry, error) {
 	for {

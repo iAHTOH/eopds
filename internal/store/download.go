@@ -34,6 +34,10 @@ func (s *DBStore) BookFile(ctx context.Context, id int64) (BookSource, error) {
 		}
 		return BookSource{}, err
 	}
+	return s.openBookSource(path, filename, format)
+}
+
+func (s *DBStore) openBookSource(path, filename, format string) (BookSource, error) {
 	ctype := contentTypeByFormat(format)
 	// Контейнер: для ZIP — путь к самому архиву; иначе — путь к каталогу,
 	// где лежит файл (path) + filename.
@@ -226,7 +230,7 @@ func (s *DBStore) ShelfBooks(ctx context.Context, userID int64, page, size int) 
 	}
 
 	offset := (page - 1) * size
-	q := "SELECT b.id, b.title, b.format, b.size_bytes, b.lang, b.docdate, b.annotation, b.path, b.filename " +
+	q := "SELECT " + bookCols + " " +
 		"FROM bookshelf s JOIN books b ON b.id = s.book_id WHERE s.user_id=" + s.ph(1) +
 		" ORDER BY s.added_at DESC, b.id DESC" +
 		" LIMIT " + s.ph(2) + " OFFSET " + s.ph(3)
@@ -234,21 +238,8 @@ func (s *DBStore) ShelfBooks(ctx context.Context, userID int64, page, size int) 
 	if err != nil {
 		return LibraryPage{}, fmt.Errorf("store: shelf books: %w", err)
 	}
-	defer rows.Close()
-
-	var items []LibraryBook
-	for rows.Next() {
-		var b LibraryBook
-		if err := rows.Scan(&b.ID, &b.Title, &b.Format, &b.SizeBytes, &b.Lang,
-			&b.DocDate, &b.Annotation, &b.Path, &b.Filename); err != nil {
-			return LibraryPage{}, fmt.Errorf("store: shelf scan: %w", err)
-		}
-		items = append(items, b)
-	}
-	if err := rows.Err(); err != nil {
-		return LibraryPage{}, err
-	}
-	if err := s.fillBookRelations(ctx, items); err != nil {
+	items, err := s.readBookList(ctx, rows)
+	if err != nil {
 		return LibraryPage{}, err
 	}
 

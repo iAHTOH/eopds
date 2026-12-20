@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/iAHTOH/eopds/internal/media/charset"
+	"github.com/iAHTOH/eopds/internal/media/metadata"
 )
 
 // ErrNoCover — в файле нет обложки (нет <coverpage> или <binary>).
@@ -15,11 +16,11 @@ var ErrNoCover = errors.New("fb2: no cover")
 
 // Cover — извлечённая обложка.
 type Cover struct {
-	Data        []byte // декодированные байты изображения
-	ContentType string // image/jpeg, image/png, ...
+	Data        []byte
+	ContentType string
 }
 
-// ExtractedExt возвращает расширение файла по Content-Type (без точки).
+// Ext возвращает расширение файла по Content-Type (без точки).
 func (c Cover) Ext() string {
 	switch strings.ToLower(c.ContentType) {
 	case "image/png":
@@ -33,113 +34,139 @@ func (c Cover) Ext() string {
 	}
 }
 
-// ExtractCover читает FB2 и возвращает обложку (первую, на которую ссылается
-// <coverpage><image l:href="#id">). Бинарники (<binary>) хранятся в base64.
-//
-// Извлечение требует чтения всего файла (binary в конце документа), поэтому
-// вызывать стоит лениво — только когда обложка реально нужна.
-func ExtractCover(r io.Reader) (Cover, error) {
-	dec := xml.NewDecoder(charset.DecodeReader(r))
-	dec.Strict = false
-	dec.CharsetReader = charset.Reader
-
-	var coverID string
-	// binary накапливается построчно в CharData (base64 может быть разделён).
-	type binaryBuf struct {
-		contentType string
-		b64         strings.Builder
+// ExtractCover извлекает обложку и, по запросу, метаданные за один проход.
+// Прочитанные метаданные возвращаются и при отсутствии или ошибке обложки.
+// open повторно вызывается только если нужный binary стоял перед ссылкой.
+func ExtractCover(open func() (io.ReadCloser, error), withMetadata bool) (Cover, *meta.BookData, error) {
+	scan, data, err := scanCoverFile(open, withMetadata, "")
+	if err != nil {
+		return Cover{}, data, err
 	}
-	binaries := make(map[string]*binaryBuf)
-
-	var (
-		curBinaryID string
-		inCoverpage bool
-		inBinary    bool
-		foundRoot   bool
-	)
-
-	for {
-		tok, err := dec.Token()
-		if err == io.EOF {
-			break
-		}
+	if _, earlier := scan.beforeReference[scan.id]; earlier && !scan.foundBinary {
+		scan, _, err = scanCoverFile(open, false, scan.id)
 		if err != nil {
-			if !foundRoot {
-				return Cover{}, err
+			return Cover{}, data, err
+		}
+	}
+	cover, err := scan.decode()
+	return cover, data, err
+}
+
+type coverScan struct {
+	id              string
+	contentType     string
+	base64          strings.Builder
+	beforeReference map[string]struct{}
+	inCoverpage     bool
+	inCoverBinary   bool
+	foundBinary     bool
+}
+
+func scanCoverFile(open func() (io.ReadCloser, error), withMetadata bool, coverID string) (*coverScan, *meta.BookData, error) {
+	reader, err := open()
+	if err != nil {
+		return nil, nil, err
+	}
+	defer reader.Close()
+
+	dec := charset.NewXMLDecoder(reader)
+	scan := &coverScan{id: coverID}
+	var data *meta.BookData
+	if withMetadata {
+		parsed, err := parseMetadata(dec, scan.readToken)
+		if err != nil {
+			return nil, nil, err
+		}
+		data = &parsed
+	}
+
+	foundRoot := data != nil
+	for {
+		token, err := dec.Token()
+		if err != nil {
+			if err != io.EOF && !foundRoot {
+				return nil, data, err
 			}
 			break
 		}
-		switch t := tok.(type) {
-		case xml.StartElement:
-			name := strings.ToLower(t.Name.Local)
-			if !foundRoot {
-				if name != "fictionbook" {
-					return Cover{}, ErrNotFB2
-				}
-				foundRoot = true
+		if elem, ok := token.(xml.StartElement); ok && !foundRoot {
+			if !strings.EqualFold(elem.Name.Local, "fictionbook") {
+				return nil, data, ErrNotFB2
 			}
-			switch name {
-			case "coverpage":
-				inCoverpage = true
-			case "image":
-				if inCoverpage && coverID == "" {
-					for _, a := range t.Attr {
-						ln := strings.ToLower(a.Name.Local)
-						if ln == "href" { // l:href → Local="href"
-							coverID = strings.TrimPrefix(strings.TrimSpace(a.Value), "#")
-						}
+			foundRoot = true
+		}
+		scan.readToken(token)
+	}
+	return scan, data, nil
+}
+
+func (s *coverScan) readToken(token xml.Token) {
+	switch t := token.(type) {
+	case xml.StartElement:
+		switch strings.ToLower(t.Name.Local) {
+		case "coverpage":
+			s.inCoverpage = true
+		case "image":
+			if s.inCoverpage && s.id == "" {
+				for _, attr := range t.Attr {
+					if strings.EqualFold(attr.Name.Local, "href") {
+						s.id = strings.TrimPrefix(strings.TrimSpace(attr.Value), "#")
 					}
 				}
-			case "binary":
-				inBinary = true
-				curBinaryID = ""
-				b := &binaryBuf{}
-				for _, a := range t.Attr {
-					switch strings.ToLower(a.Name.Local) {
-					case "id":
-						curBinaryID = strings.TrimSpace(a.Value)
-					case "content-type":
-						b.contentType = strings.TrimSpace(a.Value)
-					}
-				}
-				if curBinaryID != "" {
-					binaries[curBinaryID] = b
-				}
 			}
-		case xml.CharData:
-			if inBinary && curBinaryID != "" {
-				if b := binaries[curBinaryID]; b != nil {
-					b.b64.Write(t)
-				}
-			}
-		case xml.EndElement:
-			name := strings.ToLower(t.Name.Local)
-			switch name {
-			case "coverpage":
-				inCoverpage = false
-			case "binary":
-				inBinary = false
-				curBinaryID = ""
-			}
+		case "binary":
+			s.startBinary(t.Attr)
+		}
+	case xml.CharData:
+		if s.inCoverBinary {
+			s.base64.Write(t)
+		}
+	case xml.EndElement:
+		switch strings.ToLower(t.Name.Local) {
+		case "coverpage":
+			s.inCoverpage = false
+		case "binary":
+			s.inCoverBinary = false
 		}
 	}
+}
 
-	if coverID == "" {
+func (s *coverScan) startBinary(attrs []xml.Attr) {
+	var id, contentType string
+	for _, attr := range attrs {
+		switch strings.ToLower(attr.Name.Local) {
+		case "id":
+			id = strings.TrimSpace(attr.Value)
+		case "content-type":
+			contentType = strings.TrimSpace(attr.Value)
+		}
+	}
+	s.inCoverBinary = id != "" && id == s.id
+	if s.inCoverBinary {
+		s.foundBinary = true
+		s.contentType = contentType
+		s.base64.Reset()
+	} else if s.id == "" && id != "" {
+		// Для binary до ссылки достаточно запомнить идентификатор.
+		if s.beforeReference == nil {
+			s.beforeReference = make(map[string]struct{})
+		}
+		s.beforeReference[id] = struct{}{}
+	}
+}
+
+func (s *coverScan) decode() (Cover, error) {
+	if s.base64.Len() == 0 {
 		return Cover{}, ErrNoCover
 	}
-	b := binaries[coverID]
-	if b == nil || b.b64.Len() == 0 {
-		return Cover{}, ErrNoCover
-	}
-	// Убираем пробелы/переводы строк из base64.
-	raw := strings.Join(strings.Fields(b.b64.String()), "")
+	raw := strings.Join(strings.Fields(s.base64.String()), "")
 	data, err := base64.StdEncoding.DecodeString(raw)
 	if err != nil {
 		return Cover{}, err
 	}
-	ct := b.contentType
-	if ct == "" {
-		ct = "image/jpeg"
+	contentType := s.contentType
+	if contentType == "" {
+		contentType = "image/jpeg"
 	}
-	return Cover{Data: data, ContentType: ct}, nil
+	return Cover{Data: data, ContentType: contentType}, nil
 }

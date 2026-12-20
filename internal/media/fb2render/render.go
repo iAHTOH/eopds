@@ -112,10 +112,7 @@ type doc struct {
 }
 
 func parse(r io.Reader) (*doc, error) {
-	dec := xml.NewDecoder(charset.DecodeReader(r))
-	dec.Strict = false
-	// Поддержка кириллических кодировок (windows-1251 и др.).
-	dec.CharsetReader = charset.Reader
+	dec := charset.NewXMLDecoder(r)
 
 	var (
 		allBodies []*node
@@ -676,16 +673,4 @@ func formatText(s string) string {
 // escapeAttr экранирует значение для атрибута.
 func escapeAttr(s string) string {
 	return html.EscapeString(s)
-}
-
-// DecodeBinary декодирует base64-содержимое картинки (для эндпоинта отдачи).
-func DecodeBinary(mt, data string) (mediaType string, raw []byte, err error) {
-	raw, err = base64.StdEncoding.DecodeString(strings.TrimSpace(data))
-	if err != nil {
-		return "", nil, err
-	}
-	if mt == "" {
-		mt = "application/octet-stream"
-	}
-	return mt, raw, nil
 }

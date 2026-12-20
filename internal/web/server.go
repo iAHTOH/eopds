@@ -1,11 +1,11 @@
-// Package admin — HTTP-сервер административной панели и мастера установки.
+// Package web — HTTP-сервер библиотеки, административной панели и мастера установки.
 //
 // Стек — чистый stdlib: net/http + html/template + ванильный CSS. CGO выключен.
 //
 // Логика маршрутов:
 //   - если БД не сконфигурирована/недоступна или не установлена → мастер
 //     установки (/install);
-//   - после установки — главная админки (заглушка на этом этапе).
+//   - после установки — библиотека и административная панель.
 package web
 
 import (
@@ -120,7 +120,6 @@ func New(cfg config.Config, log *slog.Logger) (*Server, error) {
 		"reset_confirm":   "templates/reset_confirm.html",
 		"verify":          "templates/verify.html",
 		"invite":          "templates/invite.html",
-		"portal":          "templates/portal.html",
 		"library_home":    "templates/library_home.html",
 		"messages":        "templates/messages.html",
 		"message_thread":  "templates/message_thread.html",
@@ -459,15 +458,13 @@ func (s *Server) baseData(r *http.Request) map[string]any {
 		user = u
 	}
 	data := map[string]any{
-		"User":       user,
-		"IsAdmin":    user != nil && (user.IsRoot || user.Role == "admin"),
-		"Version":    version.String(),
-		"AppName":    "EOPDS",
-		"Theme":      resolveThemeFor(r, user),
-		"Lang":       resolveLangFor(r, user),
-		"Langs":      s.i18n.Languages(),
-		"FooterText": "Жизнь должна быть наполнена книгами, которые наполнены жизнью.",
-		"Nav":        "",
+		"User":    user,
+		"IsAdmin": user != nil && (user.IsRoot || user.Role == "admin"),
+		"Version": version.String(),
+		"Theme":   resolveThemeFor(r, user),
+		"Lang":    resolveLangFor(r, user),
+		"Langs":   s.i18n.Languages(),
+		"Nav":     "",
 	}
 	// Бейдж непрочитанных ЛС в шапке: считаем на каждой странице (короткий
 	// запрос по индексу). Число > 99 показываем как «99+».
@@ -485,20 +482,8 @@ func (s *Server) baseData(r *http.Request) map[string]any {
 	// Брендирование (название, логотип, картинка главной) — часть каркаса,
 	// поэтому подставляется на каждой странице.
 	s.applyBranding(r, data)
-	// Данные футера/статистики (только если БД доступна).
+	// Общие данные шапки и футера.
 	if st := s.getStore(); st != nil {
-		if stats, err := st.Stats(r.Context()); err == nil {
-			data["StatsBooks"] = stats.Books
-			data["StatsAuthors"] = stats.Authors
-		}
-		if g, gt, err := st.ListGenres(r.Context(), 1, 0); err == nil {
-			_ = g
-			data["StatsGenres"] = gt
-		}
-		if se, stt, err := st.ListSeriesByPrefix(r.Context(), "", 1, 1); err == nil {
-			_ = se
-			data["StatsSeries"] = stt
-		}
 		if rb, err := st.RandomBook(r.Context()); err == nil {
 			data["RandomBook"] = rb
 		}
@@ -512,13 +497,6 @@ func (s *Server) baseData(r *http.Request) map[string]any {
 				data["ShelfBooks"] = pg.Items
 			}
 		}
-		// Популярные книги (топ-3): по скачиваниям и по рейтингу — для дашборда.
-		if pg, err := st.PopularBooks(r.Context(), store.PopularByDownloads, 1, 3, false); err == nil {
-			data["PopularDownloads"] = pg.Items
-		}
-		if pg, err := st.PopularBooks(r.Context(), store.PopularByRating, 1, 3, false); err == nil {
-			data["PopularRating"] = pg.Items
-		}
 		// Каталоги верхнего уровня — для выпадающего меню «Каталоги» в шапке.
 		// Список может меняться после сканирования, поэтому грузим на каждой странице.
 		if cats, err := st.ListRootCatalogs(r.Context()); err == nil {
@@ -528,7 +506,7 @@ func (s *Server) baseData(r *http.Request) map[string]any {
 	return data
 }
 
-// handlePortal — публичная главная (заглушка; позже — стиль старого /web/).
+// handlePortal — главная страница библиотеки.
 func (s *Server) handlePortal(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != "/" {
 		http.NotFound(w, r)
@@ -543,7 +521,6 @@ func (s *Server) handlePortal(w http.ResponseWriter, r *http.Request) {
 	}
 	data := s.libData(r, "")
 	data["Nav"] = ""
-	s.applyBranding(r, data)
 	s.render(w, r, "library_home", data)
 }
 
@@ -552,13 +529,20 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 	data := s.baseData(r)
 	data["Installed"] = true
 	data["Nav"] = "dashboard"
+	ctx := r.Context()
 	if st := s.getStore(); st != nil {
-		if stats, err := st.Stats(r.Context()); err != nil {
+		if stats, err := st.Stats(ctx); err != nil {
 			s.log.Warn("dashboard: stats", "err", err)
 		} else {
 			data["Stats"] = stats
 		}
-		if sum, ok := loadScanSummary(r.Context(), st); ok {
+		if pg, err := st.PopularBooks(ctx, store.PopularByDownloads, 1, 3, false); err == nil {
+			data["PopularDownloads"] = pg.Items
+		}
+		if pg, err := st.PopularBooks(ctx, store.PopularByRating, 1, 3, false); err == nil {
+			data["PopularRating"] = pg.Items
+		}
+		if sum, ok := loadScanSummary(ctx, st); ok {
 			data["LastScan"] = sum
 			if t, err := time.Parse(time.RFC3339, sum.StartedAt); err == nil {
 				data["LastScanStart"] = t.Local().Format("02.01.2006 15:04:05")
@@ -616,7 +600,7 @@ func (s *Server) requireInstalled(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
-// handleSection рендерит раздел админки (заглушка с общим каркасом).
+// handleSection рендерит раздел админки с общим каркасом.
 func (s *Server) handleSection(nav string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !s.requireInstalled(w, r) {

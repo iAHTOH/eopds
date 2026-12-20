@@ -64,7 +64,6 @@ func runScan(args []string) error {
 	exts := parseExts(extsStr)
 
 	em := emit.New(os.Stdout)
-	defer em.Flush()
 
 	opts := walk.Options{
 		Root:    root,

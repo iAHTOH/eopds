@@ -1,13 +1,11 @@
 package web
 
 import (
-	"context"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
 
-	"github.com/iAHTOH/eopds/internal/comms/emailcheck"
 	"github.com/iAHTOH/eopds/internal/comms/mail"
 	"github.com/iAHTOH/eopds/internal/store"
 )
@@ -301,17 +299,4 @@ func mailErrorText(r *http.Request, code string) string {
 		}
 	}
 	return code
-}
-
-// checkAddresses проверяет адреса (синтаксис + DNS) для интерфейса.
-func (s *Server) checkAddresses(ctx context.Context, addrs ...string) map[string]emailcheck.Result {
-	out := make(map[string]emailcheck.Result, len(addrs))
-	for _, a := range addrs {
-		a = strings.TrimSpace(a)
-		if a == "" {
-			continue
-		}
-		out[a] = s.mailCheck.Check(ctx, a)
-	}
-	return out
 }

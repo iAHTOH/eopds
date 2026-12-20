@@ -1,7 +1,11 @@
 package store
 
 import (
+	"archive/zip"
 	"context"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -105,10 +109,10 @@ func TestLazyAnnotationFilledOnFirstOpen(t *testing.T) {
 	}
 	// Разбор берёт только <description>, поэтому тело книги в аннотацию
 	// попасть не может.
-	if containsAny(b2.Annotation, "Текст книги") {
+	if strings.Contains(b2.Annotation, "Текст книги") {
 		t.Errorf("в аннотацию попало тело книги: %q", b2.Annotation)
 	}
-	if !containsAny(b2.Annotation, "Первый абзац аннотации", "Второй абзац аннотации") {
+	if !strings.Contains(b2.Annotation, "Первый абзац аннотации") || !strings.Contains(b2.Annotation, "Второй абзац аннотации") {
 		t.Errorf("аннотация заполнена не полностью: %q", b2.Annotation)
 	}
 }
@@ -190,26 +194,43 @@ func TestBookMetaNotOverwrittenByPartialFill(t *testing.T) {
 	}
 }
 
-// containsAny сообщает, содержит ли s хотя бы одну из подстрок subs.
-func containsAny(s string, subs ...string) bool {
-	for _, sub := range subs {
-		if len(sub) > 0 && contains(s, sub) {
-			return true
-		}
+func TestBookCoverAndMetadataFromZip(t *testing.T) {
+	libDir := t.TempDir()
+	const archive = "books.zip"
+	const filename = "nested/source.fb2"
+	file, err := os.Create(filepath.Join(libDir, archive))
+	if err != nil {
+		t.Fatal(err)
 	}
-	return false
-}
+	z := zip.NewWriter(file)
+	entry, err := z.Create(filename)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := strings.Replace(fb2WithAnnotation, "</title-info>", `<coverpage><image href="#cover"/></coverpage></title-info>`, 1)
+	doc = strings.Replace(doc, "</FictionBook>", `<binary id="cover" content-type="image/gif">YWJj</binary></FictionBook>`, 1)
+	if _, err := entry.Write([]byte(doc)); err != nil {
+		t.Fatal(err)
+	}
+	if err := z.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
 
-// contains — простая проверка подстроки без импорта strings (файл держим
-// минимальным по зависимостям).
-func contains(s, sub string) bool {
-	if len(sub) > len(s) {
-		return false
+	st := newLibTestStore(t, libDir)
+	ctx := t.Context()
+	result, err := st.ImportBook(ctx, IngestBook{RelPath: ".", BookPath: archive, Filename: filename, Format: "fb2", Title: "Трудно быть богом"})
+	if err != nil {
+		t.Fatal(err)
 	}
-	for i := 0; i+len(sub) <= len(s); i++ {
-		if s[i:i+len(sub)] == sub {
-			return true
-		}
+	cover, err := st.BookCover(ctx, result.BookID)
+	if err != nil || cover.ContentType != "image/gif" || string(cover.Data) != "abc" {
+		t.Fatalf("cover=%+v, err=%v", cover, err)
 	}
-	return false
+	book, err := st.GetBook(ctx, result.BookID)
+	if err != nil || !book.AnnotationLoaded || !book.TranslatorLoaded || !strings.Contains(book.Annotation, "Второй абзац") {
+		t.Fatalf("book=%+v, err=%v", book, err)
+	}
 }

@@ -40,13 +40,11 @@ type result struct {
 // Возвращает ErrNotFB2, если это не FB2. Иные ошибки XML не фатальны —
 // возвращается то, что удалось распарсить (или ошибку, если вообще ничего).
 func Parse(r io.Reader) (meta.BookData, error) {
-	dec := xml.NewDecoder(charset.DecodeReader(r))
-	// Разрешаем работу с картинками/бинарниками как с текстом — они нас
-	// не интересуют, но не должны валить декодер.
-	dec.Strict = false
-	// Поддержка кириллических кодировок (windows-1251 и др.).
-	dec.CharsetReader = charset.Reader
+	return parseMetadata(charset.NewXMLDecoder(r), nil)
+}
 
+// parseMetadata оставляет декодер после description, чтобы можно было дочитать обложку.
+func parseMetadata(dec *xml.Decoder, onToken func(xml.Token)) (meta.BookData, error) {
 	res := &result{}
 	foundRoot := false
 	finished := false
@@ -81,6 +79,9 @@ func Parse(r io.Reader) (meta.BookData, error) {
 			break
 		}
 
+		if onToken != nil {
+			onToken(tok)
+		}
 		switch t := tok.(type) {
 		case xml.StartElement:
 			name := strings.ToLower(t.Name.Local)
@@ -228,10 +229,6 @@ func Parse(r io.Reader) (meta.BookData, error) {
 			// Метаданные живут только в <description>. Как только он закрыт,
 			// дальше идёт тело книги (крупное) — прекращаем разбор для скорости.
 			if name == "description" {
-				// Снимаем со стека и выходим из цикла.
-				if len(stack) > 0 {
-					stack = stack[:len(stack)-1]
-				}
 				finished = true
 			}
 			// Снимаем со стека последний элемент.

@@ -221,9 +221,6 @@ func Configured(cfg Config) bool {
 	return false
 }
 
-// DBConfigured оставлен для совместимости — см. Configured.
-func DBConfigured(cfg Config) bool { return Configured(cfg) }
-
 // Load собирает конфигурацию: ENV > config.json > db.json (legacy) > defaults.
 func Load() (Config, error) {
 	cfg := Default()
@@ -465,33 +462,6 @@ func SaveConfigFile(configDir string, cfg Config) error {
 	tmp := path + ".tmp"
 	if err := os.WriteFile(tmp, b, 0o600); err != nil {
 		return fmt.Errorf("config: write %s: %w", tmp, err)
-	}
-	return os.Rename(tmp, path)
-}
-
-// SaveDBFile — совместимость: сохраняет legacy /config/db.json без admin/scan.
-// Не рекомендуется к использованию; оставлен для внешних вызовов.
-func SaveDBFile(configDir string, cfg Config) error {
-	if err := os.MkdirAll(configDir, 0o755); err != nil {
-		return fmt.Errorf("config: mkdir %s: %w", configDir, err)
-	}
-	f := dbFile{
-		Type:     string(cfg.DBType),
-		Host:     cfg.DBHost,
-		Port:     cfg.DBPort,
-		Name:     cfg.DBName,
-		User:     cfg.DBUser,
-		Password: cfg.DBPassword,
-		Path:     cfg.DBPath,
-	}
-	b, err := json.MarshalIndent(f, "", "  ")
-	if err != nil {
-		return err
-	}
-	path := DBConfigPath(configDir)
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return fmt.Errorf("config: write %s: %w", path, err)
 	}
 	return os.Rename(tmp, path)
 }

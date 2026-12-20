@@ -65,15 +65,6 @@ func (c *clearState) begin(stages int) bool {
 	return true
 }
 
-// setStage переключает текущий этап очистки.
-func (c *clearState) setStage(stage, name string, step int) {
-	c.mu.Lock()
-	c.stage = stage
-	c.stageName = name
-	c.step = step
-	c.mu.Unlock()
-}
-
 // finish завершает очистку.
 func (c *clearState) finish(res store.ClearResult, err error) {
 	c.mu.Lock()

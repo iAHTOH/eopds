@@ -11,9 +11,6 @@ const (
 	PopularByRating    = "rating"
 )
 
-// bookCols — общий список колонок книги для выборок (совпадает с LibraryBook).
-const bookCols = "b.id, b.title, b.format, b.size_bytes, b.lang, b.docdate, b.annotation, b.path, b.filename"
-
 // BookDownloadCount возвращает число «читателей» книги: уникальные
 // пользователи, скачавшие/прочитавшие её, плюс анонимные события
 // (user_id IS NULL). С повторами не растёт (вариант A).
@@ -86,21 +83,8 @@ func (s *DBStore) PopularBooks(ctx context.Context, kind string, page, size int,
 	if err != nil {
 		return LibraryPage{}, fmt.Errorf("store: popular list: %w", err)
 	}
-	defer rows.Close()
-
-	var items []LibraryBook
-	for rows.Next() {
-		var b LibraryBook
-		if err := rows.Scan(&b.ID, &b.Title, &b.Format, &b.SizeBytes, &b.Lang,
-			&b.DocDate, &b.Annotation, &b.Path, &b.Filename); err != nil {
-			return LibraryPage{}, fmt.Errorf("store: popular scan: %w", err)
-		}
-		items = append(items, b)
-	}
-	if err := rows.Err(); err != nil {
-		return LibraryPage{}, err
-	}
-	if err := s.fillBookRelations(ctx, items); err != nil {
+	items, err := s.readBookList(ctx, rows)
+	if err != nil {
 		return LibraryPage{}, err
 	}
 	pages := int((total + int64(size) - 1) / int64(size))

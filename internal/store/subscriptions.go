@@ -108,31 +108,14 @@ func (s *DBStore) BooksAddedSince(ctx context.Context, since int64, limit int) (
 	// ISO-8601. Позиционные параметры в склеенных выражениях SQLite ведут
 	// себя неочевидно, поэтому их здесь избегаем.
 	bound := time.UnixMilli(since).UTC().Format("2006-01-02T15:04:05Z")
-	q := "SELECT id, title, format, size_bytes, lang, docdate, annotation, path, filename " +
-		"FROM books WHERE avail <> 0 AND " + s.dmMSExpr("added_at") + " >= " +
+	q := "SELECT " + bookCols + " " +
+		"FROM books b WHERE avail <> 0 AND " + s.dmMSExpr("added_at") + " >= " +
 		s.dmMSExpr("'"+bound+"'") + " ORDER BY added_at DESC, id DESC LIMIT " + strconv.Itoa(limit)
 	rows, err := s.db.QueryContext(ctx, q)
 	if err != nil {
 		return nil, fmt.Errorf("store: books added since: %w", err)
 	}
-	defer rows.Close()
-
-	var items []LibraryBook
-	for rows.Next() {
-		var b LibraryBook
-		if err := rows.Scan(&b.ID, &b.Title, &b.Format, &b.SizeBytes, &b.Lang,
-			&b.DocDate, &b.Annotation, &b.Path, &b.Filename); err != nil {
-			return nil, fmt.Errorf("store: scan book: %w", err)
-		}
-		items = append(items, b)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	if err := s.fillBookRelations(ctx, items); err != nil {
-		return nil, err
-	}
-	return items, nil
+	return s.readBookList(ctx, rows)
 }
 
 // NowMS — текущее время в unix-миллисекундах.

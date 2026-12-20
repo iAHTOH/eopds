@@ -73,6 +73,9 @@ type LibraryPage struct {
 	Pages int
 }
 
+// bookCols задаёт порядок полей книги в списках.
+const bookCols = "b.id, b.title, b.format, b.size_bytes, b.lang, b.docdate, b.annotation, b.path, b.filename"
+
 // BooksFilter — параметры выборки книг.
 type BooksFilter struct {
 	// Letter — фильтр по началу search_title (пусто — без фильтра).
@@ -141,7 +144,7 @@ func (s *DBStore) ListBooks(ctx context.Context, f BooksFilter, page, size int) 
 	limitPh := s.ph(len(args) + 1)
 	offsetPh := s.ph(len(args) + 2)
 	listArgs := append(append([]any{}, args...), size, offset)
-	listQ := "SELECT id, title, format, size_bytes, lang, docdate, annotation, path, filename " +
+	listQ := "SELECT " + bookCols + " " +
 		"FROM books b" + where +
 		" ORDER BY b.search_title, b.id LIMIT " + limitPh + " OFFSET " + offsetPh
 
@@ -149,27 +152,34 @@ func (s *DBStore) ListBooks(ctx context.Context, f BooksFilter, page, size int) 
 	if err != nil {
 		return LibraryPage{}, fmt.Errorf("store: books list: %w", err)
 	}
-	defer rows.Close()
-
-	var items []LibraryBook
-	for rows.Next() {
-		var b LibraryBook
-		if err := rows.Scan(&b.ID, &b.Title, &b.Format, &b.SizeBytes, &b.Lang,
-			&b.DocDate, &b.Annotation, &b.Path, &b.Filename); err != nil {
-			return LibraryPage{}, fmt.Errorf("store: book scan: %w", err)
-		}
-		items = append(items, b)
-	}
-	if err := rows.Err(); err != nil {
-		return LibraryPage{}, err
-	}
-
-	if err := s.fillBookRelations(ctx, items); err != nil {
+	items, err := s.readBookList(ctx, rows)
+	if err != nil {
 		return LibraryPage{}, err
 	}
 
 	pages := int((total + int64(size) - 1) / int64(size))
 	return LibraryPage{Items: items, Total: total, Page: page, Size: size, Pages: pages}, nil
+}
+
+// readBookList считывает bookCols и дозагружает связи для списка книг.
+func (s *DBStore) readBookList(ctx context.Context, rows *sql.Rows) ([]LibraryBook, error) {
+	defer rows.Close()
+	var items []LibraryBook
+	for rows.Next() {
+		var b LibraryBook
+		if err := rows.Scan(&b.ID, &b.Title, &b.Format, &b.SizeBytes, &b.Lang, &b.DocDate,
+			&b.Annotation, &b.Path, &b.Filename); err != nil {
+			return nil, fmt.Errorf("store: scan book list: %w", err)
+		}
+		items = append(items, b)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := s.fillBookRelations(ctx, items); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 // fillBookRelations дозагружает авторов, жанры и серии для набора книг.
@@ -316,27 +326,15 @@ func (s *DBStore) SearchBooks(ctx context.Context, q string, page, size int) (Li
 		return LibraryPage{}, fmt.Errorf("store: search count: %w", err)
 	}
 	offset := (page - 1) * size
-	listQ := "SELECT id, title, format, size_bytes, lang, docdate, annotation, path, filename " +
-		"FROM books WHERE search_title LIKE " + s.ph(1) +
+	listQ := "SELECT " + bookCols + " " +
+		"FROM books b WHERE search_title LIKE " + s.ph(1) +
 		" ORDER BY search_title, id LIMIT " + s.ph(2) + " OFFSET " + s.ph(3)
 	rows, err := s.db.QueryContext(ctx, listQ, like, size, offset)
 	if err != nil {
 		return LibraryPage{}, fmt.Errorf("store: search list: %w", err)
 	}
-	defer rows.Close()
-	var items []LibraryBook
-	for rows.Next() {
-		var b LibraryBook
-		if err := rows.Scan(&b.ID, &b.Title, &b.Format, &b.SizeBytes, &b.Lang,
-			&b.DocDate, &b.Annotation, &b.Path, &b.Filename); err != nil {
-			return LibraryPage{}, err
-		}
-		items = append(items, b)
-	}
-	if err := rows.Err(); err != nil {
-		return LibraryPage{}, err
-	}
-	if err := s.fillBookRelations(ctx, items); err != nil {
+	items, err := s.readBookList(ctx, rows)
+	if err != nil {
 		return LibraryPage{}, err
 	}
 	pages := int((total + int64(size) - 1) / int64(size))
@@ -352,29 +350,36 @@ type NamedItem struct {
 
 // ListAuthors возвращает авторов постранично (по алфавиту) с числом книг.
 // prefix — фильтр по началу search_full_name (пусто — все).
-func (s *DBStore) ListAuthors(ctx context.Context, prefix string, page, size int) (items []NamedItem, total int64, err error) {
-	return s.listNamed(ctx, "authors", "search_full_name", "full_name", "book_authors", "author_id", prefix, page, size)
+func (s *DBStore) ListAuthors(ctx context.Context, prefix string, page, size int) ([]NamedItem, int64, error) {
+	return s.listNamed(ctx, "authors", "search_full_name", "full_name", "book_authors", "author_id", prefix, false, page, size)
 }
 
 // ListSeries возвращает серии постранично.
-func (s *DBStore) ListSeries(ctx context.Context, prefix string, page, size int) (items []NamedItem, total int64, err error) {
-	return s.listNamed(ctx, "series", "search_title", "title", "book_series", "series_id", prefix, page, size)
+func (s *DBStore) ListSeries(ctx context.Context, prefix string, page, size int) ([]NamedItem, int64, error) {
+	return s.listNamed(ctx, "series", "search_title", "title", "book_series", "series_id", prefix, false, page, size)
 }
 
 // listNamed — обобщённый листинг сущности (table/sortCol/labelCol/joinTable/joinCol).
 func (s *DBStore) listNamed(ctx context.Context, table, sortCol, labelCol, joinTable, joinCol,
-	prefix string, page, size int) ([]NamedItem, int64, error) {
+	prefix string, omitEmptyNames bool, page, size int) ([]NamedItem, int64, error) {
 	if page < 1 {
 		page = 1
 	}
 	if size < 1 {
 		size = 50
 	}
-	where := ""
+	var conditions []string
 	var args []any
+	if omitEmptyNames {
+		conditions = append(conditions, "t."+sortCol+" <> ''")
+	}
 	if prefix != "" {
 		args = append(args, strings.ToLower(prefix)+"%")
-		where = " WHERE t." + sortCol + " LIKE " + s.ph(1)
+		conditions = append(conditions, "t."+sortCol+" LIKE "+s.ph(1))
+	}
+	where := ""
+	if len(conditions) != 0 {
+		where = " WHERE " + strings.Join(conditions, " AND ")
 	}
 	var total int64
 	countQ := "SELECT COUNT(*) FROM " + table + " t" + where
@@ -405,15 +410,14 @@ func (s *DBStore) listNamed(ctx context.Context, table, sortCol, labelCol, joinT
 
 // ListGenres возвращает жанры постранично с числом книг.
 func (s *DBStore) ListGenres(ctx context.Context, page, size int) ([]NamedItem, int64, error) {
-	return s.listNamed(ctx, "genres", "code", "code", "book_genres", "genre_id", "", page, size)
+	return s.listNamed(ctx, "genres", "code", "code", "book_genres", "genre_id", "", false, page, size)
 }
 
 // GetBook возвращает одну книгу со связями по id (ErrNotFound, если нет).
 func (s *DBStore) GetBook(ctx context.Context, id int64) (LibraryBook, error) {
 	var b LibraryBook
 	row := s.db.QueryRowContext(ctx,
-		"SELECT id, title, format, size_bytes, lang, docdate, annotation, path, filename, "+
-			"restricted, translator, annotation_loaded FROM books WHERE id="+s.ph(1), id)
+		"SELECT "+bookCols+", b.restricted, b.translator, b.annotation_loaded FROM books b WHERE b.id="+s.ph(1), id)
 	var restricted int
 	var translator sql.NullString
 	var annotationLoaded sql.NullInt64
@@ -514,53 +518,12 @@ func (s *DBStore) ListBooksByPrefix(ctx context.Context, prefix string, lang, pa
 
 // ListAuthorsByPrefix — авторы по префиксу search_full_name с числом книг.
 func (s *DBStore) ListAuthorsByPrefix(ctx context.Context, prefix string, page, size int) ([]NamedItem, int64, error) {
-	return s.listNamedPrefix(ctx, "authors", "search_full_name", "full_name", "book_authors", "author_id", prefix, page, size)
+	return s.listNamed(ctx, "authors", "search_full_name", "full_name", "book_authors", "author_id", prefix, true, page, size)
 }
 
 // ListSeriesByPrefix — серии по префиксу search_title с числом книг.
 func (s *DBStore) ListSeriesByPrefix(ctx context.Context, prefix string, page, size int) ([]NamedItem, int64, error) {
-	return s.listNamedPrefix(ctx, "series", "search_title", "title", "book_series", "series_id", prefix, page, size)
-}
-
-// listNamedPrefix — как listNamed, но для чистого префикса.
-func (s *DBStore) listNamedPrefix(ctx context.Context, table, sortCol, labelCol, joinTable, joinCol,
-	prefix string, page, size int) ([]NamedItem, int64, error) {
-	if page < 1 {
-		page = 1
-	}
-	if size < 1 {
-		size = 50
-	}
-	var args []any
-	where := " WHERE t." + sortCol + " <> ''"
-	if prefix != "" {
-		args = append(args, strings.ToLower(prefix)+"%")
-		where += " AND t." + sortCol + " LIKE " + s.ph(len(args))
-	}
-	var total int64
-	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+table+" t"+where, args...).Scan(&total); err != nil {
-		return nil, 0, fmt.Errorf("store: %s count: %w", table, err)
-	}
-	offset := (page - 1) * size
-	listQ := "SELECT t.id, t." + labelCol + ", " +
-		"(SELECT COUNT(*) FROM " + joinTable + " j WHERE j." + joinCol + "=t.id) AS cnt " +
-		"FROM " + table + " t" + where +
-		" ORDER BY t." + sortCol + ", t.id LIMIT " + s.ph(len(args)+1) + " OFFSET " + s.ph(len(args)+2)
-	listArgs := append(append([]any{}, args...), size, offset)
-	rows, err := s.db.QueryContext(ctx, listQ, listArgs...)
-	if err != nil {
-		return nil, 0, fmt.Errorf("store: %s list: %w", table, err)
-	}
-	defer rows.Close()
-	var out []NamedItem
-	for rows.Next() {
-		var it NamedItem
-		if err := rows.Scan(&it.ID, &it.Title, &it.Count); err != nil {
-			return nil, 0, err
-		}
-		out = append(out, it)
-	}
-	return out, total, rows.Err()
+	return s.listNamed(ctx, "series", "search_title", "title", "book_series", "series_id", prefix, true, page, size)
 }
 
 // BookByPrefixAlphabet — книги по префиксу (для указателя книг).
@@ -568,50 +531,18 @@ func (s *DBStore) BookByPrefixIndex(ctx context.Context, length int, prefix stri
 	return s.PrefixIndex(ctx, "books", "search_title", length, prefix, lang)
 }
 
-// RandomBook возвращает случайную книгу (ErrNotFound, если книг нет).
-func (s *DBStore) RandomBook(ctx context.Context) (LibraryBook, error) {
-	var id int64
-	q := "SELECT id FROM books ORDER BY RANDOM() LIMIT 1"
-	if s.dialectIsPG() {
-		q = "SELECT id FROM books ORDER BY random() LIMIT 1"
-	}
-	if err := s.db.QueryRowContext(ctx, q).Scan(&id); err != nil {
-		if err == sql.ErrNoRows {
-			return LibraryBook{}, ErrNotFound
-		}
-		return LibraryBook{}, err
-	}
-	return s.GetBook(ctx, id)
-}
-
 // RecentBooks возвращает последние добавленные книги (по id desc).
 func (s *DBStore) RecentBooks(ctx context.Context, limit int) ([]LibraryBook, error) {
 	if limit < 1 {
 		limit = 3
 	}
-	q := "SELECT id, title, format, size_bytes, lang, docdate, annotation, path, filename " +
-		"FROM books ORDER BY id DESC LIMIT " + s.ph(1)
+	q := "SELECT " + bookCols + " " +
+		"FROM books b ORDER BY id DESC LIMIT " + s.ph(1)
 	rows, err := s.db.QueryContext(ctx, q, limit)
 	if err != nil {
 		return nil, fmt.Errorf("store: recent books: %w", err)
 	}
-	defer rows.Close()
-	var items []LibraryBook
-	for rows.Next() {
-		var b LibraryBook
-		if err := rows.Scan(&b.ID, &b.Title, &b.Format, &b.SizeBytes, &b.Lang,
-			&b.DocDate, &b.Annotation, &b.Path, &b.Filename); err != nil {
-			return nil, err
-		}
-		items = append(items, b)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	if err := s.fillBookRelations(ctx, items); err != nil {
-		return nil, err
-	}
-	return items, nil
+	return s.readBookList(ctx, rows)
 }
 
 // dialectIsPG сообщает, используется ли PostgreSQL.
@@ -636,26 +567,14 @@ func (s *DBStore) LatestBooks(ctx context.Context, page, size int) (LibraryPage,
 		return LibraryPage{}, fmt.Errorf("store: latest books count: %w", err)
 	}
 	offset := (page - 1) * size
-	q := "SELECT id, title, format, size_bytes, lang, docdate, annotation, path, filename " +
-		"FROM books ORDER BY id DESC LIMIT " + s.ph(1) + " OFFSET " + s.ph(2)
+	q := "SELECT " + bookCols + " " +
+		"FROM books b ORDER BY id DESC LIMIT " + s.ph(1) + " OFFSET " + s.ph(2)
 	rows, err := s.db.QueryContext(ctx, q, size, offset)
 	if err != nil {
 		return LibraryPage{}, fmt.Errorf("store: latest books: %w", err)
 	}
-	defer rows.Close()
-	var items []LibraryBook
-	for rows.Next() {
-		var b LibraryBook
-		if err := rows.Scan(&b.ID, &b.Title, &b.Format, &b.SizeBytes, &b.Lang,
-			&b.DocDate, &b.Annotation, &b.Path, &b.Filename); err != nil {
-			return LibraryPage{}, fmt.Errorf("store: latest scan: %w", err)
-		}
-		items = append(items, b)
-	}
-	if err := rows.Err(); err != nil {
-		return LibraryPage{}, err
-	}
-	if err := s.fillBookRelations(ctx, items); err != nil {
+	items, err := s.readBookList(ctx, rows)
+	if err != nil {
 		return LibraryPage{}, err
 	}
 	pages := int((total + int64(size) - 1) / int64(size))
