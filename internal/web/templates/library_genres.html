@@ -1,15 +1,17 @@
 {{define "content"}}
 <div class="card">
-  <table class="table lib-index">
-    {{range .Items}}
+  {{range .GenreGroups}}
+  <details class="form-section">
+    <summary class="book-title">{{.Name $.Lang}}</summary>
+    <table class="table lib-index">
+    {{range .Genres}}
     <tr>
-      <td><a class="book-title" href="/library/books?genre={{.ID}}">{{.Title}}</a></td>
+      <td><a class="book-title" href="/library/books?genre={{.ID}}">{{.Name $.Lang}}</a></td>
       <td style="text-align:right;"><span class="muted">{{.Count}} {{T "lib.books_n"}}</span></td>
     </tr>
-    {{else}}
-    <tr><td><p class="muted">{{T "lib.empty"}}</p></td></tr>
     {{end}}
-  </table>
-  {{template "lib_pager" .Pagination}}
+    </table>
+  </details>
+  {{else}}<p class="muted">{{T "lib.empty"}}</p>{{end}}
 </div>
 {{end}}

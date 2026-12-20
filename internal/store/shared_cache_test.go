@@ -245,13 +245,9 @@ func TestPreloadIngestCaches(t *testing.T) {
 	}
 	st.cacheMu.RLock()
 	_, hasAuthor := st.authors["Пушкин Александр"]
-	_, hasGenre := st.genres["prose_classic"]
 	st.cacheMu.RUnlock()
 	if !hasAuthor {
 		t.Fatalf("автор не предзагружен в кэш")
-	}
-	if !hasGenre {
-		t.Fatalf("жанр не предзагружен в кэш")
 	}
 
 	// Импорт второй книги с тем же автором не создаёт второго автора.

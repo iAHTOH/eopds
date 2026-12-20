@@ -19,12 +19,13 @@ import (
 	"embed"
 	"fmt"
 	"io/fs"
+	"path"
 	"sort"
 	"strconv"
 	"strings"
 )
 
-//go:embed migrations/pg/*.sql migrations/sqlite/*.sql
+//go:embed migrations/pg/*.sql migrations/sqlite/*.sql migrations/common/*.sql
 var migrationsFS embed.FS
 
 // Dialect — СУБД, для которой применяются миграции.
@@ -53,38 +54,39 @@ func loadMigrations(d Dialect) ([]migration, error) {
 	if d != DialectPostgres && d != DialectSQLite {
 		return nil, fmt.Errorf("migrate: unsupported dialect %q", d)
 	}
-	dir := "migrations/" + string(d)
-	entries, err := fs.ReadDir(migrationsFS, dir)
+	local, err := fs.Glob(migrationsFS, "migrations/"+string(d)+"/*.sql")
 	if err != nil {
-		return nil, fmt.Errorf("migrate: read %s: %w", dir, err)
+		return nil, err
+	}
+	common, err := fs.Glob(migrationsFS, "migrations/common/*.sql")
+	if err != nil {
+		return nil, err
 	}
 
 	var out []migration
 	seen := make(map[int]string)
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".sql") {
-			continue
-		}
+	for _, file := range append(local, common...) {
+		name := path.Base(file)
 		// Имя файла: NNNN_description.sql
-		base := strings.TrimSuffix(e.Name(), ".sql")
+		base := strings.TrimSuffix(name, ".sql")
 		underscore := strings.IndexByte(base, '_')
 		if underscore <= 0 {
-			return nil, fmt.Errorf("migrate: bad migration filename %q (want NNNN_desc.sql)", e.Name())
+			return nil, fmt.Errorf("migrate: bad migration filename %q (want NNNN_desc.sql)", name)
 		}
 		version, err := strconv.Atoi(base[:underscore])
 		if err != nil || version <= 0 {
-			return nil, fmt.Errorf("migrate: bad version in %q: %v", e.Name(), err)
+			return nil, fmt.Errorf("migrate: bad version in %q: %v", name, err)
 		}
 		if prev, ok := seen[version]; ok {
-			return nil, fmt.Errorf("migrate: duplicate version %d in %q and %q", version, prev, e.Name())
+			return nil, fmt.Errorf("migrate: duplicate version %d in %q and %q", version, prev, name)
 		}
-		seen[version] = e.Name()
+		seen[version] = name
 
-		b, err := migrationsFS.ReadFile(dir + "/" + e.Name())
+		b, err := migrationsFS.ReadFile(file)
 		if err != nil {
-			return nil, fmt.Errorf("migrate: read %s: %w", e.Name(), err)
+			return nil, fmt.Errorf("migrate: read %s: %w", file, err)
 		}
-		out = append(out, migration{version: version, name: e.Name(), sql: string(b)})
+		out = append(out, migration{version: version, name: name, sql: string(b)})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].version < out[j].version })
 	return out, nil

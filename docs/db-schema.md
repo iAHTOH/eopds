@@ -1,8 +1,9 @@
 # Хранилище EOPDS
 
-Текущая версия схемы EOPDS — **7**. Определения таблиц и индексов находятся
+Текущая версия схемы EOPDS — **9**. Определения таблиц и индексов находятся
 в SQL-миграциях [PostgreSQL](../internal/platform/migrate/migrations/pg) и
-[SQLite](../internal/platform/migrate/migrations/sqlite).
+[SQLite](../internal/platform/migrate/migrations/sqlite). Совместимые миграции
+лежат в [общем каталоге](../internal/platform/migrate/migrations/common).
 
 При подключении к БД EOPDS применяет недостающие миграции. Версия хранится
 в `app_meta.schema_version`, журнал применения — в `schema_migrations`.
@@ -16,12 +17,14 @@
 | 5 | Переводчик |
 | 6 | Отметка чтения аннотации из файла |
 | 7 | Привязка аккаунтов Telegram (`telegram_accounts`) |
+| 8 | Классификатор FictionBook, альтернативные коды и ручная разметка книг |
+| 9 | Очередь личных сообщений по каналам и курсор сводки Telegram |
 
 ## Основные данные
 
 | Область | Таблицы и настройки |
 | --- | --- |
-| Каталог | `catalogs`, `books`, `authors`, `genres`, `series` и таблицы связей книг |
+| Каталог | `catalogs`, `books`, `authors`, `genres`, `genre_groups`, `genre_aliases`, `series` и таблицы связей книг |
 | Сканирование | `scan_files` для отпечатков, `settings` для путей, режима и итогов (`scan.last`) |
 | Пользователи | `users`, `sessions`, `invites`, `email_tokens`, `telegram_accounts` |
 | Чтение | `bookshelf`, `bookmarks`, `downloads`, `book_ratings`, `book_comments` |

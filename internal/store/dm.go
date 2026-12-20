@@ -517,7 +517,7 @@ func (s *DBStore) insertPendingNotification(ctx context.Context, userID, convID 
 	// В SELECT-части параметры 1..3, в подзапросе NOT EXISTS — 4 и 5.
 	q := fmt.Sprintf("INSERT INTO dm_notifications (user_id, conversation_id, due_at) "+
 		"SELECT %s, %s, %s WHERE NOT EXISTS ("+
-		"SELECT 1 FROM dm_notifications WHERE user_id = %s AND conversation_id = %s AND sent_at IS NULL)",
+		"SELECT 1 FROM dm_notifications WHERE user_id = %s AND conversation_id = %s AND channel = 'email' AND sent_at IS NULL)",
 		s.ph(1), s.ph(2), s.ph(3), s.ph(4), s.ph(5))
 	res, err := s.db.ExecContext(ctx, q, userID, convID, due, userID, convID)
 	if err != nil {
@@ -547,7 +547,7 @@ func (s *DBStore) DMAddNotification(ctx context.Context, userID, convID int64, d
 		// Уведомление уже в очереди; если его срок ещё не наступил, а новое
 		// письмо нужно раньше — сдвигаем срок вперёд (раньше due).
 		upd := fmt.Sprintf("UPDATE dm_notifications SET due_at = %s "+
-			"WHERE user_id = %s AND conversation_id = %s AND sent_at IS NULL AND due_at > %s",
+			"WHERE user_id = %s AND conversation_id = %s AND channel = 'email' AND sent_at IS NULL AND due_at > %s",
 			s.ph(1), s.ph(2), s.ph(3), s.ph(4))
 		if _, err := s.db.ExecContext(ctx, upd, due, userID, convID, due); err != nil {
 			return fmt.Errorf("store: dm notification update: %w", err)
@@ -567,17 +567,33 @@ type DMDueNotification struct {
 	Count          int64  // непрочитанных сообщений
 	Preview        string // превью последнего сообщения
 	Lang           string // язык письма (pref_lang; "" — по умолчанию)
+	TelegramID     int64
 }
 
 // DMDueNotifications возвращает готовые к отправке письма о ЛС.
 // Диалоги с отключёнными письмами и скрытые получателем пропускаются.
 func (s *DBStore) DMDueNotifications(ctx context.Context, limit int) ([]DMDueNotification, error) {
+	return s.dmDueNotifications(ctx, limit, false)
+}
+
+func (s *DBStore) DMDueTelegramNotifications(ctx context.Context, limit int) ([]DMDueNotification, error) {
+	return s.dmDueNotifications(ctx, limit, true)
+}
+
+func (s *DBStore) dmDueNotifications(ctx context.Context, limit int, telegram bool) ([]DMDueNotification, error) {
 	if limit <= 0 {
 		limit = 50
 	}
 	// Параметры в запрос подставляются только из констант/чисел (noArgQuery):
 	// у драйвера SQLite позиционные «?» в склеенных JOIN-подзапросах иногда
 	// связываются не по порядку, из-за чего выборка молча пустеет.
+	chatID, telegramJoin, channel := "0", "", "n.channel = 'email'"
+	if telegram {
+		chatID = "t.telegram_id"
+		telegramJoin = ` JOIN telegram_accounts t ON t.user_id = n.user_id AND t.telegram_id IS NOT NULL
+			JOIN user_subscriptions su ON su.user_id = n.user_id AND su.kind = 'telegram_dm' `
+		channel = "n.channel = 'telegram' AND u.is_active AND NOT u.must_change_password"
+	}
 	q := "SELECT n.id, n.user_id, n.conversation_id, COALESCE(u.email, ''), " +
 		"COALESCE(NULLIF(u.display_name, ''), u.username, ''), u.pref_lang, " +
 		"COALESCE(NULLIF(pu.display_name, ''), pu.username, ''), " +
@@ -585,13 +601,13 @@ func (s *DBStore) DMDueNotifications(ctx context.Context, limit int) ([]DMDueNot
 		"  AND m.deleted_at IS NULL AND m.sender_id <> n.user_id AND " +
 		"  " + s.dmMSExpr("m.created_at") + " > COALESCE(" + s.dmMSExpr("p.last_read_at") + ", 0)), " +
 		"COALESCE((SELECT m.body FROM dm_messages m WHERE m.conversation_id = n.conversation_id " +
-		"  AND m.deleted_at IS NULL ORDER BY m.id DESC LIMIT 1), '') " +
+		"  AND m.deleted_at IS NULL ORDER BY m.id DESC LIMIT 1), ''), " + chatID + " " +
 		"FROM dm_notifications n " +
 		"JOIN dm_participants p ON p.conversation_id = n.conversation_id AND p.user_id = n.user_id " +
 		"LEFT JOIN users u ON u.id = n.user_id " +
 		"LEFT JOIN dm_participants p2 ON p2.conversation_id = n.conversation_id AND p2.user_id <> n.user_id " +
 		"LEFT JOIN users pu ON pu.id = p2.user_id " +
-		"WHERE n.sent_at IS NULL AND " + s.dmMSExpr("n.due_at") + " <= " + s.dmMSExpr(s.dmNowExpr()) +
+		telegramJoin + "WHERE " + channel + " AND n.sent_at IS NULL AND " + s.dmMSExpr("n.due_at") + " <= " + s.dmMSExpr(s.dmNowExpr()) +
 		" AND p.mute_email = " + s.boolFalse() + " AND p.hidden_at IS NULL " +
 		// Письмо нужно только при непрочитанном: Count — число чужих сообщений
 		// после отметки прочтения. Прочитанное не отправляем (и запись в
@@ -610,7 +626,7 @@ func (s *DBStore) DMDueNotifications(ctx context.Context, limit int) ([]DMDueNot
 	for rows.Next() {
 		var n DMDueNotification
 		if err := rows.Scan(&n.ID, &n.UserID, &n.ConversationID, &n.Email,
-			&n.UserName, &n.Lang, &n.PeerName, &n.Count, &n.Preview); err != nil {
+			&n.UserName, &n.Lang, &n.PeerName, &n.Count, &n.Preview, &n.TelegramID); err != nil {
 			return nil, fmt.Errorf("store: scan dm notification: %w", err)
 		}
 		n.Preview = trimRunes(n.Preview, DMPreviewLen)

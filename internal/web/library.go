@@ -436,23 +436,19 @@ func (s *Server) buildCrumbs(section string, lang int, prefix string) []Crumb {
 	return crumbs
 }
 
-// handleLibraryGenres — список жанров (плоский, постранично).
+// handleLibraryGenres — жанры, сгруппированные по разделам FictionBook.
 func (s *Server) handleLibraryGenres(w http.ResponseWriter, r *http.Request) {
 	st := s.getStore()
 	if st == nil {
 		http.Redirect(w, r, "/dashboard", http.StatusSeeOther)
 		return
 	}
-	page := pageParam(r)
 	data := s.libData(r, "genres")
-	items, total, err := st.ListGenres(r.Context(), page, libPageSize)
+	groups, err := st.GenreCatalogue(r.Context(), false)
 	if err != nil {
 		s.log.Error("library: genres", "err", err)
 	}
-	pages := int((total + libPageSize - 1) / libPageSize)
-	data["Items"] = items
-	data["Total"] = total
-	data["Pagination"] = buildPagination(r.URL.Path, r, page, pages)
+	data["GenreGroups"] = groups
 	s.render(w, r, "library_genres", data)
 }
 
@@ -474,9 +470,25 @@ func (s *Server) handleLibraryBook(w http.ResponseWriter, r *http.Request) {
 	}
 	data := s.libData(r, "books")
 	data["Book"] = book
+	u := currentUser(r)
+	canEditGenres := u != nil && rank(u.Role, u.IsRoot) >= 2 && !u.MustChangePassword
+	data["CanEditGenres"] = canEditGenres
+	if canEditGenres && r.URL.Query().Get("edit_genres") == "1" {
+		groups, err := st.GenreCatalogue(r.Context(), true)
+		if err != nil {
+			s.log.Warn("library: load genre editor", "err", err)
+		} else {
+			data["GenreGroups"] = groups
+			selected := make(map[int64]bool, len(book.Genres))
+			for _, g := range book.Genres {
+				selected[g.ID] = true
+			}
+			data["SelectedGenres"] = selected
+		}
+	}
 	// Можно ли получить файл: для ограниченных книг шаблон показывает
 	// плашку вместо кнопок скачивания (проверка в обработчике — mayDownloadBook).
-	data["CanDownloadBook"] = mayDownloadBook(currentUser(r), book)
+	data["CanDownloadBook"] = mayDownloadBook(u, book)
 	// Одноразовые сообщения после оценки/отзыва.
 	if k := takeFlash(w, r, "book", "ok"); k != "" {
 		data["FlashOK"] = s.tr(r)(k)

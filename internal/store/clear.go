@@ -15,10 +15,10 @@ type ClearResult struct {
 }
 
 // ClearLibrary полностью очищает каталог книг: книги и связанные сущности
-// (авторы, серии, жанры, каталоги) вместе со связями и производными данными
+// (авторы, серии, каталоги) вместе со связями и производными данными
 // (обложки, закладки, кэш аннотаций, скачивания, полка).
 //
-// НЕ трогает: пользователей, настройки, сессии, счётчики, журнал аудита.
+// Справочник жанров, пользователи и настройки сохраняются.
 // Всё выполняется в одной транзакции — либо целиком, либо никак.
 func (s *DBStore) ClearLibrary(ctx context.Context) (ClearResult, error) {
 	return s.ClearLibraryProgress(ctx, nil)
@@ -45,7 +45,7 @@ func (s *DBStore) ClearLibraryProgress(ctx context.Context, onStage func(stage s
 	// Связи и производные данные отделены этапами, чтобы плашка показывала,
 	// на чём именно сейчас идёт время.
 	stage("relations")
-	for _, t := range []string{"book_authors", "book_genres", "book_series"} {
+	for _, t := range []string{"book_authors", "book_genres", "book_series", "legacy_book_genres"} {
 		if _, err := tx.ExecContext(ctx, "DELETE FROM "+t); err != nil {
 			return ClearResult{}, fmt.Errorf("store: clear %s: %w", t, err)
 		}
@@ -80,7 +80,6 @@ func (s *DBStore) ClearLibraryProgress(ctx context.Context, onStage func(stage s
 	}{
 		{"authors", &res.Authors},
 		{"series", &res.Series},
-		{"genres", &res.Genres},
 	} {
 		r, err := tx.ExecContext(ctx, "DELETE FROM "+item.table)
 		if err != nil {

@@ -57,7 +57,7 @@ updated AS (
 		restricted = COALESCE(i.restricted, b.restricted), updated_at = CURRENT_TIMESTAMP
 	FROM incoming i
 	WHERE b.path = i.path AND b.filename = i.filename
-	RETURNING b.id, b.path, b.filename
+	RETURNING b.id, b.path, b.filename, b.genres_manual
 ),
 inserted AS (
 	INSERT INTO books (catalog_id, filename, path, format, size_bytes, title, search_title,
@@ -67,20 +67,21 @@ inserted AS (
 	FROM incoming i
 	WHERE NOT EXISTS (SELECT 1 FROM updated u WHERE u.path = i.path AND u.filename = i.filename)
 	ON CONFLICT (path, filename) DO NOTHING
-	RETURNING id, path, filename
+	RETURNING id, path, filename, genres_manual
 )
-SELECT id, path, filename, false FROM updated
+SELECT id, path, filename, false, genres_manual FROM updated
 UNION ALL
-SELECT id, path, filename, true FROM inserted`
+SELECT id, path, filename, true, genres_manual FROM inserted`
 
 type postgresImportBook struct {
-	id              int64
-	created         bool
-	authors, genres []string
-	series          string
+	id           int64
+	created      bool
+	manualGenres bool
+	authors      []string
+	series       string
 }
 
-func (s *DBStore) importPostgresBooks(ctx context.Context, tx *sql.Tx, cache *ingestCache, books []IngestBook, keys map[importBookKey]int) (BatchResult, error) {
+func (s *DBStore) importPostgresBooks(ctx context.Context, tx *sql.Tx, cache *ingestCache, books []IngestBook, keys map[importBookKey]int, genreIDs map[string]int64) (BatchResult, error) {
 	n := len(books)
 	catalogs, sizes := make([]int64, n), make([]int64, n)
 	paths, filenames, formats := make([]string, n), make([]string, n), make([]string, n)
@@ -114,7 +115,6 @@ func (s *DBStore) importPostgresBooks(ctx context.Context, tx *sql.Tx, cache *in
 			restrictions[i] = &flag
 		}
 		records[i].authors = collectImportNames(b.Authors, cache.authors)
-		records[i].genres = collectImportNames(b.Genres, cache.genres)
 		if name := truncateImportName(strings.TrimSpace(b.SeriesTitle)); name != "" {
 			records[i].series = name
 			cache.series[name] = 0
@@ -133,7 +133,6 @@ func (s *DBStore) importPostgresBooks(ctx context.Context, tx *sql.Tx, cache *in
 
 	for _, dictionary := range []struct{ table, name, search string }{
 		{"authors", "full_name", "search_full_name"},
-		{"genres", "code", ""},
 		{"series", "title", "search_title"},
 	} {
 		names := cache.dictionary(dictionary.table)
@@ -147,7 +146,15 @@ func (s *DBStore) importPostgresBooks(ctx context.Context, tx *sql.Tx, cache *in
 	for i, record := range records {
 		b := books[i]
 		authors.add(record, record.authors, cache.authors, b.Missing&meta.MissingAuthors == 0)
-		genres.add(record, record.genres, cache.genres, b.Missing&meta.MissingGenres == 0)
+		if !record.manualGenres && (record.created || b.Missing&meta.MissingGenres == 0) {
+			if !record.created {
+				genres.replace = append(genres.replace, record.id)
+			}
+			for _, id := range classifyGenres(b.Genres, genreIDs) {
+				genres.books = append(genres.books, record.id)
+				genres.targets = append(genres.targets, id)
+			}
+		}
 		if !record.created && b.Missing&meta.MissingSeries == 0 {
 			series.replace = append(series.replace, record.id)
 		}
@@ -186,7 +193,8 @@ func readMergedPostgresBooks(rows *sql.Rows, records []postgresImportBook, keys 
 		var key importBookKey
 		var id int64
 		var created bool
-		if err := rows.Scan(&id, &key.path, &key.filename, &created); err != nil {
+		var manualGenres int
+		if err := rows.Scan(&id, &key.path, &key.filename, &created, &manualGenres); err != nil {
 			return BatchResult{}, err
 		}
 		i, ok := keys[key]
@@ -194,6 +202,7 @@ func readMergedPostgresBooks(rows *sql.Rows, records []postgresImportBook, keys 
 			return BatchResult{}, fmt.Errorf("store: unexpected book returned by group import")
 		}
 		records[i].id, records[i].created = id, created
+		records[i].manualGenres = manualGenres != 0
 		if created {
 			res.Created++
 		} else {

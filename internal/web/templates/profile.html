@@ -163,6 +163,23 @@
       {{if .TelegramUsername}}<a class="btn" href="https://t.me/{{.TelegramUsername}}">{{T "telegram.open"}}</a>{{end}}
       <button type="submit" class="btn">{{T "telegram.unlink"}}</button>
     </form>
+    {{if .TelegramUsername}}
+    <form method="post" action="/settings/profile/telegram/notifications">
+      {{csrfField}}
+      <h3 class="section-title">{{T "profile.section_notify"}}</h3>
+      <label class="switch">
+        <input type="checkbox" name="direct_messages" value="1" {{if .NotifyTelegramDM}}checked{{end}}>
+        <span class="switch-slider" aria-hidden="true"></span>
+        <span class="switch-label">{{T "telegram.notify_dm"}}</span>
+      </label>
+      <label class="switch">
+        <input type="checkbox" name="new_books" value="1" {{if .NotifyTelegramNewBooks}}checked{{end}}>
+        <span class="switch-slider" aria-hidden="true"></span>
+        <span class="switch-label">{{T "telegram.notify_books"}}</span>
+      </label>
+      <div class="form-actions"><button class="btn" type="submit">{{T "profile.save"}}</button></div>
+    </form>
+    {{end}}
     {{else if .TelegramUsername}}
     <p class="muted small">{{T "telegram.profile_hint"}}</p>
     <form class="form-actions" method="post" action="/settings/profile/telegram/link">

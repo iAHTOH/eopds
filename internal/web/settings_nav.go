@@ -28,7 +28,7 @@ func rank(role string, isRoot bool) int {
 // settingsNav возвращает сгруппированное меню «Настроек» с учётом роли.
 // Роль определяет, какие группы/пункты доступны:
 //   - reader     — раздел недоступен (пусто);
-//   - moderator  — Пользователи, Заявки;
+//   - moderator  — Пользователи, Заявки, Жанры;
 //   - admin      — всё, включая библиотеку, систему и обновления (в конце).
 func settingsNav(u *store.User) []NavGroup {
 	if u == nil {
@@ -53,11 +53,16 @@ func settingsNav(u *store.User) []NavGroup {
 		groups = append(groups, NavGroup{Title: "settings.group_users", Items: users})
 	}
 
-	// Библиотека (только админ): сканирование с каталогами и опасной зоной.
+	// Сканирование доступно админам, справочник жанров — и модераторам.
+	var library []NavItem
 	if r >= 3 {
+		library = append(library, NavItem{Sec: "scan", Label: "settings.nav_scan"})
+	}
+	if r >= 2 {
+		library = append(library, NavItem{Sec: "genres", Label: "cat.genres"})
 		groups = append(groups, NavGroup{
 			Title: "settings.group_library",
-			Items: []NavItem{{Sec: "scan", Label: "settings.nav_scan"}},
+			Items: library,
 		})
 	}
 

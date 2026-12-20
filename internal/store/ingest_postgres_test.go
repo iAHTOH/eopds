@@ -24,8 +24,13 @@ func newPostgresImportTestStore(t testing.TB) *DBStore {
 	t.Cleanup(func() { _ = db.Close() })
 	db.SetMaxOpenConns(1)
 	for _, table := range []string{"catalogs", "books", "authors", "genres", "series",
-		"book_authors", "book_genres", "book_series", "book_ratings", "users", "settings"} {
+		"book_authors", "book_genres", "book_series", "book_ratings", "users", "settings", "genre_aliases"} {
 		if _, err := db.ExecContext(t.Context(), "CREATE TEMP TABLE "+table+" (LIKE public."+table+" INCLUDING ALL)"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, table := range []string{"genres", "genre_aliases"} {
+		if _, err := db.ExecContext(t.Context(), "INSERT INTO pg_temp."+table+" SELECT * FROM public."+table); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -94,7 +99,7 @@ func TestPostgresGroupImport(t *testing.T) {
 	first.LibRate = 0
 	first.Missing = meta.MissingAuthors | meta.MissingLibraryRating
 	first.Authors = nil
-	first.Genres = []string{"new"}
+	first.Genres = []string{"humor", "SF_CYBER_PUNK", "sf_cyberpunk", "unclassified input"}
 	first.SeriesTitle, first.SeriesIndex = "Another series", 4
 	if res, err := st.ImportBooks(ctx, []IngestBook{first, book("three.fb2")}); err != nil || res.Created != 1 || res.Updated != 1 || res.Errors != 0 {
 		t.Fatalf("mixed import = %+v, %v", res, err)
@@ -102,7 +107,7 @@ func TestPostgresGroupImport(t *testing.T) {
 	saved, err := st.GetBook(ctx, id)
 	if err != nil || saved.Annotation != "From FB2" || !saved.Restricted ||
 		len(saved.Authors) != 1 || saved.Authors[0].Name != "Author" ||
-		len(saved.Genres) != 1 || saved.Genres[0].Code != "new" ||
+		len(saved.Genres) != 2 || saved.Genres[0].Code != "humor" || saved.Genres[1].Code != "sf_cyberpunk" ||
 		len(saved.Series) != 1 || saved.Series[0].Title != "Another series" {
 		t.Fatalf("updated book = %+v, %v", saved, err)
 	}

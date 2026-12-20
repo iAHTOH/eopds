@@ -32,6 +32,11 @@ archives:
   - id: eopds
     formats: [tar.gz]
     name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - LICENSE
+      - NOTICE
+      - README*.md
+      - docs/third-party/fb2fix.LICENSE
 
 checksum:
   name_template: "checksums.txt"
@@ -71,6 +76,10 @@ release:
 dockers_v2:
   - id: eopds
     dockerfile: Dockerfile.release
+    extra_files:
+      - LICENSE
+      - NOTICE
+      - docs/third-party/fb2fix.LICENSE
     images:
       - "ghcr.io/iahtoh/eopds"
     tags:
@@ -85,4 +94,4 @@ dockers_v2:
       "org.opencontainers.image.version": "{{ .Version }}"
       "org.opencontainers.image.revision": "{{ .FullCommit }}"
       "org.opencontainers.image.source": "https://github.com/iAHTOH/eopds"
-      "org.opencontainers.image.licenses": "MIT"
+      "org.opencontainers.image.licenses": "GPL-3.0-or-later AND Apache-2.0"

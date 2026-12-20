@@ -13,6 +13,44 @@ type nopLogger struct{}
 func (nopLogger) Infof(string, string, ...any)  {}
 func (nopLogger) Debugf(string, string, ...any) {}
 
+func TestUpgradeGenreCatalogue(t *testing.T) {
+	db, err := sql.Open("sqlite", "file::memory:?_pragma=foreign_keys(1)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	ctx := t.Context()
+	migrations, err := loadMigrations(DialectSQLite)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := applyMigrations(ctx, db, DialectSQLite, migrations[:7], nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO catalogs (id, name, path) VALUES (1, 'root', '.');
+		INSERT INTO books (id, catalog_id, filename, path) VALUES (1, 1, 'a', '.'), (2, 1, 'b', '.'), (3, 1, 'c', '.');
+		INSERT INTO genres (id, code) VALUES (1, 'sf_cyberpunk'), (2, ' SF_CYBER_PUNK '), (3, 'unknown code'), (4, 'ЮМОР');
+		INSERT INTO book_genres (book_id, genre_id) VALUES (1, 1), (1, 2), (1, 4), (2, 3);`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Apply(ctx, db, DialectSQLite, nil); err != nil {
+		t.Fatal(err)
+	}
+	for query, want := range map[string]int{
+		`SELECT count(*) FROM book_genres WHERE book_id = 1`:                                                                        2,
+		`SELECT count(*) FROM book_genres WHERE book_id = 1 AND genre_id = 1`:                                                       1,
+		`SELECT count(*) FROM genre_aliases WHERE code = 'sf_cyber_punk' AND genre_id = 1`:                                          1,
+		`SELECT count(*) FROM book_genres bg JOIN genres g ON g.id = bg.genre_id WHERE g.code = 'unknown' AND bg.book_id IN (2, 3)`: 2,
+		`SELECT count(*) FROM legacy_book_genres WHERE book_id = 2 AND code = 'unknown code'`:                                       1,
+	} {
+		var got int
+		if err := db.QueryRowContext(ctx, query).Scan(&got); err != nil || got != want {
+			t.Fatalf("%s returned %d, want %d: %v", query, got, want, err)
+		}
+	}
+}
+
 // TestApplySQLite проверяет, что baseline-миграции создают схему на SQLite,
 // повторный Apply идемпотентен, а ключевые таблицы существуют.
 func TestApplySQLite(t *testing.T) {
@@ -58,7 +96,7 @@ func TestApplySQLite(t *testing.T) {
 		// Миграция 2: брендирование сайта.
 		"branding",
 		// Миграция 7: привязки Telegram.
-		"telegram_accounts",
+		"telegram_accounts", "genre_groups", "genre_aliases", "legacy_book_genres",
 	} {
 		ok, err := tableExists(ctx, db, DialectSQLite, tbl)
 		if err != nil {
@@ -74,8 +112,8 @@ func TestApplySQLite(t *testing.T) {
 	if err != nil {
 		t.Fatalf("current version: %v", err)
 	}
-	if v != 7 {
-		t.Errorf("schema_version = %d, want 7", v)
+	if v != 9 {
+		t.Errorf("schema_version = %d, want 9", v)
 	}
 
 	// Колонка подтверждения адреса появилась в миграции 9.

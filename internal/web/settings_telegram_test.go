@@ -70,8 +70,8 @@ func TestTelegramAdminSettings(t *testing.T) {
 		}
 	}
 
-	if !strings.Contains(get(), `action="/settings/telegram"`) {
-		t.Fatal("admin settings form missing")
+	if body := get(); !strings.Contains(body, `action="/settings/telegram"`) || !strings.Contains(body, "/newbot") || !strings.Contains(body, "deleteWebhook") {
+		t.Fatal("admin settings form or setup guide missing")
 	}
 	form := url.Values{"token": {firstToken}}
 	if w := doWithCookies(t, srv, http.MethodPost, action, form, nil, session); w.Code != http.StatusForbidden {

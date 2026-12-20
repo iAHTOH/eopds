@@ -269,10 +269,41 @@ func (s *Server) handleOPDSSeries(w http.ResponseWriter, r *http.Request) {
 
 // handleOPDSGenres — navigation feed жанров.
 func (s *Server) handleOPDSGenres(w http.ResponseWriter, r *http.Request) {
-	s.opdsEntities(w, r, "genres")
+	st := s.getStore()
+	if st == nil {
+		http.NotFound(w, r)
+		return
+	}
+	groups, err := st.GenreCatalogue(r.Context(), false)
+	if err != nil {
+		s.log.Error("opds: genres", "err", err)
+		http.Error(w, "catalog unavailable", http.StatusInternalServerError)
+		return
+	}
+	const base = "/opds/genres"
+	selected := r.URL.Query().Get("group")
+	feed := opds.Feed{
+		ID: "urn:eopds:genres", Title: "Жанры", Updated: nowRFC(), Kind: "navigation", Start: "/opds",
+		Self: opds.Link{Rel: opds.RelSelf, Href: base, Type: opds.TypeNavigation},
+	}
+	for _, group := range groups {
+		href := base + "?group=" + url.QueryEscape(group.Code)
+		if selected == "" {
+			feed.Entries = append(feed.Entries, navEntry(group.Name("ru"), href, ""))
+		} else if selected == group.Code {
+			feed.ID += ":" + group.Code
+			feed.Title, feed.Self.Href = group.Name("ru"), href
+			for _, g := range group.Genres {
+				label := fmt.Sprintf("%s (%d)", g.Name("ru"), g.Count)
+				feed.Entries = append(feed.Entries, navEntry(label, fmt.Sprintf("/opds/books?genre=%d", g.ID), ""))
+			}
+			break
+		}
+	}
+	s.writeOPDS(w, r, feed)
 }
 
-// opdsEntities — общий обработчик навигационных списков авторов/серий/жанров.
+// opdsEntities — общий обработчик навигационных списков авторов и серий.
 func (s *Server) opdsEntities(w http.ResponseWriter, r *http.Request, kind string) {
 	st := s.getStore()
 	if st == nil {
@@ -294,15 +325,12 @@ func (s *Server) opdsEntities(w http.ResponseWriter, r *http.Request, kind strin
 	case "series":
 		items, total, err = st.ListSeries(r.Context(), prefix, page, opdsPageSize)
 		filterParam = "series"
-	case "genres":
-		items, total, err = st.ListGenres(r.Context(), page, opdsPageSize)
-		filterParam = "genre"
 	}
 	if err != nil {
 		s.log.Error("opds: entities", "kind", kind, "err", err)
 	}
 
-	title := map[string]string{"authors": "Авторы", "series": "Серии", "genres": "Жанры"}[kind]
+	title := map[string]string{"authors": "Авторы", "series": "Серии"}[kind]
 	selfHref := "/opds/" + kind
 	feed := opds.Feed{
 		ID:      "urn:eopds:" + kind,

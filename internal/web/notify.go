@@ -1,6 +1,6 @@
 package web
 
-// Фоновые уведомления по e-mail: личные сообщения и новые поступления.
+// Фоновые уведомления: личные сообщения и новые поступления.
 //
 // Работают из цикла обслуживания (maintenanceLoop, раз в maintInterval):
 //   - ЛС: очередь dm_notifications заполняется при отправке сообщения
@@ -35,7 +35,7 @@ const (
 	newBooksShown = 10
 )
 
-// subscriptionsRun выполняет фоновую рассылку: письма о ЛС и сводку новинок.
+// subscriptionsRun доставляет уведомления по почте и в Telegram.
 // Возвращает число отправленных уведомлений (для тестов и лога).
 func (s *Server) subscriptionsRun(ctx context.Context, st store.Store) int {
 	if st == nil {
@@ -43,6 +43,7 @@ func (s *Server) subscriptionsRun(ctx context.Context, st store.Store) int {
 	}
 	n := s.sendDMNotifications(ctx, st)
 	n += s.sendNewBooksDigest(ctx, st)
+	n += s.sendTelegramNotifications(ctx, st)
 	return n
 }
 

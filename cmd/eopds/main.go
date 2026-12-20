@@ -116,10 +116,6 @@ func serve() error {
 			log.Warn("настройки журнала", "err", err)
 		}
 		log.Info("БД подключена", "type", cfg.DBType, "version", version.String())
-		// Фоновое обслуживание БД (уборка просроченных токенов почты и т.п.).
-		// Контекст живёт до конца serve (см. defer ниже).
-		stopMaintenance := srv.StartMaintenance(ctxUpdate)
-		defer stopMaintenance()
 		// Применяем config.json (root-администратор, каталоги сканирования).
 		if err := srv.ApplyConfigOnStart(ctx); err != nil {
 			log.Warn("применение конфигурации", "err", err)
@@ -137,6 +133,9 @@ func serve() error {
 	}
 	stopTelegram := srv.StartTelegram(ctxUpdate)
 	defer stopTelegram()
+	// При установке через веб-интерфейс БД появится уже после старта сервера.
+	stopMaintenance := srv.StartMaintenance(ctxUpdate)
+	defer stopMaintenance()
 
 	httpSrv := &http.Server{
 		Addr:              cfg.Addr,

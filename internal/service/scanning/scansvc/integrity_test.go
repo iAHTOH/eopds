@@ -195,6 +195,40 @@ func TestInvalidINPXRecordIsReported(t *testing.T) {
 	}
 }
 
+func TestScanClassifiesGenresFromFB2AndINPX(t *testing.T) {
+	ctx := t.Context()
+	root, indexRoot := t.TempDir(), t.TempDir()
+	st := newScanStore(t)
+	fb2 := strings.Replace(reviewFB2("FB2 genres"), "<book-title>",
+		"<genre>SF_CYBER_PUNK</genre><genre>sf_cyberpunk</genre><genre>humor</genre><book-title>", 1)
+	reviewFile(t, filepath.Join(root, "multiple.fb2"), fb2)
+	reviewFile(t, filepath.Join(root, "empty.fb2"), strings.Replace(reviewFB2("Without a genre"),
+		"<book-title>", "<genre>not a genre code</genre><book-title>", 1))
+	if result := reviewRun(t, st, Options{Roots: []string{root}, Workers: 1, Exts: []string{".fb2"}}); result.BooksCreated != 2 {
+		t.Fatalf("FB2 import: %+v", result)
+	}
+	line := strings.Join([]string{"Author:", "humor:sf_cyber_punk:", "INPX genres", "", "0", "record", "20", "record", "0", "fb2", "2020-01-01", "ru", "0", ""}, "\x04")
+	reviewArchive(t, filepath.Join(indexRoot, "index.inpx"), map[string]string{"books.inp": line + "\n"})
+	if result := reviewRun(t, st, Options{Roots: []string{indexRoot}, Workers: 1, UseINPX: true}); result.BooksCreated != 1 {
+		t.Fatalf("INPX import: %+v", result)
+	}
+	for title, want := range map[string]string{
+		"FB2 genres": "humor,sf_cyberpunk", "INPX genres": "humor,sf_cyberpunk", "Without a genre": store.UnknownGenreCode,
+	} {
+		page, err := st.SearchBooks(ctx, title, 1, 10)
+		if err != nil || len(page.Items) != 1 {
+			t.Fatalf("find %q: %+v %v", title, page, err)
+		}
+		var codes []string
+		for _, genre := range page.Items[0].Genres {
+			codes = append(codes, genre.Code)
+		}
+		if got := strings.Join(codes, ","); got != want {
+			t.Fatalf("%s genres = %s, want %s", title, got, want)
+		}
+	}
+}
+
 func TestSourceErrorsReportPath(t *testing.T) {
 	root := t.TempDir()
 	st := newScanStore(t)

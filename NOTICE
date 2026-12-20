@@ -4,3 +4,7 @@ Licensed under the GNU General Public License v3.0 or later (see LICENSE).
 
 Вдохновлено идеями OPDS-каталогов.
 Inspired by the ideas of OPDS catalogs.
+
+The FictionBook genre catalogue in migration 0008 adapts genrestransfer.xml
+from Gremlin2/Fb2Fix, revision 17f5425a9b94ec13414efe9ea2e57ff27f16476f.
+It is distributed under Apache License 2.0 (docs/third-party/fb2fix.LICENSE).

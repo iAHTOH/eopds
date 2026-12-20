@@ -55,10 +55,23 @@ func (s *DBStore) ClaimTelegramLink(ctx context.Context, telegramID int64, hash 
 	return err
 }
 
-// UnlinkTelegram удаляет привязку и все неиспользованные ссылки пользователя.
+// UnlinkTelegram removes the link, its pending token and notification opt-ins.
 func (s *DBStore) UnlinkTelegram(ctx context.Context, userID int64) error {
-	_, err := s.db.ExecContext(ctx, "DELETE FROM telegram_accounts WHERE user_id = "+s.ph(1), userID)
-	return err
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, query := range []string{
+		"DELETE FROM telegram_accounts WHERE user_id = ",
+		"DELETE FROM user_subscriptions WHERE kind IN ('telegram_dm', 'telegram_new_books') AND user_id = ",
+		"DELETE FROM dm_notifications WHERE channel = 'telegram' AND sent_at IS NULL AND user_id = ",
+	} {
+		if _, err := tx.ExecContext(ctx, query+s.ph(1), userID); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // TelegramUser перечитывает текущие права привязанного пользователя.

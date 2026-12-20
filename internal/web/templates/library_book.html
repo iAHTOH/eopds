@@ -11,7 +11,11 @@
       <div class="book-detail-meta">
         {{if .Book.Authors}}<p><b>{{T "lib.field_authors"}}:</b> {{range $i, $a := .Book.Authors}}{{if $i}}, {{end}}<a href="/library/books?author={{$a.ID}}">{{$a.Name}}</a>{{end}}</p>{{end}}
         {{if .Book.Translator}}<p><b>{{T "lib.field_translator"}}:</b> {{.Book.Translator}}</p>{{end}}
-        {{if .Book.Genres}}<p><b>{{T "lib.field_genres"}}:</b> {{range $i, $g := .Book.Genres}}{{if $i}}, {{end}}<a href="/library/books?genre={{$g.ID}}">{{$g.Code}}</a>{{end}}</p>{{end}}
+        {{if or .Book.Genres .CanEditGenres}}
+        <p><b>{{T "lib.field_genres"}}:</b> {{range $i, $g := .Book.Genres}}{{if $i}}, {{end}}<a href="/library/books?genre={{$g.ID}}">{{$g.Name $.Lang}}</a>{{end}}
+          {{if .CanEditGenres}}<a class="btn btn-sm" href="/library/book/{{.Book.ID}}?edit_genres=1#genres" aria-label="{{T "genres.edit_book"}}" title="{{T "genres.edit_book"}}">✎</a>{{end}}
+        </p>
+        {{end}}
         {{if .Book.Series}}<p><b>{{T "lib.field_series"}}:</b> {{range $i, $s := .Book.Series}}{{if $i}}, {{end}}<a href="/library/books?series={{$s.ID}}">{{$s.Title}}</a>{{if $s.Seq}} #{{$s.Seq}}{{end}}{{end}}</p>{{end}}
         {{if .Book.DocDate}}<p><b>{{T "lib.field_date"}}:</b> {{.Book.DocDate}}</p>{{end}}
         {{if .Book.Lang}}<p><b>{{T "lib.field_lang"}}:</b> {{.Book.Lang}}</p>{{end}}
@@ -52,6 +56,29 @@
   {{end}}
 
   <p class="book-downloads"><b>{{T "lib.downloads_count"}}:</b> {{.DownloadCount}}</p>
+
+  {{if .GenreGroups}}
+  <section class="form-section" id="genres">
+    <h2 class="section-title">{{T "genres.edit_book"}}</h2>
+    <form method="post" action="/library/book/{{.Book.ID}}/genres">
+      {{csrfField}}
+      <label class="row"><span>{{T "genres.select"}}</span>
+        <select name="genre" multiple size="8">
+        {{range .GenreGroups}}{{if ne .Code "unknown"}}
+          <optgroup label="{{.Name $.Lang}}">
+          {{range .Genres}}<option value="{{.ID}}" {{if index $.SelectedGenres .ID}}selected{{end}}>{{.Name $.Lang}}</option>{{end}}
+          </optgroup>
+        {{end}}{{end}}
+        </select>
+      </label>
+      <p class="muted small">{{T "genres.manual_hint"}}</p>
+      <div class="form-actions">
+        <button class="btn btn-accent" type="submit">{{T "settings.save"}}</button>
+        <a class="btn" href="/library/book/{{.Book.ID}}">{{T "genres.cancel"}}</a>
+      </div>
+    </form>
+  </section>
+  {{end}}
 
   {{template "book_rating" .}}
 </div>

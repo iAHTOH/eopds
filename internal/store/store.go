@@ -240,12 +240,17 @@ type Store interface {
 	DMAddNotification(ctx context.Context, userID, convID int64, delay time.Duration) error
 	// DMDueNotifications — очередь писем ЛС, готовых к отправке.
 	DMDueNotifications(ctx context.Context, limit int) ([]DMDueNotification, error)
+	DMDueTelegramNotifications(ctx context.Context, limit int) ([]DMDueNotification, error)
+	DMAddTelegramNotification(ctx context.Context, userID, convID int64, delay time.Duration) error
 	// DMMarkNotificationSent — закрыть запись очереди (errorText — итог).
 	DMMarkNotificationSent(ctx context.Context, id int64, errorText string) error
 
 	// Подписки на уведомления.
 	// SetSubscription — включить/выключить подписку (kind: new_books).
 	SetSubscription(ctx context.Context, userID int64, kind string, on bool) error
+	SetTelegramSubscriptions(ctx context.Context, userID int64, dm, newBooks bool) error
+	TelegramDigestRecipients(ctx context.Context, cutoff int64) ([]TelegramDigestRecipient, error)
+	MarkTelegramDigest(ctx context.Context, recipient TelegramDigestRecipient, nowMS int64) error
 	// GetSubscriptions — включённые подписки пользователя.
 	GetSubscriptions(ctx context.Context, userID int64) (map[string]bool, error)
 	// SubscriptionRecipients — получатели сводки по подписке kind.
@@ -293,7 +298,10 @@ type Store interface {
 	// ListAuthors/ListSeries/ListGenres — постраничные списки сущностей.
 	ListAuthors(ctx context.Context, prefix string, page, size int) ([]NamedItem, int64, error)
 	ListSeries(ctx context.Context, prefix string, page, size int) ([]NamedItem, int64, error)
-	ListGenres(ctx context.Context, page, size int) ([]NamedItem, int64, error)
+	GenreCatalogue(ctx context.Context, includeEmpty bool) ([]GenreGroup, error)
+	SaveGenre(ctx context.Context, genre Genre) error
+	AddGenreAlias(ctx context.Context, code string, id int64) error
+	SetBookGenres(ctx context.Context, bookID int64, ids []int64) error
 	// EntityName — название автора/серии/жанра по id (kind: author|series|genre).
 	EntityName(ctx context.Context, kind string, id int64) (string, error)
 	RandomBook(ctx context.Context) (LibraryBook, error)
@@ -404,8 +412,8 @@ type DBStore struct {
 	cacheMu  sync.RWMutex
 	catalogs map[string]int64 // path -> id
 	authors  map[string]int64 // full_name -> id
-	genres   map[string]int64 // code -> id
 	series   map[string]int64 // title -> id
+	genreMu  sync.RWMutex     // serializes dictionary and manual edits with import
 
 	randomBookMu     sync.Mutex
 	randomBookIDs    []int64
@@ -417,7 +425,6 @@ func (s *DBStore) initIngestCaches() {
 	s.cacheMu.Lock()
 	s.catalogs = make(map[string]int64)
 	s.authors = make(map[string]int64)
-	s.genres = make(map[string]int64)
 	s.series = make(map[string]int64)
 	s.cacheMu.Unlock()
 }
@@ -427,7 +434,7 @@ func (s *DBStore) ResetIngestCaches() {
 	s.initIngestCaches()
 }
 
-// PreloadIngestCaches заранее читает справочники (authors, genres, series)
+// PreloadIngestCaches заранее читает справочники (authors, series)
 // и каталоги в кэш импорта. Один запрос на справочник вместо десятков
 // тысяч SELECT-ов по ходу скана: авторов ~15k, и без предзагрузки каждый
 // первый встреченный автор стоил round-trip в БД.
@@ -438,7 +445,6 @@ func (s *DBStore) PreloadIngestCaches(ctx context.Context) error {
 	type ent struct{ q, kind string }
 	for _, e := range []ent{
 		{"SELECT full_name, id FROM authors", "authors"},
-		{"SELECT code, id FROM genres", "genres"},
 		{"SELECT title, id FROM series", "series"},
 		{"SELECT path, id FROM catalogs", "catalogs"},
 	} {
@@ -466,8 +472,6 @@ func (s *DBStore) PreloadIngestCaches(ctx context.Context) error {
 		switch e.kind {
 		case "authors":
 			s.authors = dict
-		case "genres":
-			s.genres = dict
 		case "series":
 			s.series = dict
 		default:

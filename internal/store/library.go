@@ -17,8 +17,12 @@ type AuthorRef struct {
 
 // GenreRef — ссылка на жанр (для ссылок в UI).
 type GenreRef struct {
-	ID   int64
-	Code string
+	ID                     int64
+	Code, TitleRU, TitleEN string
+}
+
+func (g GenreRef) Name(lang string) string {
+	return localizedGenreName(lang, g.TitleRU, g.TitleEN, g.Code)
 }
 
 // SeriesRef — ссылка на серию и номер книги в ней.
@@ -204,11 +208,9 @@ func (s *DBStore) fillBookRelations(ctx context.Context, items []LibraryBook) er
 		return err
 	}
 	// Жанры.
-	gq := "SELECT bg.book_id, g.id, g.code FROM book_genres bg JOIN genres g ON g.id=bg.genre_id " +
+	gq := "SELECT bg.book_id, g.id, g.code, g.subsection, g.title_en FROM book_genres bg JOIN genres g ON g.id=bg.genre_id " +
 		"WHERE bg.book_id IN (" + placeholders + ") ORDER BY g.code"
-	if err := s.collectRefs(ctx, gq, ids, idx, items, func(i int, id int64, v string) {
-		items[i].Genres = append(items[i].Genres, GenreRef{ID: id, Code: v})
-	}); err != nil {
+	if err := s.fillBookGenres(ctx, gq, ids, idx, items); err != nil {
 		return err
 	}
 	// Серии (+номер книги в серии).
@@ -233,7 +235,7 @@ func (s *DBStore) fillBookRelations(ctx context.Context, items []LibraryBook) er
 }
 
 // collectRefs выполняет запрос (book_id, ref_id, value) и раскладывает ссылки
-// по книгам через add. Используется для авторов и жанров.
+// по книгам через add.
 func (s *DBStore) collectRefs(ctx context.Context, q string, ids []any, idx map[int64]int,
 	items []LibraryBook, add func(int, int64, string)) error {
 	rows, err := s.db.QueryContext(ctx, q, ids...)
@@ -249,6 +251,25 @@ func (s *DBStore) collectRefs(ctx context.Context, q string, ids []any, idx map[
 		}
 		if i, ok := idx[bookID]; ok {
 			add(i, refID, v)
+		}
+	}
+	return rows.Err()
+}
+
+func (s *DBStore) fillBookGenres(ctx context.Context, q string, ids []any, index map[int64]int, items []LibraryBook) error {
+	rows, err := s.db.QueryContext(ctx, q, ids...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var bookID int64
+		var g GenreRef
+		if err := rows.Scan(&bookID, &g.ID, &g.Code, &g.TitleRU, &g.TitleEN); err != nil {
+			return err
+		}
+		if i, ok := index[bookID]; ok {
+			items[i].Genres = append(items[i].Genres, g)
 		}
 	}
 	return rows.Err()
@@ -408,11 +429,6 @@ func (s *DBStore) listNamed(ctx context.Context, table, sortCol, labelCol, joinT
 	return out, total, rows.Err()
 }
 
-// ListGenres возвращает жанры постранично с числом книг.
-func (s *DBStore) ListGenres(ctx context.Context, page, size int) ([]NamedItem, int64, error) {
-	return s.listNamed(ctx, "genres", "code", "code", "book_genres", "genre_id", "", false, page, size)
-}
-
 // GetBook возвращает одну книгу со связями по id (ErrNotFound, если нет).
 func (s *DBStore) GetBook(ctx context.Context, id int64) (LibraryBook, error) {
 	var b LibraryBook
@@ -455,7 +471,7 @@ func (s *DBStore) EntityName(ctx context.Context, kind string, id int64) (string
 	case "series":
 		table, col = "series", "title"
 	case "genre":
-		table, col = "genres", "code"
+		table, col = "genres", "subsection"
 	default:
 		return "", nil
 	}

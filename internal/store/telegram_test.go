@@ -12,12 +12,47 @@ func TestTelegramLinkExpiresAndCannotBeReassigned(t *testing.T) {
 
 func TestPostgresTelegramLink(t *testing.T) {
 	st := newPostgresImportTestStore(t)
+	for _, table := range []string{"user_subscriptions", "dm_notifications", "dm_conversations", "dm_participants", "dm_messages"} {
+		if _, err := st.db.ExecContext(t.Context(), "CREATE TEMP TABLE "+table+" (LIKE public."+table+" INCLUDING ALL)"); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if _, err := st.db.ExecContext(t.Context(), `CREATE TEMP TABLE telegram_accounts
 		(LIKE public.telegram_accounts INCLUDING ALL,
 		FOREIGN KEY (user_id) REFERENCES pg_temp.users(id) ON DELETE CASCADE)`); err != nil {
 		t.Fatal(err)
 	}
 	checkTelegramLinkOwnership(t, st)
+	ctx := t.Context()
+	user, err := st.TelegramUser(ctx, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sender, err := st.GetUserByUsername(ctx, "tg-second")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetTelegramSubscriptions(ctx, user.ID, true, true); err != nil {
+		t.Fatal(err)
+	}
+	conv, err := st.DMOpenWith(ctx, sender.ID, user.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DMSend(ctx, conv, sender.ID, "notification test"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.DMAddTelegramNotification(ctx, user.ID, conv, -time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	items, err := st.DMDueTelegramNotifications(ctx, 10)
+	if err != nil || len(items) != 1 || items[0].TelegramID != 10 {
+		t.Fatalf("Telegram queue: %v, %v", items, err)
+	}
+	digests, err := st.TelegramDigestRecipients(ctx, NowMS())
+	if err != nil || len(digests) != 1 || digests[0].TelegramID != 10 {
+		t.Fatalf("Telegram digest recipients: %v, %v", digests, err)
+	}
 }
 
 func checkTelegramLinkOwnership(t *testing.T, st Store) {

@@ -14,7 +14,8 @@
 | --- | --- |
 | `/opds` | Главная страница каталога |
 | `/opds/new`, `/opds/books` | Новинки и книги. В `/opds/books` действуют фильтры `author`, `series`, `genre` |
-| `/opds/authors`, `/opds/series`, `/opds/genres` | Указатели |
+| `/opds/authors`, `/opds/series` | Указатели |
+| `/opds/genres`, `/opds/genres?group=sf` | Разделы справочника и жанры выбранного раздела |
 | `/opds/search?q=…` | Поиск по названию. Также принимается `searchTerms` |
 | `/opds/search.xml` | Описание поиска OpenSearch |
 

@@ -57,12 +57,14 @@ type Server struct {
 	pages map[string]*template.Template
 	i18n  *i18n.Bundle
 
-	newTelegramClient  func(string) telegramAPI
-	telegramConfigured bool   // защищено mu
-	telegramUsername   string // защищено mu
-	telegramMu         sync.Mutex
-	telegramCtx        context.Context // защищено telegramMu
-	stopTelegram       func()          // защищено telegramMu
+	newTelegramClient   func(string) telegramAPI
+	telegramConfigured  bool            // защищено mu
+	telegramUsername    string          // защищено mu
+	telegramDelivery    telegramAPI     // защищено mu
+	telegramDeliveryCtx context.Context // защищено mu
+	telegramMu          sync.Mutex
+	telegramCtx         context.Context // защищено telegramMu
+	stopTelegram        func()          // защищено telegramMu
 
 	scan  *scanState  // состояние единственного фонового сканирования
 	clear *clearState // состояние фоновой очистки библиотеки
@@ -264,6 +266,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /settings/mail/test", s.requireAuth(s.requireRole("admin", s.handleTestMail)))
 	mux.HandleFunc("POST /settings/mail/clear", s.requireAuth(s.requireRole("admin", s.handleClearMailLog)))
 	mux.HandleFunc("POST /settings/telegram", s.requireTelegramAuth(s.requireRole("admin", s.handleSaveTelegram)))
+	mux.HandleFunc("POST /settings/genres", s.requireAuth(s.requireMinRole("moderator", s.handleSaveGenre)))
+	mux.HandleFunc("POST /library/book/{id}/genres", s.requireAuth(s.requireMinRole("moderator", s.handleSaveBookGenres)))
 	// Брендирование сайта (Настройки → Общие): только admin.
 	mux.HandleFunc("POST /settings/general", s.requireAuth(s.requireRole("admin", s.handleBrandingAbout)))
 	mux.HandleFunc("POST /settings/log", s.requireAuth(s.requireRole("admin", s.handleSaveLogSettings)))
@@ -293,6 +297,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /settings/profile/logout-others", s.requireAuth(s.handleLogoutOthers))
 	mux.HandleFunc("POST /settings/profile/telegram/link", s.requireTelegramAuth(s.handleTelegramLink))
 	mux.HandleFunc("POST /settings/profile/telegram/unlink", s.requireTelegramAuth(s.handleTelegramUnlink))
+	mux.HandleFunc("POST /settings/profile/telegram/notifications", s.requireTelegramAuth(s.handleTelegramNotifications))
 	mux.HandleFunc("POST /settings/profile/verify", s.requireAuth(s.handleResendVerification))
 	// Подтверждение адреса 6-значным кодом из письма (вводится в профиле).
 	mux.HandleFunc("POST /settings/profile/verify/code", s.requireAuth(s.handleVerifyCode))
@@ -629,6 +634,9 @@ func (s *Server) handleSection(nav string) http.HandlerFunc {
 				w.Header().Set("Cache-Control", "no-store")
 				data["TelegramNotice"] = takeFlash(w, r, "telegram", "ok")
 				data["TelegramError"] = takeFlash(w, r, "telegram", "err")
+			case "genres":
+				data["GenreNotice"] = takeFlash(w, r, "genres", "ok")
+				data["GenreError"] = takeFlash(w, r, "genres", "err")
 			}
 		}
 		s.render(w, r, nav, data)

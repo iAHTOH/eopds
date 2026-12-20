@@ -6,6 +6,8 @@
     {{template "settings_users" .}}
     {{else if eq .Sec "scan"}}
     {{template "settings_scan" .}}
+    {{else if eq .Sec "genres"}}
+    {{template "settings_genres" .}}
     {{else if eq .Sec "mail"}}
     {{template "settings_mail" .}}
     {{else if eq .Sec "telegram"}}
@@ -887,6 +889,23 @@
   </form>
 </section>
 {{end}}
+
+<section class="form-section" aria-labelledby="telegram-setup">
+  <h2 class="section-title" id="telegram-setup">{{T "telegram.admin.setup_title"}}</h2>
+  <ol>
+    <li>{{T "telegram.admin.setup_botfather"}} <a href="https://t.me/BotFather">@BotFather</a> {{T "telegram.admin.setup_command"}} <code>/newbot</code>. {{T "telegram.admin.setup_name"}}</li>
+    <li>{{T "telegram.admin.setup_save"}}</li>
+    <li>{{T "telegram.admin.setup_test"}}</li>
+  </ol>
+  <p>{{T "telegram.admin.setup_users"}}</p>
+  <h3 class="section-title">{{T "telegram.admin.setup_troubleshoot"}}</h3>
+  <ul>
+    <li>{{T "telegram.admin.setup_token"}}</li>
+    <li>{{T "telegram.admin.setup_network"}} <code>api.telegram.org:443</code>.</li>
+    <li>{{T "telegram.admin.setup_polling"}} <a href="https://core.telegram.org/bots/api#deletewebhook"><code>deleteWebhook</code></a>.</li>
+    <li>{{T "telegram.admin.setup_env"}} <code>EOPDS_TELEGRAM_BOT_TOKEN</code>.</li>
+  </ul>
+</section>
 {{end}}
 
 {{define "settings_updates"}}

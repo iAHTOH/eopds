@@ -64,14 +64,20 @@ func (s *DBStore) ImportBook(ctx context.Context, b IngestBook) (IngestResult, e
 	} else if b.Missing&meta.MissingLibraryRating == 0 {
 		s.libraryUserIDOrZero(ctx)
 	}
+	s.genreMu.RLock()
+	defer s.genreMu.RUnlock()
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return IngestResult{}, fmt.Errorf("store: import tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	genreIDs, err := importGenreIDs(ctx, tx)
+	if err != nil {
+		return IngestResult{}, err
+	}
 
 	cache := newIngestCache()
-	created, err := s.importBookCore(ctx, tx, cache, b)
+	created, err := s.importBookCore(ctx, tx, cache, b, genreIDs)
 	if err != nil {
 		return IngestResult{}, err
 	}
@@ -151,11 +157,11 @@ func normalizeRelPath(p string) string {
 }
 
 // upsertBook вставляет книгу или обновляет существующую по (path, filename).
-func (s *DBStore) upsertBook(ctx context.Context, tx *sql.Tx, catalogID int64, b IngestBook, path, title, searchTitle string) (int64, bool, error) {
+func (s *DBStore) upsertBook(ctx context.Context, tx *sql.Tx, catalogID int64, b IngestBook, path, title, searchTitle string) (id int64, created, manualGenres bool, err error) {
 	// Проверяем существование.
 	var existingID int64
 	selQ := fmt.Sprintf("SELECT id FROM books WHERE path = %s AND filename = %s", s.ph(1), s.ph(2))
-	err := tx.QueryRowContext(ctx, selQ, path, b.Filename).Scan(&existingID)
+	err = tx.QueryRowContext(ctx, selQ, path, b.Filename).Scan(&existingID)
 	if errors.Is(err, sql.ErrNoRows) && b.LegacyFilename != "" {
 		err = tx.QueryRowContext(ctx, selQ, path, b.LegacyFilename).Scan(&existingID)
 	}
@@ -172,13 +178,14 @@ func (s *DBStore) upsertBook(ctx context.Context, tx *sql.Tx, catalogID int64, b
 		updQ := fmt.Sprintf(
 			"UPDATE books SET title = %s, search_title = %s, format = %s, size_bytes = %s, "+
 				"annotation = COALESCE(%s, annotation), docdate = %s, lang = %s, lang_code = %s, restricted = COALESCE(%s, restricted), "+
-				"updated_at = CURRENT_TIMESTAMP, filename = %s, catalog_id = %s WHERE id = %s",
+				"updated_at = CURRENT_TIMESTAMP, filename = %s, catalog_id = %s WHERE id = %s RETURNING genres_manual",
 			s.ph(1), s.ph(2), s.ph(3), s.ph(4), s.ph(5), s.ph(6), s.ph(7), s.ph(8), s.ph(9), s.ph(10), s.ph(11), s.ph(12))
-		if _, err := tx.ExecContext(ctx, updQ, title, searchTitle, b.Format, b.Size,
-			annotation, b.DocDate, b.Lang, langCodeOf(searchTitle), restricted, b.Filename, catalogID, existingID); err != nil {
-			return 0, false, fmt.Errorf("store: update book: %w", err)
+		var manual int
+		if err := tx.QueryRowContext(ctx, updQ, title, searchTitle, b.Format, b.Size,
+			annotation, b.DocDate, b.Lang, langCodeOf(searchTitle), restricted, b.Filename, catalogID, existingID).Scan(&manual); err != nil {
+			return 0, false, false, fmt.Errorf("store: update book: %w", err)
 		}
-		return existingID, false, nil
+		return existingID, false, manual != 0, nil
 	case errors.Is(err, sql.ErrNoRows):
 		insQ := fmt.Sprintf(
 			"INSERT INTO books (catalog_id, filename, path, format, size_bytes, title, search_title, "+
@@ -189,11 +196,11 @@ func (s *DBStore) upsertBook(ctx context.Context, tx *sql.Tx, catalogID int64, b
 		if err := tx.QueryRowContext(ctx, insQ, catalogID, b.Filename, path, b.Format, b.Size,
 			title, searchTitle, b.Annotation, b.DocDate, b.Lang, langCodeOf(searchTitle),
 			restrictedFlag(b.Restricted)).Scan(&id); err != nil {
-			return 0, false, fmt.Errorf("store: insert book: %w", err)
+			return 0, false, false, fmt.Errorf("store: insert book: %w", err)
 		}
-		return id, true, nil
+		return id, true, false, nil
 	default:
-		return 0, false, fmt.Errorf("store: lookup book: %w", err)
+		return 0, false, false, fmt.Errorf("store: lookup book: %w", err)
 	}
 }
 

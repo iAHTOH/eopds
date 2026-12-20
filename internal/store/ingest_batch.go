@@ -26,11 +26,10 @@ type BookImportFailure struct {
 
 // ingestCache — кэши справочников в пределах одной транзакции-пачки.
 // Позволяет не делать повторные SELECT для уже виденных авторов/серий/
-// жанров/каталогов (в коллекции тысячи повторов).
+// каталогов (в коллекции тысячи повторов).
 type ingestCache struct {
 	authors  map[string]int64 // full_name -> id
 	series   map[string]int64 // title -> id
-	genres   map[string]int64 // code -> id
 	catalogs map[string]int64 // path -> id
 
 }
@@ -39,7 +38,6 @@ func newIngestCache() *ingestCache {
 	return &ingestCache{
 		authors:  make(map[string]int64),
 		series:   make(map[string]int64),
-		genres:   make(map[string]int64),
 		catalogs: make(map[string]int64),
 	}
 }
@@ -81,19 +79,25 @@ func (s *DBStore) ImportBooks(ctx context.Context, books []IngestBook) (BatchRes
 		s.libraryUserIDOrZero(ctx)
 	}
 
+	s.genreMu.RLock()
+	defer s.genreMu.RUnlock()
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return res, fmt.Errorf("store: import batch tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	genreIDs, err := importGenreIDs(ctx, tx)
+	if err != nil {
+		return res, err
+	}
 	cache := newIngestCache()
 	grouped := false
 	if keys := s.postgresBatchKeys(books); keys != nil {
 		if _, err := tx.ExecContext(ctx, "SAVEPOINT import_group"); err != nil {
 			return BatchResult{}, fmt.Errorf("store: savepoint import group: %w", err)
 		}
-		res, err = s.importPostgresBooks(ctx, tx, cache, books, keys)
+		res, err = s.importPostgresBooks(ctx, tx, cache, books, keys, genreIDs)
 		grouped = err == nil
 		if !grouped {
 			if ctx.Err() != nil {
@@ -109,7 +113,7 @@ func (s *DBStore) ImportBooks(ctx context.Context, books []IngestBook) (BatchRes
 		}
 	}
 	if !grouped {
-		res, err = s.importBooksIndividually(ctx, tx, cache, books)
+		res, err = s.importBooksIndividually(ctx, tx, cache, books, genreIDs)
 		if err != nil {
 			return BatchResult{}, err
 		}
@@ -121,7 +125,7 @@ func (s *DBStore) ImportBooks(ctx context.Context, books []IngestBook) (BatchRes
 	return res, nil
 }
 
-func (s *DBStore) importBooksIndividually(ctx context.Context, tx *sql.Tx, cache *ingestCache, books []IngestBook) (BatchResult, error) {
+func (s *DBStore) importBooksIndividually(ctx context.Context, tx *sql.Tx, cache *ingestCache, books []IngestBook, genreIDs map[string]int64) (BatchResult, error) {
 	var res BatchResult
 	for i, b := range books {
 		if err := ctx.Err(); err != nil {
@@ -130,7 +134,7 @@ func (s *DBStore) importBooksIndividually(ctx context.Context, tx *sql.Tx, cache
 		if _, err := tx.ExecContext(ctx, "SAVEPOINT import_book"); err != nil {
 			return BatchResult{}, fmt.Errorf("store: savepoint: %w", err)
 		}
-		created, err := s.importBookCore(ctx, tx, cache, b)
+		created, err := s.importBookCore(ctx, tx, cache, b, genreIDs)
 		switch {
 		case err == errBookNotImported:
 			// A restriction-only entry has no matching book.
@@ -162,7 +166,7 @@ func (s *DBStore) importBooksIndividually(ctx context.Context, tx *sql.Tx, cache
 func (s *DBStore) publishIngestCache(cache *ingestCache) {
 	s.cacheMu.Lock()
 	defer s.cacheMu.Unlock()
-	for _, kind := range []string{"authors", "genres", "series", "catalogs"} {
+	for _, kind := range []string{"authors", "series", "catalogs"} {
 		dst := s.dictCache(kind)
 		for name, id := range cache.dictionary(kind) {
 			dst[name] = id
@@ -174,8 +178,6 @@ func (c *ingestCache) dictionary(kind string) map[string]int64 {
 	switch kind {
 	case "authors":
 		return c.authors
-	case "genres":
-		return c.genres
 	case "series":
 		return c.series
 	default:
@@ -185,7 +187,7 @@ func (c *ingestCache) dictionary(kind string) map[string]int64 {
 
 // importBookCore — тело вставки одной книги в уже открытой транзакции.
 // Возвращает created=true, если книга добавлена (а не обновлена).
-func (s *DBStore) importBookCore(ctx context.Context, tx *sql.Tx, cache *ingestCache, b IngestBook) (bool, error) {
+func (s *DBStore) importBookCore(ctx context.Context, tx *sql.Tx, cache *ingestCache, b IngestBook, genreIDs map[string]int64) (bool, error) {
 	path := b.importPath()
 	if b.RestrictExistingOnly {
 		legacy := b.LegacyFilename
@@ -213,7 +215,7 @@ func (s *DBStore) importBookCore(ctx context.Context, tx *sql.Tx, cache *ingestC
 	}
 
 	// UPSERT книги по (path, filename).
-	bookID, created, err := s.upsertBook(ctx, tx, catalogID, b, path, title, searchTitle)
+	bookID, created, manualGenres, err := s.upsertBook(ctx, tx, catalogID, b, path, title, searchTitle)
 	if err != nil {
 		return false, err
 	}
@@ -224,7 +226,6 @@ func (s *DBStore) importBookCore(ctx context.Context, tx *sql.Tx, cache *ingestC
 			field meta.MissingFields
 		}{
 			{"book_authors", meta.MissingAuthors},
-			{"book_genres", meta.MissingGenres},
 			{"book_series", meta.MissingSeries},
 		} {
 			if b.Missing&relation.field != 0 {
@@ -273,24 +274,19 @@ func (s *DBStore) importBookCore(ctx context.Context, tx *sql.Tx, cache *ingestC
 		}
 	}
 
-	// Жанры (кэш code -> id). Связи — одним запросом на книгу.
-	genreLinks := make([]any, 0, 12)
-	for _, code := range b.Genres {
-		code = truncateImportName(strings.TrimSpace(code))
-		if code == "" {
-			continue
+	if !manualGenres && (created || b.Missing&meta.MissingGenres == 0) {
+		if !created {
+			if _, err := tx.ExecContext(ctx, "DELETE FROM book_genres WHERE book_id = "+s.ph(1), bookID); err != nil {
+				return false, err
+			}
 		}
-		genreID, err := s.selectOrInsertCached(ctx, tx, cache, "genres", code,
-			"INSERT INTO genres (code) VALUES (%s) RETURNING id",
-			"SELECT id FROM genres WHERE code = %s",
-			code, code)
-		if err != nil {
-			return false, fmt.Errorf("store: upsert genre: %w", err)
+		var links []any
+		for _, id := range classifyGenres(b.Genres, genreIDs) {
+			links = append(links, bookID, id)
 		}
-		genreLinks = append(genreLinks, bookID, genreID)
-	}
-	if err := s.linkMany(ctx, tx, "INSERT INTO book_genres (book_id, genre_id)", 2, genreLinks); err != nil {
-		return false, err
+		if err := s.linkMany(ctx, tx, "INSERT INTO book_genres (book_id, genre_id)", 2, links); err != nil {
+			return false, err
+		}
 	}
 
 	// Оценка библиотеки из INPX. При LibRate>0 пишем; при 0 удаляем прежнюю,
@@ -371,8 +367,6 @@ func (s *DBStore) dictCache(kind string) map[string]int64 {
 	switch kind {
 	case "authors":
 		return s.authors
-	case "genres":
-		return s.genres
 	case "series":
 		return s.series
 	}

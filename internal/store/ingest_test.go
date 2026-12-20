@@ -25,7 +25,7 @@ func TestImportTruncatesIndexedNames(t *testing.T) {
 	}
 	if book.Title != want || len(book.Authors) != 1 || book.Authors[0].Name != want ||
 		len(book.Series) != 1 || book.Series[0].Title != want ||
-		len(book.Genres) != 1 || book.Genres[0].Code != want || book.Filename != source.Filename {
+		len(book.Genres) != 1 || book.Genres[0].Code != UnknownGenreCode || book.Filename != source.Filename {
 		t.Fatalf("unexpected imported names or source path")
 	}
 }

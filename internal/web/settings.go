@@ -312,6 +312,13 @@ func (s *Server) settingsData(r *http.Request, data map[string]any) {
 	case "telegram":
 		s.telegramSettingsData(r, data, st)
 
+	case "genres":
+		groups, err := st.GenreCatalogue(ctx, true)
+		if err != nil {
+			s.log.Warn("settings: genres", "err", err)
+		}
+		data["GenreGroups"] = groups
+
 	case "log":
 		// Журнал: уровень и построчный лог запросов, применяются на лету.
 		s.logData(r, data)

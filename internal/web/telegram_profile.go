@@ -82,3 +82,22 @@ func (s *Server) handleTelegramUnlink(w http.ResponseWriter, r *http.Request) {
 	}
 	s.redirect(w, r, "/settings/profile#telegram")
 }
+
+func (s *Server) handleTelegramNotifications(w http.ResponseWriter, r *http.Request) {
+	u, st := currentUser(r), s.getStore()
+	_, name := s.telegramStatus()
+	msg, kind := "telegram.notify_saved", "ok"
+	if u == nil || st == nil || name == "" {
+		msg, kind = "telegram.unavailable", "err"
+	} else if err := st.SetTelegramSubscriptions(r.Context(), u.ID,
+		r.PostFormValue("direct_messages") == "1", r.PostFormValue("new_books") == "1"); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			msg, kind = "telegram.link_required", "err"
+		} else {
+			s.log.Warn("telegram: save notifications", "err", err)
+			msg, kind = "telegram.notify_error", "err"
+		}
+	}
+	s.flash(w, r, "profile", kind, msg)
+	s.redirect(w, r, "/settings/profile#telegram")
+}

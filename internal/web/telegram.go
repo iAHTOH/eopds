@@ -77,6 +77,8 @@ func (s *Server) runTelegram(ctx context.Context, api telegramAPI, name string) 
 	defer func() {
 		s.mu.Lock()
 		s.telegramUsername = ""
+		s.telegramDelivery = nil
+		s.telegramDeliveryCtx = nil
 		s.mu.Unlock()
 	}()
 	for name == "" && ctx.Err() == nil {
@@ -98,6 +100,8 @@ func (s *Server) runTelegram(ctx context.Context, api telegramAPI, name string) 
 	}
 	s.mu.Lock()
 	s.telegramUsername = name
+	s.telegramDelivery = api
+	s.telegramDeliveryCtx = ctx
 	s.mu.Unlock()
 	s.log.Info("telegram: bot started", "username", name)
 

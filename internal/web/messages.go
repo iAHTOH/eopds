@@ -215,11 +215,14 @@ func (s *Server) handleMessageSend(w http.ResponseWriter, r *http.Request) {
 		s.redirect(w, r, back)
 		return
 	}
-	// Планируем письмо собеседнику (если он офлайн) — одно на диалог.
+	// Планируем уведомление собеседнику — одно на диалог и канал.
 	conv, err := st.DMConversationInfo(r.Context(), convID, u.ID)
 	if err == nil && conv.PeerID > 0 {
 		if err := st.DMAddNotification(r.Context(), conv.PeerID, convID, dmNotifyDelay); err != nil {
 			s.log.Warn("messages: notify plan", "err", err)
+		}
+		if err := st.DMAddTelegramNotification(r.Context(), conv.PeerID, convID, dmNotifyDelay); err != nil {
+			s.log.Warn("messages: Telegram notification plan", "err", err)
 		}
 	}
 	s.redirect(w, r, back)

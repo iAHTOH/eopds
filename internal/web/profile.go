@@ -146,6 +146,8 @@ func (s *Server) profileData(r *http.Request, data map[string]any) {
 	if st := s.getStore(); st != nil {
 		if subs, err := st.GetSubscriptions(r.Context(), u.ID); err == nil {
 			data["NotifyNewBooks"] = subs[store.SubscriptionNewBooks]
+			data["NotifyTelegramDM"] = subs[store.SubscriptionTelegramDM]
+			data["NotifyTelegramNewBooks"] = subs[store.SubscriptionTelegramNewBooks]
 		}
 	}
 	s.telegramProfileData(r, u, data)
