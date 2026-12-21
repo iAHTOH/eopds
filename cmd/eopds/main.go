@@ -42,6 +42,8 @@ func run(args []string) error {
 		return refreshDemoSeed(args[1:])
 	case "scan":
 		return runScan(args[1:])
+	case "docs-epub":
+		return runDocsEPUB(args[1:])
 	case "-h", "--help", "help":
 		usage()
 		return nil
@@ -59,6 +61,7 @@ func usage() {
   admin    синоним serve
   scan     сканер коллекции (--root DIR)
   demo-seed  подготовить эталон SQLite для демостенда
+  docs-epub  собрать документацию в один EPUB (для демостенда)
   version  показать версию`)
 }
 

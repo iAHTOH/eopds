@@ -47,6 +47,7 @@ require (
 	github.com/rs/zerolog v1.35.1 // indirect
 	github.com/ulikunitz/xz v0.5.17 // indirect
 	github.com/vektah/gqlparser/v2 v2.5.27 // indirect
+	github.com/yuin/goldmark v1.8.8 // indirect
 	gitlab.com/gitlab-org/api/client-go v1.46.0 // indirect
 	go.mau.fi/libsignal v0.2.3 // indirect
 	go.mau.fi/util v0.12.0 // indirect

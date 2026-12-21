@@ -2,7 +2,7 @@
 
 ## Запуск и обслуживание
 
-- [Развёртывание в Docker](deploy/docker.md) и [настройки сервера](deploy/configuration.md).
+- [Развёртывание в Docker](deploy/docker.md), [настройки сервера](deploy/configuration.md) и [публичное демо](deploy/demo.md).
 - [Мастер установки](go/install.md) и [обновление из интерфейса](go/self-update.md).
 - [Сканирование](go/scanner.md), [журнал приложения](go/logging.md) и [события системы](go/system-events.md).
 - [Тестовый стенд](deploy/hnas.md), [исходные замеры](deploy/baseline-scan.md) и [сравнение режимов сканирования](deploy/scan-walk-vs-inpx.md).
