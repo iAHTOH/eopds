@@ -1,5 +1,5 @@
 # GoReleaser передаёт готовый бинарник в $TARGETPLATFORM/eopds.
-FROM alpine:3.24
+FROM alpine:3.25
 
 ARG TARGETPLATFORM
 
