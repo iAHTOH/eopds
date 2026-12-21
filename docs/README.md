@@ -9,7 +9,7 @@
 
 ## Библиотека и пользователи
 
-- [Веб-каталог](go/library.md), [читалка](go/reader.md), [OPDS](go/opds.md) и [экспорт EPUB](go/epub.md).
+- [Веб-каталог](go/library.md), [читалка](go/reader.md), [озвучка и голоса](go/speech.md), [OPDS](go/opds.md) и [экспорт EPUB](go/epub.md).
 - [Поиск и получение книг в Telegram](go/telegram.md).
 - [Поиск и получение книг в WhatsApp](go/whatsapp.md).
 - [Профиль и настройки](go/profile-settings.md), [роли и приглашения](go/users.md), [почта](go/mail.md) и [личные сообщения](go/messages.md).
