@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -28,6 +29,11 @@ type CatalogPage struct {
 // ListRootCatalogs возвращает каталоги верхнего уровня (parent_id IS NULL),
 // упорядоченные по имени. Каждый содержит число книг и детей.
 func (s *DBStore) ListRootCatalogs(ctx context.Context) ([]Catalog, error) {
+	catalogs, err := s.rootCatalogs.get(ctx, struct{}{}, pageCacheTTL, s.loadRootCatalogs)
+	return slices.Clone(catalogs), err
+}
+
+func (s *DBStore) loadRootCatalogs(ctx context.Context) ([]Catalog, error) {
 	q := "SELECT c.id, COALESCE(c.parent_id,0), c.name, c.path, c.kind, " +
 		"(SELECT COUNT(*) FROM books b WHERE b.catalog_id = c.id), " +
 		"(SELECT COUNT(*) FROM catalogs cc WHERE cc.parent_id = c.id) " +

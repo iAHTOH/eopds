@@ -12,10 +12,11 @@ import (
 // csrfTestFuncs — заглушки функций шаблонов для разбора в тестах:
 // на этапе разбора html/template требует, чтобы функция существовала.
 var csrfTestFuncs = template.FuncMap{
-	"csrfField": func() template.HTML { return "" },
-	"csrfToken": func() string { return "" },
+	"csrfField": func(any) template.HTML { return "" },
+	"csrfToken": func(any) string { return "" },
 	// printfMsg есть в шаблонах плашек (например, результата очистки кеша).
-	"printfMsg": printfMsgAny,
+	"printfMsg":    printfMsgAny,
+	"assetVersion": assetVersion,
 }
 
 func addCSRF(fm template.FuncMap) template.FuncMap {

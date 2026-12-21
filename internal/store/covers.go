@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/iAHTOH/eopds/internal/media/fb2"
@@ -16,10 +17,35 @@ import (
 
 type Cover = fb2.Cover
 
+// Stop decoding an archive entry when the request or prefetch is canceled.
+type coverReader struct {
+	io.ReadCloser
+	ctx context.Context
+}
+
+func (r coverReader) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.ReadCloser.Read(p)
+}
+
 // BookCover сначала ищет обложку в файловом кеше, затем извлекает её из FB2, в том числе из ZIP.
 // Извлечённая обложка попадает в кеш и book_covers. Книга без обложки даёт fb2.ErrNoCover.
 func (s *DBStore) BookCover(ctx context.Context, id int64) (Cover, error) {
-	// 1) Кэш на диске.
+	if c, ok := s.readCoverCache(id); ok {
+		return c, nil
+	}
+	value, err, _ := s.coverWork.Do("cover:"+strconv.FormatInt(id, 10), func() (any, error) {
+		return s.loadBookCover(ctx, id)
+	})
+	if err != nil {
+		return Cover{}, err
+	}
+	return value.(Cover), nil
+}
+
+func (s *DBStore) loadBookCover(ctx context.Context, id int64) (Cover, error) {
 	if c, ok := s.readCoverCache(id); ok {
 		return c, nil
 	}
@@ -45,8 +71,14 @@ func (s *DBStore) BookCover(ctx context.Context, id int64) (Cover, error) {
 	book.AnnotationLoaded = annLoaded.Valid && annLoaded.Int64 != 0
 	c, data, err := fb2.ExtractCover(func() (io.ReadCloser, error) {
 		src, err := s.openBookSource(book.Path, book.Filename, book.Format)
-		return src.Reader, err
+		if err != nil {
+			return nil, err
+		}
+		return coverReader{ReadCloser: src.Reader, ctx: ctx}, nil
 	}, needsBookMetadata(&book))
+	if ctx.Err() != nil {
+		return Cover{}, ctx.Err()
+	}
 	if data != nil {
 		// Сохраняем поля даже если обложки нет или её данные повреждены.
 		_ = s.saveBookMetadata(ctx, &book, *data)
@@ -75,7 +107,7 @@ func (s *DBStore) LoadBookMetadata(ctx context.Context, book *LibraryBook) error
 	if err != nil {
 		return err
 	}
-	data, err := fb2.Parse(src.Reader)
+	data, err := fb2.Parse(coverReader{ReadCloser: src.Reader, ctx: ctx})
 	_ = src.Reader.Close()
 	if err != nil {
 		return err
@@ -126,14 +158,26 @@ func (s *DBStore) readCoverCache(id int64) (Cover, bool) {
 
 // writeCoverCache сохраняет обложку в файловый кэш (best-effort).
 func (s *DBStore) writeCoverCache(id int64, c Cover) {
-	if s.cacheDir == "" || len(c.Data) == 0 {
+	s.writeCoverFile(id, c.Ext(), c.Data)
+}
+
+func (s *DBStore) writeCoverFile(id int64, ext string, data []byte) {
+	if s.cacheDir == "" || len(data) == 0 {
 		return
 	}
 	if err := os.MkdirAll(s.cacheDir, 0o755); err != nil {
 		return
 	}
-	p := filepath.Join(s.cacheDir, fmt.Sprintf("%d.%s", id, c.Ext()))
-	_ = os.WriteFile(p, c.Data, 0o644)
+	file, err := os.CreateTemp(s.cacheDir, ".cover-*")
+	if err != nil {
+		return
+	}
+	defer os.Remove(file.Name())
+	_, err = file.Write(data)
+	closeErr := file.Close()
+	if err == nil && closeErr == nil {
+		_ = os.Rename(file.Name(), filepath.Join(s.cacheDir, fmt.Sprintf("%d.%s", id, ext)))
+	}
 }
 
 // registerCover записывает факт наличия обложки в book_covers (best-effort).

@@ -41,7 +41,7 @@
       <h2 class="msg-list-title">{{T "messages.new"}}</h2>
       {{if .Peers}}
       <form method="post" action="/messages/new" class="msg-new-form">
-        {{csrfField}}
+        {{csrfField $}}
         <label for="msg-peer" class="muted">{{T "messages.recipient"}}</label>
         <select id="msg-peer" name="peer" required>
           <option value="">{{T "messages.choose"}}</option>

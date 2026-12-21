@@ -3,11 +3,14 @@ module github.com/iAHTOH/eopds
 go 1.27
 
 require (
+	github.com/HugoSmits86/nativewebp v1.3.0
 	github.com/iAHTOH/go-selfupdater v0.1.2
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/skip2/go-qrcode v0.0.0-20200617195104-da1b6568686e
 	github.com/wneessen/go-mail v0.8.2
 	go.mau.fi/whatsmeow v0.0.0-20261216173742-6986d8707c02
+	golang.org/x/image v0.35.0
+	golang.org/x/sync v0.25.0
 	google.golang.org/protobuf v1.36.12
 	modernc.org/sqlite v1.62.0
 )
@@ -51,7 +54,6 @@ require (
 	golang.org/x/exp v0.0.0-20261214193729-c46b427933ef // indirect
 	golang.org/x/net v0.65.0 // indirect
 	golang.org/x/oauth2 v0.36.0 // indirect
-	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.51.0 // indirect
 	golang.org/x/text v0.45.0 // indirect
 	golang.org/x/time v0.15.0 // indirect

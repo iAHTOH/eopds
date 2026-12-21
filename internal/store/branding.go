@@ -50,6 +50,10 @@ func (s *DBStore) BrandingLogo(ctx context.Context) ([]byte, string, error) {
 // GetBranding читает брендирование (пустые значения, если не задано).
 // Логотип не читается: для него есть BrandingLogo.
 func (s *DBStore) GetBranding(ctx context.Context) (Branding, error) {
+	return s.branding.get(ctx, struct{}{}, pageCacheTTL, s.loadBranding)
+}
+
+func (s *DBStore) loadBranding(ctx context.Context) (Branding, error) {
 	q := "SELECT title, tagline, about, logo_type, logo_etag, " +
 		"hero_updated_at, hero_w, hero_h, COALESCE(updated_at, '') FROM branding WHERE id = 1"
 	var b Branding
@@ -72,6 +76,7 @@ func (s *DBStore) SaveBrandingTexts(ctx context.Context, b Branding, updatedBy i
 	if _, err := s.db.ExecContext(ctx, q, b.Title, b.Tagline, b.About, nullID(updatedBy)); err != nil {
 		return fmt.Errorf("store: save branding: %w", err)
 	}
+	s.branding.clear()
 	return nil
 }
 
@@ -87,6 +92,7 @@ func (s *DBStore) SetBrandingLogo(ctx context.Context, data []byte, typ, etag st
 	if _, err := s.db.ExecContext(ctx, q, blob, typ, etag, nullID(updatedBy)); err != nil {
 		return fmt.Errorf("store: set branding logo: %w", err)
 	}
+	s.branding.clear()
 	return nil
 }
 
@@ -98,6 +104,7 @@ func (s *DBStore) SetBrandingHero(ctx context.Context, updatedAt int64, w, h int
 	if _, err := s.db.ExecContext(ctx, q, updatedAt, w, h, nullID(updatedBy)); err != nil {
 		return fmt.Errorf("store: set branding hero: %w", err)
 	}
+	s.branding.clear()
 	return nil
 }
 

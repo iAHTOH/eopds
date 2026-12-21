@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/iAHTOH/eopds/internal/store"
 )
@@ -48,17 +49,14 @@ var langMenu = []LangTab{
 	{Code: 0, Label: "lang.all"},
 }
 
-// parseLang читает ?lang= (0 = все).
-// parseLang читает языковой фильтр ?lang= (1,2,3,9) либо cookie "lang_num".
-// В отличие от языковой локали интерфейса (resolveLang), это фильтр БД.
+// parseLang читает числовой фильтр указателя отдельно от локали интерфейса.
 func parseLang(r *http.Request) int {
-	raw := r.URL.Query().Get("lang")
-	if raw == "" {
+	v, err := strconv.Atoi(r.URL.Query().Get("lang"))
+	if err != nil {
 		if c, err := r.Cookie("lang_num"); err == nil {
-			raw = c.Value
+			v, _ = strconv.Atoi(c.Value)
 		}
 	}
-	v, _ := strconv.Atoi(raw)
 	switch v {
 	case 1, 2, 3, 9:
 		return v
@@ -81,10 +79,9 @@ func atoi64(s string) int64 {
 }
 
 type PrefixRow struct {
-	Key    string
-	Count  int64
-	IsList bool   // true — сразу список книг; false — переход на под-уровень
-	URL    string // ссылка
+	Key   string
+	Count int64
+	URL   string
 }
 
 type LangTab struct {
@@ -127,32 +124,31 @@ func (s *Server) buildPrefixRows(ctx context.Context, st store.Store, section st
 	var err error
 	switch section {
 	case "authors":
-		items, err = st.PrefixIndex(ctx, "authors", "search_full_name", length, prefix, 0)
+		items, err = st.PrefixIndex(ctx, "authors", "search_full_name", length, prefix, lang)
 	case "series":
-		items, err = st.PrefixIndex(ctx, "series", "search_title", length, prefix, 0)
+		items, err = st.PrefixIndex(ctx, "series", "search_title", length, prefix, lang)
 	default:
 		items, err = st.BookByPrefixIndex(ctx, length, prefix, lang)
 	}
 	if err != nil {
+		s.log.Error("library: alphabet", "section", section, "err", err)
 		return nil
 	}
 	base := s.libSectionBase(section)
 	rows := make([]PrefixRow, 0, len(items))
 	for _, it := range items {
-		row := PrefixRow{Key: it.Key, Count: it.Count}
-		q := url.Values{}
-		q.Set("lang", strconv.Itoa(lang))
-		if it.Count < libSplitMin && len([]rune(it.Key)) >= length {
-			// Мало элементов — сразу список.
-			row.IsList = true
+		q := url.Values{"lang": {strconv.Itoa(lang)}}
+		short := utf8.RuneCountInString(it.Key) < length
+		if short || it.Count < libSplitMin || length >= libMaxDepth {
 			q.Set("prefix", it.Key)
 			q.Set("page", "1")
+			if short {
+				q.Set("exact", "1")
+			}
 		} else {
-			// Много — следующий уровень (chars).
 			q.Set("chars", it.Key)
 		}
-		row.URL = base + "?" + q.Encode()
-		rows = append(rows, row)
+		rows = append(rows, PrefixRow{Key: strings.ToUpper(it.Key), Count: it.Count, URL: base + "?" + q.Encode()})
 	}
 	return rows
 }
@@ -170,29 +166,33 @@ func (s *Server) handleLibraryIndex(w http.ResponseWriter, r *http.Request) {
 // handleLibrarySuggest — JSON-подсказки для живого поиска (autocomplete).
 // GET /library/suggest?q=...&by=title|author|series
 func (s *Server) handleLibrarySuggest(w http.ResponseWriter, r *http.Request) {
-	empty := struct {
-		Items []suggestItem `json:"items"`
-	}{Items: []suggestItem{}}
+	out := suggestResponse{Items: []suggestItem{}}
 	st := s.getStore()
-	if st == nil {
-		writeJSON(w, http.StatusOK, empty)
-		return
-	}
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
 	by := r.URL.Query().Get("by")
-	if len([]rune(q)) < 2 {
-		writeJSON(w, http.StatusOK, empty)
+	if st == nil || utf8.RuneCountInString(q) < 2 {
+		writeJSON(w, http.StatusOK, out)
+		return
+	}
+	if by == "author" {
+		authors, err := st.SuggestAuthors(r.Context(), q, 5)
+		if err != nil {
+			s.log.Error("library: suggest authors", "err", err)
+			writeJSON(w, http.StatusInternalServerError, out)
+			return
+		}
+		for _, author := range authors {
+			out.Items = append(out.Items, suggestItem{ID: author.ID, Title: author.Name, Kind: "author"})
+		}
+		writeJSON(w, http.StatusOK, out)
 		return
 	}
 	books, err := st.SuggestBooks(r.Context(), q, by, 5)
 	if err != nil {
 		s.log.Error("library: suggest", "err", err)
-		writeJSON(w, http.StatusInternalServerError, empty)
+		writeJSON(w, http.StatusInternalServerError, out)
 		return
 	}
-	out := struct {
-		Items []suggestItem `json:"items"`
-	}{Items: make([]suggestItem, 0, len(books))}
 	for _, b := range books {
 		names := make([]string, 0, len(b.Authors))
 		for _, a := range b.Authors {
@@ -216,9 +216,14 @@ func (s *Server) handleLibrarySuggest(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
+type suggestResponse struct {
+	Items []suggestItem `json:"items"`
+}
+
 type suggestItem struct {
 	ID         int64    `json:"id"`
 	Title      string   `json:"title"`
+	Kind       string   `json:"kind,omitempty"`
 	Authors    []string `json:"authors,omitempty"`
 	Series     []string `json:"series,omitempty"`
 	Annotation string   `json:"annotation,omitempty"`
@@ -308,8 +313,21 @@ func (s *Server) handleLibraryEntity(w http.ResponseWriter, r *http.Request, sec
 		return
 	}
 	lang := parseLang(r)
-	chars := r.URL.Query().Get("chars")
-	prefix := r.URL.Query().Get("prefix")
+	params := r.URL.Query()
+	chars, prefix := params.Get("chars"), params.Get("prefix")
+	if !store.MatchesAlphabet(chars, lang) {
+		chars = ""
+	}
+	if !store.MatchesAlphabet(prefix, lang) {
+		prefix = ""
+	}
+	if prefix == "" && utf8.RuneCountInString(chars) >= libMaxDepth {
+		prefix = chars
+	}
+	query := ""
+	if section == "authors" {
+		query = strings.TrimSpace(params.Get("q"))
+	}
 	data := s.libData(r, section)
 	// data["Lang"] оставляем локалью интерфейса (ru/en) из baseData;
 	// числовой языковой фильтр храним отдельно, чтобы не ломать язык сайта.
@@ -318,9 +336,9 @@ func (s *Server) handleLibraryEntity(w http.ResponseWriter, r *http.Request, sec
 
 	// Список книг/сущностей по префиксу.
 	// Фильтр книг по автору/серии/жанру (переход из списков сущностей).
-	authorID := atoi64(r.URL.Query().Get("author"))
-	seriesID := atoi64(r.URL.Query().Get("series"))
-	genreID := atoi64(r.URL.Query().Get("genre"))
+	authorID := atoi64(params.Get("author"))
+	seriesID := atoi64(params.Get("series"))
+	genreID := atoi64(params.Get("genre"))
 	if section == "books" && (authorID != 0 || seriesID != 0 || genreID != 0) {
 		page := pageParam(r)
 		pg, err := st.ListBooks(r.Context(), store.BooksFilter{AuthorID: authorID, SeriesID: seriesID, GenreID: genreID}, page, libPageSize)
@@ -335,13 +353,14 @@ func (s *Server) handleLibraryEntity(w http.ResponseWriter, r *http.Request, sec
 		return
 	}
 
-	if prefix != "" {
+	if prefix != "" || query != "" {
 		page := pageParam(r)
+		exact := params.Get("exact") == "1"
 		data["ShowList"] = true
 		data["Prefix"] = prefix
 		data["Breadcrumbs"] = s.buildCrumbs(section, lang, prefix)
 		if section == "books" {
-			pg, err := st.ListBooksByPrefix(r.Context(), prefix, lang, page, libPageSize)
+			pg, err := st.ListBooksByPrefix(r.Context(), prefix, exact, page, libPageSize)
 			if err != nil {
 				s.log.Error("library: books by prefix", "err", err)
 			}
@@ -351,13 +370,19 @@ func (s *Server) handleLibraryEntity(w http.ResponseWriter, r *http.Request, sec
 			var items []store.NamedItem
 			var total int64
 			var err error
-			if section == "authors" {
-				items, total, err = st.ListAuthorsByPrefix(r.Context(), prefix, page, libPageSize)
-			} else {
-				items, total, err = st.ListSeriesByPrefix(r.Context(), prefix, page, libPageSize)
+			switch {
+			case query != "":
+				data["Query"] = query
+				data["SearchBy"] = "author"
+				data["Breadcrumbs"] = []Crumb{{Label: "lib.tab_authors", URL: "/library/authors"}, {Label: "lib.search_results"}}
+				items, total, err = st.SearchAuthors(r.Context(), query, page, libPageSize)
+			case section == "authors":
+				items, total, err = st.ListAuthorsByPrefix(r.Context(), prefix, exact, page, libPageSize)
+			default:
+				items, total, err = st.ListSeriesByPrefix(r.Context(), prefix, exact, page, libPageSize)
 			}
 			if err != nil {
-				s.log.Error("library: entities by prefix", "err", err)
+				s.log.Error("library: list entities", "err", err)
 			}
 			pages := int((total + libPageSize - 1) / libPageSize)
 			data["Items"] = items
@@ -368,11 +393,7 @@ func (s *Server) handleLibraryEntity(w http.ResponseWriter, r *http.Request, sec
 		return
 	}
 
-	// Указатель: длина префикса = len(chars)+1.
-	level := len([]rune(chars)) + 1
-	if level > libMaxDepth {
-		level = libMaxDepth
-	}
+	level := utf8.RuneCountInString(chars) + 1
 	rows := s.buildPrefixRows(r.Context(), st, section, level, chars, lang)
 	data["ShowList"] = false
 	data["PrefixRows"] = rows
@@ -407,18 +428,15 @@ func (s *Server) buildCrumbs(section string, lang int, prefix string) []Crumb {
 		langLabel = langNames[lang]
 	}
 	crumbs = append(crumbs, Crumb{Label: langLabel, URL: base + "?lang=" + strconv.Itoa(lang)})
-	rumes := []rune(prefix)
-	for i := 0; i < len(rumes); i++ {
-		sub := string(rumes[:i+1])
-		last := i == len(rumes)-1
-		q := url.Values{}
-		q.Set("lang", strconv.Itoa(lang))
-		if last {
-			q.Set("prefix", sub)
-		} else {
-			q.Set("chars", sub)
+	letters := []rune(prefix)
+	for i := range letters {
+		sub := string(letters[:i+1])
+		crumb := Crumb{Label: strings.ToUpper(sub)}
+		if i < len(letters)-1 {
+			q := url.Values{"lang": {strconv.Itoa(lang)}, "chars": {sub}}
+			crumb.URL = base + "?" + q.Encode()
 		}
-		crumbs = append(crumbs, Crumb{Label: sub, URL: base + "?" + q.Encode()})
+		crumbs = append(crumbs, crumb)
 	}
 	return crumbs
 }
@@ -496,7 +514,7 @@ func (s *Server) handleLibrarySearch(w http.ResponseWriter, r *http.Request) {
 	if q != "" {
 		switch r.URL.Query().Get("by") {
 		case "author":
-			http.Redirect(w, r, "/library/authors?prefix="+url.QueryEscape(q), http.StatusSeeOther)
+			http.Redirect(w, r, "/library/authors?q="+url.QueryEscape(q), http.StatusSeeOther)
 			return
 		case "series":
 			http.Redirect(w, r, "/library/series?prefix="+url.QueryEscape(q), http.StatusSeeOther)
@@ -709,7 +727,13 @@ func (s *Server) handleBookCover(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := atoi64(r.PathValue("id"))
-	cover, err := st.BookCover(r.Context(), id)
+	var cover store.Cover
+	var err error
+	if r.URL.Query().Get("size") == "thumb" {
+		cover, err = st.BookThumbnail(r.Context(), id)
+	} else {
+		cover, err = st.BookCover(r.Context(), id)
+	}
 	if err != nil || len(cover.Data) == 0 {
 		http.NotFound(w, r)
 		return

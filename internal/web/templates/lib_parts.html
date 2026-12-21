@@ -18,7 +18,7 @@
     <li class="book-row">
       <div class="book-card">
         <a class="book-card-cover" href="/library/book/{{.ID}}" aria-label="{{.Title}}">
-          <img src="/library/book/{{.ID}}/cover" width="80" alt="" loading="lazy" onerror="this.onerror=null;this.src='/static/img/eopds_nocover.webp'">
+          <img src="/library/book/{{.ID}}/cover?size=thumb" width="80" alt="" loading="lazy" onerror="this.onerror=null;this.src='/static/img/eopds_nocover.webp?v={{assetVersion}}'">
         </a>
         <div class="book-card-content">
           <p class="book-main">
@@ -31,7 +31,7 @@
           {{if .Annotation}}<div class="annotation small">{{trim .Annotation 400}}</div>{{end}}
           {{if $.ShelfMode}}
           <form method="post" action="/library/shelf/{{.ID}}/remove" class="shelf-remove-form">
-  {{csrfField}}
+  {{csrfField $}}
             <button type="submit" class="dl-link shelf-remove-btn">{{T "lib.shelf_remove"}}</button>
           </form>
           {{end}}

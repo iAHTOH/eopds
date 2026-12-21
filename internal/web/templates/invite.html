@@ -8,7 +8,7 @@
   {{if .Token}}
   <p class="muted small">{{T "invite.hint"}}</p>
   <form method="post" action="/invite" autocomplete="off">
-    {{csrfField}}
+    {{csrfField $}}
     <input type="hidden" name="token" value="{{.Token}}">
     <label class="row"><span>{{T "users.username"}}</span>
       <input name="username" required autofocus autocomplete="username" minlength="3" maxlength="32"

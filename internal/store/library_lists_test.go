@@ -51,7 +51,7 @@ func TestAuthorListsKeepEmptyNameFilter(t *testing.T) {
 	if _, total, err := st.ListAuthors(ctx, "", 1, 1); err != nil || total != 2 {
 		t.Fatalf("all authors: total %d, %v", total, err)
 	}
-	list, total, err := st.ListAuthorsByPrefix(ctx, "", 1, 1)
+	list, total, err := st.ListAuthorsByPrefix(ctx, "", false, 1, 1)
 	if err != nil || total != 1 || len(list) != 1 || list[0].Title != "Петров" {
 		t.Fatalf("authors with searchable names: %+v, total %d, %v", list, total, err)
 	}

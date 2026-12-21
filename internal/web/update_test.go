@@ -208,7 +208,7 @@ func TestUpdateRestartPollScript(t *testing.T) {
 	for _, want := range []string{
 		`id="upd-restart"`,
 		`data-origin="` + instanceID + `"`,
-		`<script src="/static/js/update.js" defer></script>`,
+		`<script src="/static/js/update.js?v=` + assetVersion() + `" defer></script>`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("страница обновлений не содержит %q", want)

@@ -412,9 +412,6 @@ func Run(ctx context.Context, st store.Store, opts Options) (Result, error) {
 	}
 	close(records)
 	wg.Wait()
-	if res.BooksCreated > 0 {
-		st.InvalidateRandomBooks()
-	}
 
 	// Убрать каталоги, пропавшие с диска (без книг и без детей).
 	// Только если скан не был прерван — иначе prune удалит «ещё не дойденные».
@@ -425,6 +422,7 @@ func Run(ctx context.Context, st store.Store, opts Options) (Result, error) {
 		}
 	}
 
+	st.InvalidateLibraryCache()
 	res.Elapsed = time.Since(res.StartedAt)
 	// Отмена пользователем — не ошибка, но и не успешное завершение:
 	// вызывающая сторона должна знать, что скан прерван.

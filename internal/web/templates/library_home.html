@@ -6,7 +6,7 @@
   </h3>
   <p style="text-align:center;">
     <span class="img-frame">
-      <img src="{{if $b.HeroURL}}{{$b.HeroURL}}{{else}}/static/img/eopds_homelib.webp{{end}}"
+      <img src="{{if $b.HeroURL}}{{$b.HeroURL}}{{else}}/static/img/eopds_homelib.webp?v={{assetVersion}}{{end}}"
            alt="{{$b.Title}}"{{if and $b.HeroURL $b.HeroW}} width="{{$b.HeroW}}" height="{{$b.HeroH}}"{{end}}>
     </span>
   </p>

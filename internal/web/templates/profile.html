@@ -24,7 +24,7 @@
         {{if not .DemoMode}}
         <div class="prof-avatar-actions form-actions">
           <form method="post" action="/settings/profile/avatar" enctype="multipart/form-data" class="avatar-upload">
-  {{csrfField}}
+  {{csrfField $}}
             <label class="avatar-file btn">
               <input type="file" name="avatar" accept="image/png,image/jpeg,image/gif" onchange="this.form.submit()">
               {{T "profile.avatar_upload"}}
@@ -32,7 +32,7 @@
           </form>
           {{if .HasAvatar}}
           <form method="post" action="/settings/profile/avatar">
-  {{csrfField}}
+  {{csrfField $}}
             <input type="hidden" name="delete" value="1">
             <button type="submit" class="btn">{{T "profile.avatar_remove"}}</button>
           </form>
@@ -45,7 +45,7 @@
 
     <h2 class="section-title" id="main">{{T "profile.section_main"}}</h2>
     <form method="post" action="/settings/profile" autocomplete="off" id="prefs-form">
-  {{csrfField}}
+  {{csrfField $}}
       <label class="row"><span>{{T "profile.display_name"}}</span>
         <input name="display_name" value="{{.DisplayName}}" maxlength="100" placeholder="{{T "profile.display_name_ph"}}"></label>
       <p class="muted small">{{T "profile.display_name_hint"}}</p>
@@ -156,7 +156,7 @@
     <input type="url" readonly value="{{.OPDSURL}}"></label>
   <p class="muted small">{{T "profile.opds_version"}} <a href="{{.OPDSURL}}?format=json">OPDS 2.0</a></p>
   <form method="post" action="/settings/profile/opds">
-    {{csrfField}}
+    {{csrfField $}}
     <label class="row"><span>{{T "profile.opds_format"}}</span>
       <select name="opds_format" aria-describedby="opds-format-hint">
         <option value="">{{T "profile.opds_format_auto"}}</option>
@@ -178,13 +178,13 @@
     {{if .TelegramLinked}}
     <p class="muted small">{{T "telegram.already_linked"}}</p>
     <form class="form-actions" method="post" action="/settings/profile/telegram/unlink">
-      {{csrfField}}
+      {{csrfField $}}
       {{if .TelegramUsername}}<a class="btn" href="https://t.me/{{.TelegramUsername}}" target="_blank" rel="noopener noreferrer">{{T "telegram.open"}}</a>{{end}}
       <button type="submit" class="btn">{{T "telegram.unlink"}}</button>
     </form>
     {{if .TelegramUsername}}
     <form method="post" action="/settings/profile/telegram/notifications">
-      {{csrfField}}
+      {{csrfField $}}
       <h3 class="section-title">{{T "profile.section_notify"}}</h3>
       <label class="switch">
         <input type="checkbox" name="direct_messages" value="1" {{if .NotifyTelegramDM}}checked{{end}}>
@@ -202,7 +202,7 @@
     {{else if .TelegramUsername}}
     <p class="muted small">{{T "telegram.profile_hint"}}</p>
     <form class="form-actions" method="post" action="/settings/profile/telegram/link" target="_blank" rel="noopener noreferrer">
-      {{csrfField}}
+      {{csrfField $}}
       <button type="submit" class="btn btn-accent">{{T "telegram.link"}}</button>
     </form>
     {{end}}
@@ -221,13 +221,13 @@
     {{if .WhatsAppLinked}}
     <p class="muted small">{{T "whatsapp.already_linked"}}</p>
     <form class="form-actions" method="post" action="/settings/profile/whatsapp/unlink">
-      {{csrfField}}
+      {{csrfField $}}
       {{if .WhatsAppReady}}<a class="btn" href="https://wa.me/{{.WhatsAppNumber}}">{{T "whatsapp.open"}}</a>{{end}}
       <button type="submit" class="btn">{{T "whatsapp.unlink"}}</button>
     </form>
     {{if .WhatsAppReady}}
     <form method="post" action="/settings/profile/whatsapp/notifications">
-      {{csrfField}}
+      {{csrfField $}}
       <h3 class="section-title">{{T "profile.section_notify"}}</h3>
       <label class="switch">
         <input type="checkbox" name="direct_messages" value="1" {{if .NotifyWhatsAppDM}}checked{{end}}>
@@ -245,7 +245,7 @@
     {{else if .WhatsAppReady}}
     <p class="muted small">{{T "whatsapp.profile_hint"}}</p>
     <form class="form-actions" method="post" action="/settings/profile/whatsapp/link">
-      {{csrfField}}
+      {{csrfField $}}
       <button type="submit" class="btn btn-accent">{{T "whatsapp.link"}}</button>
     </form>
     {{end}}
@@ -263,7 +263,7 @@
     <h2 class="section-title" id="password">{{T "profile.section_password"}}</h2>
     <p class="muted small">{{T "profile.password_hint"}}</p>
     <form method="post" action="/settings/profile/password" autocomplete="off">
-{{csrfField}}
+{{csrfField $}}
       <label class="row pref-row"><span>{{T "profile.old_password"}}</span>
         {{template "pw_input" .OldPasswordInput}}</label>
       <label class="row pref-row"><span>{{T "profile.new_password"}}</span>
@@ -282,7 +282,7 @@
     <h2 class="section-title" id="security">{{T "profile.section_security"}}</h2>
     <p class="muted small">{{T "profile.logout_others_hint"}}</p>
     <form method="post" action="/settings/profile/logout-others">
-{{csrfField}}
+{{csrfField $}}
       <div class="form-actions">
         <button type="submit" class="btn">{{T "profile.logout_others"}}</button>
       </div>

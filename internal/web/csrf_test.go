@@ -130,3 +130,28 @@ func TestCSRFGetNotChecked(t *testing.T) {
 		t.Fatalf("ожидался 200, получено %d", w.Code)
 	}
 }
+
+func TestSharedTemplatesKeepRequestCSRFToken(t *testing.T) {
+	srv, _ := newTestServer(t)
+	handler := srv.Handler()
+	responses := make(chan *httptest.ResponseRecorder, 2)
+	for range 2 {
+		go func() {
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/login", nil))
+			responses <- w
+		}()
+	}
+	var tokens []string
+	for range 2 {
+		w := <-responses
+		token := csrfFromResp(t, w)
+		if token == "" || !strings.Contains(w.Body.String(), `name="`+csrfFormField+`" value="`+token+`"`) {
+			t.Fatalf("token differs from form, status %d", w.Code)
+		}
+		tokens = append(tokens, token)
+	}
+	if tokens[0] == tokens[1] {
+		t.Fatal("requests shared a CSRF token")
+	}
+}

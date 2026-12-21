@@ -60,7 +60,7 @@
 <p class="muted small">{{T "users.add_hint"}}</p>
 <section class="form-section">
 <form method="post" action="/settings/users/create" class="users-add" autocomplete="off">
-  {{csrfField}}
+  {{csrfField $}}
   <label class="row"><span>{{T "users.username"}}</span>
     <input name="username" required minlength="3" maxlength="32" spellcheck="false"
            pattern="[A-Za-z0-9_.\-]{3,32}" placeholder="reader"></label>
@@ -86,7 +86,7 @@
 <p class="muted small">{{T "users.invite_hint"}}</p>
 <section class="form-section">
 <form method="post" action="/settings/users/invite" class="users-invite" autocomplete="off">
-  {{csrfField}}
+  {{csrfField $}}
   <label class="row"><span>{{T "users.email"}}</span>
     <input name="email" type="email" required spellcheck="false" placeholder="user@example.com"></label>
   <label class="row"><span>{{T "users.role"}}</span>
@@ -131,7 +131,7 @@
       <td class="user-actions">
         {{if .CanRole}}
         <form method="post" action="/settings/users/{{$u.ID}}/role" class="inline-form">
-          {{csrfField}}
+          {{csrfField $}}
           <select name="role" onchange="this.form.submit()" title="{{T "users.change_role"}}">
             <option value="reader" {{if eq $u.Role "reader"}}selected{{end}}>{{roleName "reader"}}</option>
             <option value="moderator" {{if eq $u.Role "moderator"}}selected{{end}}>{{roleName "moderator"}}</option>
@@ -140,19 +140,19 @@
         {{end}}
         {{if .CanManage}}
         <form method="post" action="/settings/users/{{$u.ID}}/active" class="inline-form">
-          {{csrfField}}
+          {{csrfField $}}
           <input type="hidden" name="active" value="{{if $u.IsActive}}0{{else}}1{{end}}">
           <button type="submit" class="btn btn-sm">{{if $u.IsActive}}{{T "users.disable"}}{{else}}{{T "users.enable"}}{{end}}</button>
         </form>
         <form method="post" action="/settings/users/{{$u.ID}}/password" class="inline-form">
-          {{csrfField}}
+          {{csrfField $}}
           <button type="submit" class="btn btn-sm">{{T "users.reset_pw"}}</button>
         </form>
         {{end}}
         {{if .CanDelete}}
         <form method="post" action="/settings/users/{{$u.ID}}/delete" class="inline-form"
               onsubmit="return confirm('{{T "users.delete_confirm"}}');">
-          {{csrfField}}
+          {{csrfField $}}
           <input type="hidden" name="confirm" value="yes">
           <button type="submit" class="btn btn-sm btn-dark-danger">{{T "users.delete"}}</button>
         </form>
@@ -275,7 +275,7 @@
 {{end}}
 <section class="form-section">
 <form method="post" action="/settings/scan-dirs" class="scan-dirs">
-  {{csrfField}}
+  {{csrfField $}}
   <div id="scan-dirs-list" class="scan-dirs-list">
     {{range .ScanPaths}}
     {{template "scan_dir_row" .}}
@@ -311,7 +311,7 @@
 <p class="muted small">{{T "scan.note"}}</p>
 <section class="form-section">
 <form method="post" action="/scan/run" class="scan-run" id="scan-form">
-  {{csrfField}}
+  {{csrfField $}}
   <!-- Каталоги и флаг INPX отправляются формой запуска: настройки
        применяются и сохраняются в момент старта сканирования. -->
   <div id="scan-run-hidden" hidden></div>
@@ -332,7 +332,7 @@
 <section class="form-section">
 <form method="post" action="/settings/clear-cache" class="danger-zone"
       onsubmit="return confirm('{{T "settings.clear_cache_confirm"}}');">
-  {{csrfField}}
+  {{csrfField $}}
   <input type="hidden" name="confirm" value="yes">
   <div class="form-actions">
     <button type="submit" class="btn btn-primary" id="clear-cache-btn">{{T "settings.clear_cache"}}</button>
@@ -364,7 +364,7 @@
 <section class="form-section">
 <form method="post" action="/settings/clear-library" class="danger-zone"
       onsubmit="return confirm('{{T "settings.clear_library_confirm"}}');">
-  {{csrfField}}
+  {{csrfField $}}
   <input type="hidden" name="confirm" value="yes">
   <div class="form-actions">
     <button type="submit" class="btn btn-dark-danger" id="clear-lib-btn">{{T "settings.clear_library"}}</button>
@@ -639,7 +639,7 @@
   {{if .BaseURLNotice}}<div class="alert alert-ok" role="status">{{T .BaseURLNotice}}</div>{{end}}
   {{if .BaseURLError}}<div class="alert" role="alert">{{T .BaseURLError}}</div>{{end}}
   <form method="post" action="/settings/general/base-url">
-    {{csrfField}}
+    {{csrfField $}}
     <label class="row"><span>{{T "general.base_url"}}</span>
       <input name="public_url" type="url" value="{{.BaseURL}}" spellcheck="false"
              placeholder="https://library.example.com" maxlength="2048" aria-describedby="base-url-hint"></label>
@@ -653,7 +653,7 @@
 <h2 class="section-title" id="brand">{{T "brand.group_texts"}}</h2>
 <section class="form-section">
 <form method="post" action="/settings/general">
-  {{csrfField}}
+  {{csrfField $}}
   <label class="row"><span>{{T "brand.title"}}</span>
     <input name="title" value="{{$b.Title}}" maxlength="{{$b.TextMax}}"
            placeholder="{{$b.DefTitle}}" spellcheck="false"></label>
@@ -683,7 +683,7 @@
     </span>
   </div>
   <form method="post" action="/settings/general/logo" enctype="multipart/form-data">
-    {{csrfField}}
+    {{csrfField $}}
     <label class="row"><span>{{T "brand.logo_file"}}</span>
       <input type="file" name="logo" accept="image/png,image/jpeg,image/gif" required></label>
     <p class="hint">{{T "brand.logo_hint"}} {{$b.LogoMaxKB}} {{T "brand.kb"}}.</p>
@@ -705,7 +705,7 @@
   <p class="muted small">{{T "brand.hero_builtin"}}</p>
   {{end}}
   <form method="post" action="/settings/general/hero" enctype="multipart/form-data">
-    {{csrfField}}
+    {{csrfField $}}
     <label class="row"><span>{{T "brand.hero_file"}}</span>
       <input type="file" name="hero" accept="image/png,image/jpeg,image/gif" required></label>
     <p class="hint">{{T "brand.hero_hint"}} {{$b.HeroMaxKB}} {{T "brand.kb"}},
@@ -749,7 +749,7 @@
 <h2 class="section-title" id="smtp">{{T "mail.group_connection"}}</h2>
 <section class="form-section">
 <form method="post" action="/settings/mail" autocomplete="off">
-  {{csrfField}}
+  {{csrfField $}}
   <label class="row"><span>{{T "mail.host"}}</span>
     <input name="host" value="{{$s.FormHost}}" placeholder="{{T "mail.host_hint"}}" spellcheck="false" required></label>
   <label class="row"><span>{{T "mail.port"}}</span>
@@ -829,7 +829,7 @@
 <section class="form-section">
 <form method="post" action="/settings/mail/clear" class="danger-zone"
       onsubmit="return confirm('{{T "mail.clear_log_confirm"}}');">
-  {{csrfField}}
+  {{csrfField $}}
   <div class="form-actions">
     <button type="submit" class="btn btn-dark-danger">{{T "mail.clear_log"}}</button>
   </div>
@@ -858,7 +858,7 @@
 {{else}}
 <section class="form-section">
   <form method="post" action="/settings/telegram" autocomplete="off">
-    {{csrfField}}
+    {{csrfField $}}
     <label class="row"><span>{{T "telegram.admin.token"}}</span>
       <input type="password" name="token" autocomplete="new-password" spellcheck="false" maxlength="256" required></label>
     <p class="muted small">{{T "telegram.admin.get_token"}} <a href="https://t.me/BotFather" target="_blank" rel="noopener noreferrer">@BotFather</a></p>
@@ -909,7 +909,7 @@
        alt="{{T "whatsapp.admin.qr_alt"}}" {{if eq $state.State "qr"}}src="/settings/whatsapp/qr?v={{$state.Revision}}"{{else}}hidden{{end}}>
 
   <form method="post" action="/settings/whatsapp" class="form-actions">
-    {{csrfField}}
+    {{csrfField $}}
     <span id="whatsapp-pair" {{if and (ne $state.State "off") (ne $state.State "error")}}hidden{{end}}>
       <button type="submit" class="btn btn-accent" name="action" value="pair">{{T "whatsapp.admin.pair"}}</button>
     </span>
@@ -929,7 +929,7 @@
   </ol>
   <p class="muted">{{T "whatsapp.admin.setup_restore"}}</p>
 </section>
-<script src="/static/js/whatsapp-settings.js" defer></script>
+<script src="/static/js/whatsapp-settings.js?v={{assetVersion}}" defer></script>
 {{end}}
 
 {{define "settings_updates"}}
@@ -999,12 +999,12 @@
 <section class="form-section">
   <div class="form-actions">
     <form method="post" action="/settings/update/check" class="inline-form">
-      {{csrfField}}
+      {{csrfField $}}
       <button type="submit" class="btn">{{T "upd.check"}}</button>
     </form>
     {{if and $st.UpdateAvailable (or $st.CanSelfUpdate (and $st.InContainer $.UpdDockerOTA))}}
     <form method="post" action="/settings/update/apply" class="inline-form" id="upd-apply-form">
-      {{csrfField}}
+      {{csrfField $}}
       <button type="submit" class="btn btn-accent" id="upd-apply-btn">{{T "upd.apply"}}</button>
     </form>
     {{end}}
@@ -1050,7 +1050,7 @@
   <progress id="upd-download" max="100" aria-label="{{T "upd.pulling"}}"></progress>
   <span id="upd-download-count" class="small" hidden></span>
 </div>
-<script src="/static/js/update.js" defer></script>
+<script src="/static/js/update.js?v={{assetVersion}}" defer></script>
 {{end}}
 
 {{define "settings_log"}}
@@ -1071,7 +1071,7 @@
 {{end}}
 
 <form method="post" action="/settings/log" class="form-grid">
-  {{csrfField}}
+  {{csrfField $}}
 
   <fieldset class="field">
     <legend class="field-label">{{T "settings.log_level"}}</legend>

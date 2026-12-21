@@ -21,11 +21,11 @@
     <div class="topbar-search" id="site-search">
       <form class="searchbar" method="get" action="/library/search" role="search" autocomplete="off"
             data-empty="{{T "suggest.empty"}}">
-        <input type="search" name="q" value="{{.Query}}" placeholder="{{T "search.ph_title"}}" aria-label="{{T "search.placeholder"}}" minlength="1"
+        <input type="search" name="q" value="{{.Query}}" placeholder="{{if eq .SearchBy "author"}}{{T "search.ph_author"}}{{else}}{{T "search.ph_title"}}{{end}}" aria-label="{{T "search.placeholder"}}" minlength="1"
                role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="site-suggestions">
         <select class="mobile-search-type" name="by" aria-label="{{T "search.type"}}">
           <option value="title" data-ph="{{T "search.ph_title"}}">{{T "search.mode_title"}}</option>
-          <option value="author" data-ph="{{T "search.ph_author"}}">{{T "search.mode_author"}}</option>
+          <option value="author" data-ph="{{T "search.ph_author"}}"{{if eq .SearchBy "author"}} selected{{end}}>{{T "search.mode_author"}}</option>
           <option value="series" data-ph="{{T "search.ph_series"}}">{{T "search.mode_series"}}</option>
         </select>
         <div class="suggest" id="site-suggestions" role="listbox" aria-label="{{T "suggest.label"}}" hidden></div>
@@ -147,7 +147,7 @@
           <a role="menuitem" href="/settings">{{T "nav.settings"}}</a>
           {{end}}
           <form method="post" action="/logout" class="usermenu-logout">
-  {{csrfField}}
+  {{csrfField $}}
             <button type="submit" role="menuitem">{{T "nav.logout"}}</button>
           </form>
         </div>
@@ -166,7 +166,7 @@
 
 {{if .MobileSearch}}<div class="mobile-search-slot" id="mobile-search-slot"></div>{{end}}
 {{template "mobile_menu" .}}
-<script src="/static/js/navigation.js" defer></script>
+<script src="/static/js/navigation.js?v={{assetVersion}}" defer></script>
 
 {{end}}
 
@@ -195,7 +195,7 @@
       <a href="/settings"{{if .Sec}} aria-current="true"{{end}}>{{T "nav.settings"}}</a>
       {{end}}
       <form method="post" action="/logout">
-        {{csrfField}}
+        {{csrfField $}}
         <button type="submit">{{T "nav.logout"}}</button>
       </form>
     </nav>
@@ -225,7 +225,7 @@
       {{with .RandomBook}}
       <div class="random-card">
         <a href="/library/book/{{.ID}}" class="random-cover">
-          <img src="/library/book/{{.ID}}/cover" alt="" width="80" loading="lazy" onerror="this.onerror=null;this.src='/static/img/eopds_nocover.webp'">
+          <img src="/library/book/{{.ID}}/cover?size=thumb" alt="" width="80" loading="lazy" onerror="this.onerror=null;this.src='/static/img/eopds_nocover.webp?v={{assetVersion}}'">
         </a>
         <div class="random-body">
           <p class="random-title"><a href="/library/book/{{.ID}}">{{.Title}}</a></p>
@@ -244,7 +244,7 @@
         <div class="shelf-grid">
           {{range .NewBooks}}
           <a href="/library/book/{{.ID}}" class="shelf-item" title="{{.Title}}">
-            <img src="/library/book/{{.ID}}/cover" alt="" width="64" height="88" loading="lazy" onerror="this.onerror=null;this.src='/static/img/eopds_nocover.webp'">
+            <img src="/library/book/{{.ID}}/cover?size=thumb" alt="" width="64" height="88" loading="lazy" onerror="this.onerror=null;this.src='/static/img/eopds_nocover.webp?v={{assetVersion}}'">
             <span>{{.Title}}</span>
           </a>
           {{end}}
@@ -257,7 +257,7 @@
         <div class="shelf-grid">
           {{range .ShelfBooks}}
           <a href="/library/book/{{.ID}}" class="shelf-item" title="{{.Title}}">
-            <img src="/library/book/{{.ID}}/cover" alt="" width="64" height="88" loading="lazy" onerror="this.onerror=null;this.src='/static/img/eopds_nocover.webp'">
+            <img src="/library/book/{{.ID}}/cover?size=thumb" alt="" width="64" height="88" loading="lazy" onerror="this.onerror=null;this.src='/static/img/eopds_nocover.webp?v={{assetVersion}}'">
             <span>{{.Title}}</span>
           </a>
           {{end}}

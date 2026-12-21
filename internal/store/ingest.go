@@ -89,6 +89,7 @@ func (s *DBStore) ImportBook(ctx context.Context, b IngestBook) (IngestResult, e
 		return IngestResult{}, fmt.Errorf("store: commit book: %w", err)
 	}
 	s.publishIngestCache(cache)
+	s.InvalidateLibraryCache()
 	return IngestResult{BookID: bookID, Created: created}, nil
 }
 
@@ -339,6 +340,9 @@ func (s *DBStore) PruneCatalogs(ctx context.Context) (int64, error) {
 		}
 		n, _ := res.RowsAffected()
 		total += n
+		if n > 0 {
+			s.rootCatalogs.clear()
+		}
 		if n == 0 {
 			break
 		}

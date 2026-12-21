@@ -165,6 +165,7 @@ func (s *Server) handleInstallSubmit(w http.ResponseWriter, r *http.Request) {
 	s.store = st
 	s.cfg = dbCfg
 	s.mu.Unlock()
+	st.StartPageCache()
 
 	s.log.Info("установка завершена", "root", d.Username, "db", d.DBType)
 	http.Redirect(w, r, "/", http.StatusSeeOther)

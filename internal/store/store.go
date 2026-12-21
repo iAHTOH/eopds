@@ -12,6 +12,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"golang.org/x/sync/singleflight"
+
 	_ "github.com/jackc/pgx/v5/stdlib" // postgres driver "pgx"
 	_ "modernc.org/sqlite"             // sqlite driver "sqlite"
 
@@ -155,6 +157,7 @@ type Store interface {
 	ReadingProgress(ctx context.Context, userID, bookID int64) (string, error)
 	// ShelfBooks — книги на полке пользователя (последние сверху), постранично.
 	ShelfBooks(ctx context.Context, userID int64, page, size int) (LibraryPage, error)
+	ShelfPreview(ctx context.Context, userID int64) ([]LibraryBook, error)
 	// RemoveFromShelf убирает книгу с полки пользователя.
 	RemoveFromShelf(ctx context.Context, userID, bookID int64) error
 	// CountShelf — число книг на полке пользователя.
@@ -289,6 +292,7 @@ type Store interface {
 	LoadBookMetadata(ctx context.Context, book *LibraryBook) error
 	// BookCover возвращает обложку книги (ленивое извлечение из файла, кэш).
 	BookCover(ctx context.Context, id int64) (Cover, error)
+	BookThumbnail(ctx context.Context, id int64) (Cover, error)
 	// BookAlphabet/AuthorAlphabet/SeriesAlphabet — алфавитные указатели.
 	BookAlphabet(ctx context.Context) ([]AlphabetItem, error)
 	AuthorAlphabet(ctx context.Context) ([]AlphabetItem, error)
@@ -296,6 +300,8 @@ type Store interface {
 	// ListAuthors/ListSeries/ListGenres — постраничные списки сущностей.
 	ListAuthors(ctx context.Context, prefix string, page, size int) ([]NamedItem, int64, error)
 	ListSeries(ctx context.Context, prefix string, page, size int) ([]NamedItem, int64, error)
+	SearchAuthors(ctx context.Context, query string, page, size int) ([]NamedItem, int64, error)
+	SuggestAuthors(ctx context.Context, query string, limit int) ([]AuthorRef, error)
 	GenreCatalogue(ctx context.Context, includeEmpty bool) ([]GenreGroup, error)
 	SaveGenre(ctx context.Context, genre Genre) error
 	AddGenreAlias(ctx context.Context, code string, id int64) error
@@ -303,8 +309,9 @@ type Store interface {
 	// EntityName — название автора/серии/жанра по id (kind: author|series|genre).
 	EntityName(ctx context.Context, kind string, id int64) (string, error)
 	RandomBook(ctx context.Context) (LibraryBook, error)
-	// InvalidateRandomBooks обновляет выборку случайных книг при следующем запросе.
-	InvalidateRandomBooks()
+	// InvalidateLibraryCache сбрасывает производные данные каталога.
+	InvalidateLibraryCache()
+	StartPageCache()
 	RecentBooks(ctx context.Context, limit int) ([]LibraryBook, error)
 	// BooksAddedSince — книги, добавленные после момента since (unix ms).
 	BooksAddedSince(ctx context.Context, since int64, limit int) ([]LibraryBook, error)
@@ -318,11 +325,10 @@ type Store interface {
 	PrefixIndex(ctx context.Context, table, col string, length int, prefix string, lang int) ([]AlphabetItem, error)
 	// BookByPrefixIndex — указатель книг по префиксу.
 	BookByPrefixIndex(ctx context.Context, length int, prefix string, lang int) ([]AlphabetItem, error)
-	// ListBooksByPrefix — книги по префиксу с фильтром по языку.
-	ListBooksByPrefix(ctx context.Context, prefix string, lang, page, size int) (LibraryPage, error)
-	// ListAuthorsByPrefix / ListSeriesByPrefix — сущности по префиксу.
-	ListAuthorsByPrefix(ctx context.Context, prefix string, page, size int) ([]NamedItem, int64, error)
-	ListSeriesByPrefix(ctx context.Context, prefix string, page, size int) ([]NamedItem, int64, error)
+	// exact — совпадение полного ключа для короткой строки на вложенной ступени.
+	ListBooksByPrefix(ctx context.Context, prefix string, exact bool, page, size int) (LibraryPage, error)
+	ListAuthorsByPrefix(ctx context.Context, prefix string, exact bool, page, size int) ([]NamedItem, int64, error)
+	ListSeriesByPrefix(ctx context.Context, prefix string, exact bool, page, size int) ([]NamedItem, int64, error)
 
 	// CreateSession создаёт сессию пользователя.
 	CreateSession(ctx context.Context, id string, userID int64, expiresAt time.Time) error
@@ -416,9 +422,21 @@ type DBStore struct {
 	series   map[string]int64 // title -> id
 	genreMu  sync.RWMutex     // serializes dictionary and manual edits with import
 
-	randomBookMu     sync.Mutex
-	randomBookIDs    []int64
-	randomBooksUntil time.Time
+	randomBooks    queryCache[struct{}, []LibraryBook]
+	randomBookSeen atomic.Int64
+	recentBooks    queryCache[int, []LibraryBook]
+	rootCatalogs   queryCache[struct{}, []Catalog]
+	prefixCounts   queryCache[prefixCacheKey, []AlphabetItem]
+	rootPrefixes   queryCache[prefixCacheKey, []AlphabetItem]
+	branding       queryCache[struct{}, Branding]
+	coverWork      singleflight.Group
+	thumbnailMu    sync.Mutex
+	prefetchMu     sync.Mutex
+	pageWarmMu     sync.Mutex
+	pageWarmCancel context.CancelFunc
+	pageWarmDone   chan struct{}
+	pageWarmWake   chan struct{}
+	pageWarmClosed bool
 }
 
 func (s *DBStore) initIngestCaches() {
@@ -621,6 +639,7 @@ func (s *DBStore) Stats(ctx context.Context) (Stats, error) {
 }
 
 func (s *DBStore) Close() error {
+	s.stopPageCache()
 	return s.db.Close()
 }
 

@@ -110,8 +110,8 @@ func TestApplySQLite(t *testing.T) {
 	if err != nil {
 		t.Fatalf("current version: %v", err)
 	}
-	if v != 11 {
-		t.Errorf("schema_version = %d, want 11", v)
+	if v != 12 {
+		t.Errorf("schema_version = %d, want 12", v)
 	}
 
 	// Колонка подтверждения адреса появилась в миграции 9.

@@ -30,7 +30,7 @@
         <div class="shelf-grid">
           {{range .PopularDownloads}}
           <a href="/library/book/{{.ID}}" class="shelf-item" title="{{.Title}}">
-            <img src="/library/book/{{.ID}}/cover" alt="" width="64" height="88" loading="lazy" onerror="this.onerror=null;this.src='/static/img/eopds_nocover.webp'">
+            <img src="/library/book/{{.ID}}/cover?size=thumb" alt="" width="64" height="88" loading="lazy" onerror="this.onerror=null;this.src='/static/img/eopds_nocover.webp?v={{assetVersion}}'">
             <span>{{.Title}}</span>
           </a>
           {{else}}<p class="muted">{{T "lib.empty"}}</p>{{end}}
@@ -41,7 +41,7 @@
         <div class="shelf-grid">
           {{range .PopularRating}}
           <a href="/library/book/{{.ID}}" class="shelf-item" title="{{.Title}}">
-            <img src="/library/book/{{.ID}}/cover" alt="" width="64" height="88" loading="lazy" onerror="this.onerror=null;this.src='/static/img/eopds_nocover.webp'">
+            <img src="/library/book/{{.ID}}/cover?size=thumb" alt="" width="64" height="88" loading="lazy" onerror="this.onerror=null;this.src='/static/img/eopds_nocover.webp?v={{assetVersion}}'">
             <span>{{.Title}}</span>
           </a>
           {{else}}<p class="muted">{{T "lib.empty"}}</p>{{end}}

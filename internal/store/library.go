@@ -4,7 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/iAHTOH/eopds/internal/platform/config"
 )
@@ -58,6 +61,13 @@ type LibraryBook struct {
 	Series           []SeriesRef
 }
 
+func cloneBook(book LibraryBook) LibraryBook {
+	book.Authors = slices.Clone(book.Authors)
+	book.Genres = slices.Clone(book.Genres)
+	book.Series = slices.Clone(book.Series)
+	return book
+}
+
 // AlphabetItem — элемент алфавитного указателя (первый символ + количество).
 type AlphabetItem struct {
 	Key   string // первый символ (или несколько, если задан префикс)
@@ -77,7 +87,8 @@ const bookCols = "b.id, b.title, b.format, b.size_bytes, b.lang, b.docdate, b.an
 
 type BooksFilter struct {
 	// Letter — фильтр по началу search_title (пусто — без фильтра).
-	Letter string
+	Letter      string
+	ExactLetter bool
 	// AuthorID — фильтр по автору (0 — без фильтра).
 	AuthorID int64
 	// SeriesID — фильтр по серии (0 — без фильтра).
@@ -95,8 +106,9 @@ func (f BooksFilter) where(s *DBStore, args *[]any) string {
 		conds = append(conds, "b.lang_code = "+s.ph(len(*args)))
 	}
 	if f.Letter != "" {
-		*args = append(*args, strings.ToLower(f.Letter)+"%")
-		conds = append(conds, "b.search_title LIKE "+s.ph(len(*args)))
+		filter := prefixFilter(f.Letter, f.ExactLetter)
+		*args = append(*args, filter.value)
+		conds = append(conds, filter.condition("b.search_title", s.ph(len(*args))))
 	}
 	if f.AuthorID != 0 {
 		*args = append(*args, f.AuthorID)
@@ -362,15 +374,76 @@ type NamedItem struct {
 // ListAuthors возвращает авторов постранично (по алфавиту) с числом книг.
 // prefix — фильтр по началу search_full_name (пусто — все).
 func (s *DBStore) ListAuthors(ctx context.Context, prefix string, page, size int) ([]NamedItem, int64, error) {
-	return s.listNamed(ctx, "authors", "search_full_name", "full_name", "book_authors", "author_id", prefix, false, page, size)
+	return s.listNamed(ctx, "authors", "search_full_name", "full_name", "book_authors", "author_id", prefixFilter(prefix, false), false, page, size)
 }
 
 func (s *DBStore) ListSeries(ctx context.Context, prefix string, page, size int) ([]NamedItem, int64, error) {
-	return s.listNamed(ctx, "series", "search_title", "title", "book_series", "series_id", prefix, false, page, size)
+	return s.listNamed(ctx, "series", "search_title", "title", "book_series", "series_id", prefixFilter(prefix, false), false, page, size)
 }
 
-func (s *DBStore) listNamed(ctx context.Context, table, sortCol, labelCol, joinTable, joinCol,
-	prefix string, omitEmptyNames bool, page, size int) ([]NamedItem, int64, error) {
+type nameFilter struct {
+	value string
+	exact bool
+}
+
+var likeEscaper = strings.NewReplacer("!", "!!", "%", "!%", "_", "!_")
+
+func prefixFilter(prefix string, exact bool) nameFilter {
+	key := strings.ToLower(prefix)
+	if exact || key == "" {
+		return nameFilter{value: key, exact: exact}
+	}
+	return nameFilter{value: likeEscaper.Replace(key) + "%"}
+}
+
+func nameContains(query string) nameFilter {
+	key := strings.ToLower(strings.TrimSpace(query))
+	if key == "" {
+		return nameFilter{}
+	}
+	return nameFilter{value: "%" + likeEscaper.Replace(key) + "%"}
+}
+
+func (f nameFilter) condition(column, arg string) string {
+	if f.exact {
+		return column + " = " + arg
+	}
+	return column + " LIKE " + arg + " ESCAPE '!'"
+}
+
+func (s *DBStore) SearchAuthors(ctx context.Context, query string, page, size int) ([]NamedItem, int64, error) {
+	filter := nameContains(query)
+	if filter.value == "" {
+		return nil, 0, nil
+	}
+	return s.listNamed(ctx, "authors", "search_full_name", "full_name", "book_authors", "author_id", filter, true, page, size)
+}
+
+func (s *DBStore) SuggestAuthors(ctx context.Context, query string, limit int) ([]AuthorRef, error) {
+	filter := nameContains(query)
+	if filter.value == "" || limit <= 0 {
+		return nil, nil
+	}
+	q := "SELECT id, full_name FROM authors WHERE " + filter.condition("search_full_name", s.ph(1)) +
+		" ORDER BY search_full_name, id LIMIT " + s.ph(2)
+	rows, err := s.db.QueryContext(ctx, q, filter.value, limit)
+	if err != nil {
+		return nil, fmt.Errorf("store: suggest authors: %w", err)
+	}
+	defer rows.Close()
+	var result []AuthorRef
+	for rows.Next() {
+		var author AuthorRef
+		if err := rows.Scan(&author.ID, &author.Name); err != nil {
+			return nil, err
+		}
+		result = append(result, author)
+	}
+	return result, rows.Err()
+}
+
+func (s *DBStore) listNamed(ctx context.Context, table, sortCol, labelCol, joinTable, joinCol string,
+	filter nameFilter, omitEmptyNames bool, page, size int) ([]NamedItem, int64, error) {
 	if page < 1 {
 		page = 1
 	}
@@ -382,9 +455,9 @@ func (s *DBStore) listNamed(ctx context.Context, table, sortCol, labelCol, joinT
 	if omitEmptyNames {
 		conditions = append(conditions, "t."+sortCol+" <> ''")
 	}
-	if prefix != "" {
-		args = append(args, strings.ToLower(prefix)+"%")
-		conditions = append(conditions, "t."+sortCol+" LIKE "+s.ph(1))
+	if filter.value != "" {
+		args = append(args, filter.value)
+		conditions = append(conditions, filter.condition("t."+sortCol, s.ph(1)))
 	}
 	where := ""
 	if len(conditions) != 0 {
@@ -418,30 +491,32 @@ func (s *DBStore) listNamed(ctx context.Context, table, sortCol, labelCol, joinT
 }
 
 // GetBook возвращает одну книгу со связями по id (ErrNotFound, если нет).
-func (s *DBStore) GetBook(ctx context.Context, id int64) (LibraryBook, error) {
+const detailedBookCols = bookCols + ", b.restricted, b.translator, b.annotation_loaded"
+
+func scanDetailedBook(row interface{ Scan(...any) error }) (LibraryBook, error) {
 	var b LibraryBook
-	row := s.db.QueryRowContext(ctx,
-		"SELECT "+bookCols+", b.restricted, b.translator, b.annotation_loaded FROM books b WHERE b.id="+s.ph(1), id)
 	var restricted int
 	var translator sql.NullString
 	var annotationLoaded sql.NullInt64
 	if err := row.Scan(&b.ID, &b.Title, &b.Format, &b.SizeBytes, &b.Lang,
-		&b.DocDate, &b.Annotation, &b.Path, &b.Filename, &restricted, &translator,
-		&annotationLoaded); err != nil {
-		if err == sql.ErrNoRows {
-			return LibraryBook{}, ErrNotFound
-		}
+		&b.DocDate, &b.Annotation, &b.Path, &b.Filename, &restricted, &translator, &annotationLoaded); err != nil {
 		return LibraryBook{}, err
 	}
 	b.Restricted = restricted != 0
-	// NULL в колонке - "ещё не читали файл"; пустая строка - прочитали,
-	// переводчика нет.
-	if translator.Valid {
-		b.Translator = translator.String
-		b.TranslatorLoaded = true
-	}
-	// NULL - "аннотацию ещё не читали", 1 - "читали" (она может быть пустой).
+	b.Translator, b.TranslatorLoaded = translator.String, translator.Valid
 	b.AnnotationLoaded = annotationLoaded.Valid && annotationLoaded.Int64 != 0
+	return b, nil
+}
+
+func (s *DBStore) GetBook(ctx context.Context, id int64) (LibraryBook, error) {
+	b, err := scanDetailedBook(s.db.QueryRowContext(ctx,
+		"SELECT "+detailedBookCols+" FROM books b WHERE b.id="+s.ph(1), id))
+	if err == sql.ErrNoRows {
+		return LibraryBook{}, ErrNotFound
+	}
+	if err != nil {
+		return LibraryBook{}, err
+	}
 	items := []LibraryBook{b}
 	if err := s.fillBookRelations(ctx, items); err != nil {
 		return LibraryBook{}, err
@@ -479,13 +554,26 @@ func (s *DBStore) EntityName(ctx context.Context, kind string, id int64) (string
 // Префиксный алфавитный указатель (как в старом web-интерфейсе).
 // ---------------------------------------------------------------------------
 
-// LangFilter — условие по lang_code для таблицы (пусто, если 0 = все).
-func langCond(s *DBStore, col string, lang int, args *[]any) string {
-	if lang == 0 {
-		return ""
+// MatchesAlphabet проверяет только первый символ ключа указателя, включая кавычки и пробелы.
+func MatchesAlphabet(key string, lang int) bool {
+	r, _ := utf8.DecodeRuneInString(key)
+	switch {
+	case lang == 0 || key == "":
+		return true
+	case unicode.IsLetter(r) && unicode.Is(unicode.Cyrillic, r):
+		return lang == 1
+	case unicode.IsLetter(r) && unicode.Is(unicode.Latin, r):
+		return lang == 2
+	case unicode.IsDigit(r):
+		return lang == 3
+	default:
+		return lang == 9
 	}
-	*args = append(*args, lang)
-	return " AND " + col + " = " + s.ph(len(*args))
+}
+
+type prefixCacheKey struct {
+	table, col, prefix string
+	length             int
 }
 
 // PrefixIndex — группировка по первым `length` символам колонки col таблицы table
@@ -495,39 +583,50 @@ func langCond(s *DBStore, col string, lang int, args *[]any) string {
 // начинаются с `prefix`. Используется для построения многоуровневого указателя.
 func (s *DBStore) PrefixIndex(ctx context.Context, table, col string, length int,
 	prefix string, lang int) ([]AlphabetItem, error) {
+	if !MatchesAlphabet(prefix, lang) {
+		return nil, nil
+	}
 	if length < 1 {
 		length = 1
 	}
 	var args []any
 	where := col + " <> ''"
 	if prefix != "" {
-		args = append(args, strings.ToLower(prefix)+"%")
-		where += " AND " + col + " LIKE " + s.ph(len(args))
+		filter := prefixFilter(prefix, false)
+		args = append(args, filter.value)
+		where += " AND " + filter.condition(col, s.ph(1))
 	}
-	where += langCond(s, "lang_code", lang, &args)
 
 	// SUBSTR(col,1,length): плейсхолдеры в PG не работают в length, но число
 	// — константа, подставляем как литерал (safely, это int).
 	q := fmt.Sprintf("SELECT SUBSTR(%s,1,%d) AS k, COUNT(*) FROM %s WHERE %s GROUP BY k ORDER BY k",
 		col, length, table, where)
-	return s.alphabet(ctx, q, args...)
+	cache := &s.prefixCounts
+	if prefix == "" && length == 1 {
+		cache = &s.rootPrefixes
+	}
+	items, err := cache.get(ctx, prefixCacheKey{table, col, prefix, length}, pageCacheTTL, func(ctx context.Context) ([]AlphabetItem, error) {
+		return s.alphabet(ctx, q, args...)
+	})
+	if err != nil || lang == 0 || prefix != "" {
+		return slices.Clone(items), err
+	}
+	return slices.DeleteFunc(slices.Clone(items), func(item AlphabetItem) bool {
+		return !MatchesAlphabet(item.Key, lang)
+	}), nil
 }
 
-// ListBooksByPrefix возвращает страницу книг, search_title которых начинается
-// с prefix, с фильтром по языку.
-func (s *DBStore) ListBooksByPrefix(ctx context.Context, prefix string, lang, page, size int) (LibraryPage, error) {
-	f := BooksFilter{Letter: prefix, LangCode: lang}
+func (s *DBStore) ListBooksByPrefix(ctx context.Context, prefix string, exact bool, page, size int) (LibraryPage, error) {
+	f := BooksFilter{Letter: prefix, ExactLetter: exact}
 	return s.ListBooks(ctx, f, page, size)
 }
 
-// ListAuthorsByPrefix — авторы по префиксу search_full_name с числом книг.
-func (s *DBStore) ListAuthorsByPrefix(ctx context.Context, prefix string, page, size int) ([]NamedItem, int64, error) {
-	return s.listNamed(ctx, "authors", "search_full_name", "full_name", "book_authors", "author_id", prefix, true, page, size)
+func (s *DBStore) ListAuthorsByPrefix(ctx context.Context, prefix string, exact bool, page, size int) ([]NamedItem, int64, error) {
+	return s.listNamed(ctx, "authors", "search_full_name", "full_name", "book_authors", "author_id", prefixFilter(prefix, exact), true, page, size)
 }
 
-// ListSeriesByPrefix — серии по префиксу search_title с числом книг.
-func (s *DBStore) ListSeriesByPrefix(ctx context.Context, prefix string, page, size int) ([]NamedItem, int64, error) {
-	return s.listNamed(ctx, "series", "search_title", "title", "book_series", "series_id", prefix, true, page, size)
+func (s *DBStore) ListSeriesByPrefix(ctx context.Context, prefix string, exact bool, page, size int) ([]NamedItem, int64, error) {
+	return s.listNamed(ctx, "series", "search_title", "title", "book_series", "series_id", prefixFilter(prefix, exact), true, page, size)
 }
 
 // BookByPrefixAlphabet — книги по префиксу (для указателя книг).
@@ -540,6 +639,20 @@ func (s *DBStore) RecentBooks(ctx context.Context, limit int) ([]LibraryBook, er
 	if limit < 1 {
 		limit = 3
 	}
+	if limit == 3 {
+		books, err := s.recentBooks.get(ctx, limit, pageCacheTTL, func(ctx context.Context) ([]LibraryBook, error) {
+			return s.loadRecentBooks(ctx, limit)
+		})
+		items := slices.Clone(books)
+		for i := range items {
+			items[i] = cloneBook(items[i])
+		}
+		return items, err
+	}
+	return s.loadRecentBooks(ctx, limit)
+}
+
+func (s *DBStore) loadRecentBooks(ctx context.Context, limit int) ([]LibraryBook, error) {
 	q := "SELECT " + bookCols + " " +
 		"FROM books b ORDER BY id DESC LIMIT " + s.ph(1)
 	rows, err := s.db.QueryContext(ctx, q, limit)

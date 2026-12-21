@@ -139,36 +139,20 @@ func New(cfg config.Config, log *slog.Logger) (*Server, error) {
 		"messages":        "templates/messages.html",
 		"message_thread":  "templates/message_thread.html",
 	}
-	// csrfFuncs — заглушки CSRF-функций на этапе разбора шаблонов: без них
-	// ParseFS падает ещё до рендера. Настоящие токены подставляются в render
-	// через FuncMap на клонированной копии набора.
-	csrfFuncs := template.FuncMap{
-		"csrfField": func() template.HTML { return "" },
-		"csrfToken": func() string { return "" },
-	}
 	for name, file := range pageFiles {
-		base := template.New("layout").Funcs(template.FuncMap{
-			"T":          func(k string) string { return k },
-			"langName":   langName,
-			"langCode":   langCode,
-			"roleName":   roleName,
-			"kb":         kb,
-			"trim":       trimText,
-			"initial":    greetingInitial,
-			"div2":       div2,
-			"seq":        seq,
-			"mul2":       mul2,
-			"splitParas": splitParas,
-			// printMsg: на этапе разбора шаблонов достаточно заглушки,
-			// настоящая подстановка — ниже, в render (printfMsgAny).
-			"printfMsg": func(format string, args ...any) string { return format },
-			"csrfField": csrfFuncs["csrfField"],
-			"csrfToken": csrfFuncs["csrfToken"],
-		})
-		if _, err := base.ParseFS(templatesFS, "templates/layout.html", "templates/chrome.html", "templates/lib_parts.html", "templates/library_entities.html", "templates/settings_parts.html", file); err != nil {
-			return nil, err
+		for _, lang := range bundle.Languages() {
+			base := template.New("layout").Funcs(template.FuncMap{
+				"T": bundle.Translator(lang), "langName": langName, "langCode": langCode,
+				"roleName": roleName, "kb": kb, "trim": trimText, "initial": greetingInitial,
+				"div2": div2, "seq": seq, "mul2": mul2, "splitParas": splitParas,
+				"printfMsg": printfMsgAny, "csrfField": templateCSRFField, "csrfToken": templateCSRFToken,
+				"assetVersion": assetVersion,
+			})
+			if _, err := base.ParseFS(templatesFS, "templates/layout.html", "templates/chrome.html", "templates/lib_parts.html", "templates/library_entities.html", "templates/settings_parts.html", file); err != nil {
+				return nil, err
+			}
+			s.pages[name+"/"+lang] = base
 		}
-		s.pages[name] = base
 	}
 	return s, nil
 }
@@ -304,7 +288,7 @@ func (s *Server) Handler() http.Handler {
 		s.requireAuth(s.requireRole("admin", s.handleUpdateApply)))
 	mux.HandleFunc("GET /api/health", s.handleHealth)
 	mux.HandleFunc("GET /api/version", s.handleVersion)
-	mux.Handle("GET /static/", http.FileServer(http.FS(staticFS)))
+	mux.HandleFunc("GET /static/", serveStatic)
 	return s.demoGuard(mux, s.withAccessLog(s.withThemeCookie(mux)))
 }
 
@@ -416,38 +400,34 @@ func (s *Server) isInstalled(ctx context.Context) bool {
 	return ok
 }
 
+func templateCSRFToken(data any) string {
+	values, _ := data.(map[string]any)
+	token, _ := values["CSRFToken"].(string)
+	return token
+}
+
+func templateCSRFField(data any) template.HTML {
+	return template.HTML(`<input type="hidden" name="` + csrfFormField + `" value="` + template.HTMLEscapeString(templateCSRFToken(data)) + `">`)
+}
+
 func (s *Server) render(w http.ResponseWriter, r *http.Request, page string, data map[string]any) {
-	tmpl, ok := s.pages[page]
+	lang := resolveLang(r)
+	if !s.i18n.Has(lang) {
+		lang = i18n.DefaultLang
+	}
+	tmpl, ok := s.pages[page+"/"+lang]
 	if !ok {
 		s.log.Error("render: unknown page", "page", page)
 		http.Error(w, "template error", http.StatusInternalServerError)
 		return
 	}
-	tr := s.i18n.Translator(resolveLang(r))
-	cloned, err := tmpl.Clone()
-	if err != nil {
-		s.log.Error("render: clone", "page", page, "err", err)
-		http.Error(w, "template error", http.StatusInternalServerError)
-		return
-	}
-	// CSRF: токен в контексте (выдан middleware) либо новый cookie; в шаблоны —
-	// и как строка ({{csrfToken}}), и как готовое скрытое поле ({{csrfField}}).
 	token := csrfToken(r)
 	if token == "" {
 		token = s.setCSRFCookie(w, r)
 	}
-	cloned = cloned.Funcs(template.FuncMap{"T": tr, "langName": langName, "langCode": langCode, "roleName": roleName, "kb": kb, "trim": trimText, "initial": greetingInitial, "div2": div2, "seq": seq, "mul2": mul2,
-		"splitParas": splitParas,
-		// printfMsg подставляет аргументы в строку перевода с %s.
-		// Нужен, потому что в шаблоне нет printf, а переводы с одним
-		// заполнителем встречаются часто (см. settings_update.go).
-		"printfMsg": printfMsgAny,
-		"csrfToken": func() string { return token },
-		"csrfField": func() template.HTML {
-			return template.HTML(`<input type="hidden" name="` + csrfFormField + `" value="` + template.HTMLEscapeString(token) + `">`)
-		}})
+	data["CSRFToken"] = token
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err := cloned.ExecuteTemplate(w, "layout", data); err != nil {
+	if err := tmpl.ExecuteTemplate(w, "layout", data); err != nil {
 		s.log.Error("render", "page", page, "err", err)
 		http.Error(w, "template error", http.StatusInternalServerError)
 	}
@@ -495,12 +475,12 @@ func (s *Server) baseData(r *http.Request) map[string]any {
 		}
 		// Книжная полка пользователя (последние добавленные на полку).
 		if user != nil {
-			if pg, err := st.ShelfBooks(r.Context(), user.ID, 1, 3); err == nil {
-				data["ShelfBooks"] = pg.Items
+			if books, err := st.ShelfPreview(r.Context(), user.ID); err == nil {
+				data["ShelfBooks"] = books
 			}
 		}
 		// Каталоги верхнего уровня — для выпадающего меню «Каталоги» в шапке.
-		// Список может меняться после сканирования, поэтому грузим на каждой странице.
+		// Хранилище обновляет кэш после сканирования.
 		if cats, err := st.ListRootCatalogs(r.Context()); err == nil {
 			data["RootCatalogs"] = cats
 		}

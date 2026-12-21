@@ -149,6 +149,7 @@ func serveDemo(cfg config.Config) error {
 		return err
 	}
 	srv.SetStore(st)
+	st.StartPageCache()
 
 	done := make(chan struct{})
 	go func() {
@@ -168,6 +169,7 @@ func serveDemo(cfg config.Config) error {
 				}
 				srv.ReplaceDemoStore(next)
 				closeStore()
+				next.StartPageCache()
 				closeStore = closeNext
 				log.Info("demo data reset")
 			}

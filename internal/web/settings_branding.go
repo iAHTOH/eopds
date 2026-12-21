@@ -105,7 +105,7 @@ func (s *Server) effectiveBranding(r *http.Request, b store.Branding) EffectiveB
 		Tagline: strings.TrimSpace(b.Tagline),
 		About:   strings.TrimSpace(b.About),
 		LogoH:   brandingLogoHeight,
-		LogoURL: "/static/img/logo.webp",
+		LogoURL: "/static/img/logo.webp?v=" + assetVersion(),
 	}
 	if e.Title == "" {
 		e.Title = defTitle

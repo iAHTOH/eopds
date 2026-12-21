@@ -33,7 +33,10 @@ const clearCacheBatchSize = 10000
 // Работает порциями, чтобы не блокировать таблицу надолго. onProgress
 // вызывается после каждой порции (может быть nil).
 func (s *DBStore) ClearCachedMetadata(onProgress func(CacheProgress)) (ClearCacheResult, error) {
+	s.prefetchMu.Lock()
+	defer s.prefetchMu.Unlock()
 	var res ClearCacheResult
+	defer s.invalidateBookCards()
 
 	// 1) Обложки: сначала записи БД, затем файлы кеша.
 	//    Вид обложек не различаем: это целиком производные данные, они

@@ -33,9 +33,9 @@ func TestUpdatesPageWithCacheBustKeepsCSS(t *testing.T) {
 		// Абсолютные ссылки: с ними ?v= в адресе страницы не ломает
 		// подгрузку стилей из /static/.
 		for _, want := range []string{
-			`<link rel="stylesheet" href="/static/css/base.css">`,
-			`<link rel="stylesheet" href="/static/css/library.css">`,
-			`<link rel="stylesheet" href="/static/css/messages.css">`,
+			`<link rel="stylesheet" href="/static/css/base.css?v=` + assetVersion() + `">`,
+			`<link rel="stylesheet" href="/static/css/library.css?v=` + assetVersion() + `">`,
+			`<link rel="stylesheet" href="/static/css/messages.css?v=` + assetVersion() + `">`,
 		} {
 			if !strings.Contains(html, want) {
 				t.Fatalf("GET %s: в ответе нет %s", target, want)
@@ -117,6 +117,20 @@ func TestStaticCSSReachable(t *testing.T) {
 		}
 		if w.Body.Len() == 0 {
 			t.Fatalf("GET %s: пустое тело", p)
+		}
+	}
+}
+
+func TestThemeDeclaredBeforeStylesheets(t *testing.T) {
+	srv, _ := newTestServer(t)
+	for _, theme := range []string{"dark", "light"} {
+		w := do(t, srv, http.MethodGet, "/?theme="+theme, nil, nil)
+		page := w.Body.String()
+		meta := strings.Index(page, `<meta name="color-scheme" content="`+theme+`">`)
+		background := strings.Index(page, `background: var(--input-bg, Canvas)`)
+		stylesheet := strings.Index(page, `<link rel="stylesheet"`)
+		if w.Code != http.StatusOK || meta < 0 || background < meta || stylesheet < background {
+			t.Fatalf("%s theme is missing its initial color scheme or canvas before CSS", theme)
 		}
 	}
 }

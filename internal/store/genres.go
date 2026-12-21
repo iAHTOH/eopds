@@ -155,7 +155,11 @@ func (s *DBStore) SaveGenre(ctx context.Context, g Genre) error {
 	if err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.invalidateBookCards()
+	return nil
 }
 
 // AddGenreAlias registers an alternative input code and classifies existing
@@ -181,7 +185,11 @@ func (s *DBStore) AddGenreAlias(ctx context.Context, code string, id int64) erro
 	if err := s.restoreLegacyGenre(ctx, tx, code, id); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.invalidateBookCards()
+	return nil
 }
 
 func (s *DBStore) restoreLegacyGenre(ctx context.Context, tx *sql.Tx, code string, id int64) error {
@@ -236,5 +244,9 @@ func (s *DBStore) SetBookGenres(ctx context.Context, bookID int64, ids []int64) 
 	if err := s.linkMany(ctx, tx, "INSERT INTO book_genres (book_id, genre_id)", 2, args); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.invalidateBookCards()
+	return nil
 }

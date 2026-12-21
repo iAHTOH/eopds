@@ -106,27 +106,32 @@
       return;
     }
     const pattern = new RegExp(query.replace(/[.*+?^$(){}|[\]\\]/g, '\\$&'), 'giu');
-    for (const [index, book] of items.entries()) {
+    for (const [index, item] of items.entries()) {
+      const author = item.kind === 'author';
+      const id = encodeURIComponent(item.id);
       const link = document.createElement('a');
       link.id = 'site-suggestion-' + index;
       link.className = 'suggest-item';
-      link.href = '/library/book/' + encodeURIComponent(book.id);
+      link.href = author ? '/library/books?author=' + id : '/library/book/' + id;
       link.tabIndex = -1;
       link.setAttribute('role', 'option');
       link.setAttribute('aria-selected', 'false');
-      const image = document.createElement('img');
-      image.className = 'suggest-cover';
-      image.src = link.href + '/cover';
-      image.alt = '';
-      image.loading = 'lazy';
-      image.addEventListener('error', () => { image.src = '/static/img/eopds_nocover.webp'; }, {once: true});
+      if (!author) {
+        const image = document.createElement('img');
+        image.className = 'suggest-cover';
+        image.src = link.href + '/cover';
+        image.alt = '';
+        image.loading = 'lazy';
+        image.addEventListener('error', () => { image.src = '/static/img/eopds_nocover.webp'; }, {once: true});
+        link.append(image);
+      }
       const body = document.createElement('div');
       body.className = 'suggest-body';
-      appendText(body, 'suggest-title', book.title, pattern);
-      if (book.authors?.length) appendText(body, 'suggest-authors', book.authors.join(', '), pattern);
-      if (book.series?.length) appendText(body, 'suggest-series', book.series.join(', '), pattern);
-      if (book.annotation) appendText(body, 'suggest-annot', book.annotation, pattern);
-      link.append(image, body);
+      appendText(body, 'suggest-title', item.title, pattern);
+      if (item.authors?.length) appendText(body, 'suggest-authors', item.authors.join(', '), pattern);
+      if (item.series?.length) appendText(body, 'suggest-series', item.series.join(', '), pattern);
+      if (item.annotation) appendText(body, 'suggest-annot', item.annotation, pattern);
+      link.append(body);
       results.append(link);
     }
     results.hidden = false;

@@ -5,7 +5,7 @@
   </header>
   <div class="book-card book-detail">
     <div class="book-card-cover">
-      <img src="/library/book/{{.Book.ID}}/cover" width="160" alt="" onerror="this.onerror=null;this.src='/static/img/eopds_nocover.webp'">
+      <img src="/library/book/{{.Book.ID}}/cover" width="160" alt="" onerror="this.onerror=null;this.src='/static/img/eopds_nocover.webp?v={{assetVersion}}'">
     </div>
     <div class="book-card-content">
       <div class="book-detail-meta">
@@ -63,7 +63,7 @@
   <dialog class="book-genre-dialog" id="book-genre-dialog" aria-labelledby="book-genre-title">
     {{template "book_genre_form" .}}
   </dialog>
-  <script src="/static/js/book-genres.js" defer></script>
+  <script src="/static/js/book-genres.js?v={{assetVersion}}" defer></script>
   {{end}}
   {{end}}
 
@@ -76,7 +76,7 @@
 {{define "book_genre_form"}}
 <h2 class="section-title" id="book-genre-title">{{T "genres.edit_book"}}</h2>
 <form method="post" action="/library/book/{{.Book.ID}}/genres">
-  {{csrfField}}
+  {{csrfField $}}
   <label class="row"><span>{{T "genres.select"}}</span>
     <select name="genre" multiple size="8" {{if not .GenreEditorStandalone}}autofocus{{end}}>
     {{range .GenreGroups}}{{if ne .Code "unknown"}}
@@ -111,7 +111,7 @@
   {{if .User}}
   <div class="rating-pick-label">{{T "reviews.your_rating"}}:</div>
   <form class="rating-pick" id="rating-pick" method="post" action="/library/book/{{.Book.ID}}/rate">
-  {{csrfField}}
+  {{csrfField $}}
     <input type="hidden" name="score" id="rating-score" value="{{.Rating.MyScore}}">
     <div class="rating-widget" id="rating-widget" role="radiogroup" aria-label="{{T "reviews.your_rating"}}">
       {{$my := div2 .Rating.MyScore}}
@@ -152,7 +152,7 @@
 
   {{if .User}}
   <form class="comment-form" method="post" action="/library/book/{{.Book.ID}}/comment">
-  {{csrfField}}
+  {{csrfField $}}
     <textarea class="comment-input" name="body" rows="5" maxlength="{{.CommentMaxLen}}"
               placeholder="{{T "reviews.placeholder"}}" required></textarea>
     <div class="comment-form-foot">
@@ -173,7 +173,7 @@
         {{if .CanDelete}}
         <form class="comment-del" method="post" action="/library/book/{{.BookID}}/comment/{{.ID}}/delete"
               onsubmit="return confirm('{{T "reviews.confirm_delete"}}')">
-  {{csrfField}}
+  {{csrfField $}}
           <button type="submit" class="comment-del-btn" title="{{T "reviews.delete"}}">✕</button>
         </form>
         {{end}}

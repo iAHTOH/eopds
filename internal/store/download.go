@@ -212,6 +212,25 @@ func (s *DBStore) ReadingProgress(ctx context.Context, userID, bookID int64) (st
 
 // ShelfBooks возвращает книги на полке пользователя, последние добавленные
 // сверху (по added_at DESC, при равенстве — по book_id DESC), постранично.
+// ShelfPreview loads the three titles needed by the footer without counting
+// the whole shelf or reading unused book relations.
+func (s *DBStore) ShelfPreview(ctx context.Context, userID int64) ([]LibraryBook, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT b.id, b.title FROM bookshelf s JOIN books b ON b.id = s.book_id WHERE s.user_id="+s.ph(1)+" ORDER BY s.added_at DESC, b.id DESC LIMIT 3", userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var books []LibraryBook
+	for rows.Next() {
+		var book LibraryBook
+		if err := rows.Scan(&book.ID, &book.Title); err != nil {
+			return nil, err
+		}
+		books = append(books, book)
+	}
+	return books, rows.Err()
+}
+
 func (s *DBStore) ShelfBooks(ctx context.Context, userID int64, page, size int) (LibraryPage, error) {
 	if page < 1 {
 		page = 1

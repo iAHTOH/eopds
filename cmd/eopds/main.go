@@ -107,6 +107,7 @@ func serve() error {
 	ctxUpdate, cancelUpdate := context.WithCancel(context.Background())
 	defer cancelUpdate()
 	if st != nil {
+		defer st.Close()
 		srv.SetStore(st)
 		// Настройки журнала из БД («Настройки → Журнал») поверх ENV/конфига:
 		// то, что выбрал администратор в вебе, переживает перезапуск.
@@ -119,6 +120,9 @@ func serve() error {
 			log.Warn("применение конфигурации", "err", err)
 		}
 		installed, _ := st.IsInstalled(ctx)
+		if installed {
+			st.StartPageCache()
+		}
 		if !installed {
 			log.Info("система не установлена — требуется мастер установки")
 		}

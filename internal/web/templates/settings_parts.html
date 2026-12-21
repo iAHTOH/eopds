@@ -75,7 +75,7 @@
 <details class="form-section">
   <summary class="book-title">{{T "genres.add"}}</summary>
   <form method="post" action="/settings/genres">
-    {{csrfField}}
+    {{csrfField $}}
     <label class="row"><span>{{T "genres.code"}}</span><input name="code" required maxlength="64" pattern="[a-z0-9][a-z0-9_\-]*"></label>
     <label class="row"><span>{{T "genres.title_ru"}}</span><input name="title_ru" required maxlength="100"></label>
     <label class="row"><span>{{T "genres.title_en"}}</span><input name="title_en" maxlength="100"></label>
@@ -95,7 +95,7 @@
   <details class="form-section">
     <summary>{{.Name $.Lang}} <small class="muted">{{.Code}}</small></summary>
     <form method="post" action="/settings/genres">
-      {{csrfField}}
+      {{csrfField $}}
       <input type="hidden" name="id" value="{{.ID}}">
       <label class="row"><span>{{T "genres.title_ru"}}</span><input name="title_ru" value="{{.TitleRU}}" required maxlength="100"></label>
       <label class="row"><span>{{T "genres.title_en"}}</span><input name="title_en" value="{{.TitleEN}}" maxlength="100"></label>
@@ -107,7 +107,7 @@
       <div class="form-actions"><button class="btn" type="submit">{{T "settings.save"}}</button></div>
     </form>
     <form method="post" action="/settings/genres">
-      {{csrfField}}
+      {{csrfField $}}
       <input type="hidden" name="action" value="alias">
       <input type="hidden" name="id" value="{{.ID}}">
       <label class="row"><span>{{T "genres.alias"}}</span><input name="code" required maxlength="254"></label>

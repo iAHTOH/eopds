@@ -18,14 +18,14 @@
     </div>
     <div class="thread-actions">
       <form method="post" action="/messages/{{.Conv.ID}}/mute">
-        {{csrfField}}
+        {{csrfField $}}
         <input type="hidden" name="mute" value="{{if .Conv.MuteEmail}}0{{else}}1{{end}}">
         <button type="submit" class="btn btn-ghost">
           {{if .Conv.MuteEmail}}{{T "messages.unmute"}}{{else}}{{T "messages.mute"}}{{end}}
         </button>
       </form>
       <form method="post" action="/messages/{{.Conv.ID}}/hide" onsubmit="return confirm('{{T "messages.confirm_hide"}}');">
-        {{csrfField}}
+        {{csrfField $}}
         <button type="submit" class="btn btn-ghost btn-danger">{{T "messages.delete"}}</button>
       </form>
     </div>
@@ -59,7 +59,7 @@
   </section>
 
   <form method="post" action="/messages/{{.Conv.ID}}/send" class="card msg-form">
-    {{csrfField}}
+    {{csrfField $}}
     <label class="sr-only" for="msg-body">{{T "messages.placeholder"}}</label>
     <textarea id="msg-body" name="body" rows="3" maxlength="{{.MessageMaxLen}}"
               placeholder="{{T "messages.placeholder"}}" required></textarea>
@@ -69,5 +69,5 @@
     </div>
   </form>
 </div>
-<script src="/static/js/messages.js" defer></script>
+<script src="/static/js/messages.js?v={{assetVersion}}" defer></script>
 {{end}}

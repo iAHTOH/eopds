@@ -12,3 +12,8 @@ It is distributed under Apache License 2.0 (docs/third-party/fb2fix.LICENSE).
 WhatsApp connectivity uses whatsmeow by Tulir Asokan under MPL 2.0
 (docs/third-party/whatsmeow.LICENSE). QR codes use go-qrcode by Tom Harwood
 under the MIT license (docs/third-party/go-qrcode.LICENSE).
+
+WebP thumbnail encoding uses nativewebp by Hugo Smits under the MIT license
+(docs/third-party/nativewebp.LICENSE).
+Image decoding and resizing use golang.org/x/image under the BSD 3-Clause
+license (docs/third-party/go-x-image.LICENSE).

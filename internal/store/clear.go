@@ -23,6 +23,8 @@ func (s *DBStore) ClearLibrary(ctx context.Context) (ClearResult, error) {
 // Этапы: prepare, relations, aux, books, refs, catalogs, commit.
 // Нужен для плашки прогресса в UI: DELETE по 700k+ книг идёт минутами.
 func (s *DBStore) ClearLibraryProgress(ctx context.Context, onStage func(stage string)) (ClearResult, error) {
+	s.prefetchMu.Lock()
+	defer s.prefetchMu.Unlock()
 	stage := func(name string) {
 		if onStage != nil {
 			onStage(name)
@@ -95,7 +97,7 @@ func (s *DBStore) ClearLibraryProgress(ctx context.Context, onStage func(stage s
 	if err := tx.Commit(); err != nil {
 		return ClearResult{}, fmt.Errorf("store: clear: commit: %w", err)
 	}
-	s.InvalidateRandomBooks()
+	s.InvalidateLibraryCache()
 	// Кэши импорта ссылаются на удалённые id — обязательно сбросить.
 	s.ResetIngestCaches()
 	return res, nil
