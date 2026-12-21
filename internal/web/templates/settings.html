@@ -942,7 +942,7 @@
 
 {{$flash := .UpdFlash}}
 {{if $flash}}
-<div class="alert {{if or (eq $flash "applied") (eq $flash "latest")}}alert-ok{{else if eq $flash "found"}}alert-info{{end}}" role="status">
+<div class="alert {{if or (eq $flash "applied") (eq $flash "latest") (eq $flash "auto_on")}}alert-ok{{else if eq $flash "found"}}alert-info{{end}}" role="status">
   {{if and (or (eq $flash "failed") (eq $flash "no_socket") (eq $flash "local_image")) .UpdFlashDetail}}{{.UpdFlashDetail}}{{else}}{{T (printf "upd.flash.%s" $flash)}}{{end}}
 </div>
 {{end}}
@@ -1037,6 +1037,19 @@
   {{end}}
 </section>
 
+{{if .UpdCanApply}}
+<h2 class="section-title" id="auto-update">{{T "upd.auto_title"}}</h2>
+<section class="form-section">
+  <div class="alert alert-warn" role="note">{{T "upd.auto_warn"}}</div>
+  <p class="muted">{{T "upd.auto_hint"}}</p>
+  <form method="post" action="/settings/update/auto" class="inline-form">
+    {{csrfField $}}
+    <input type="hidden" name="auto" value="{{if .UpdAuto}}0{{else}}1{{end}}">
+    <button type="submit" class="btn{{if not .UpdAuto}} btn-accent{{end}}">{{if .UpdAuto}}{{T "upd.auto_off"}}{{else}}{{T "upd.auto_on"}}{{end}}</button>
+  </form>
+  <p class="muted small">{{if .UpdAuto}}{{T "upd.auto_state_on"}}{{else}}{{T "upd.auto_state_off"}}{{end}}</p>
+</section>
+{{end}}
 {{end}}
 
 <div class="alert alert-info upd-progress" id="upd-restart"

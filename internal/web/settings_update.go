@@ -62,6 +62,11 @@ func (s *Server) updateData(r *http.Request, data map[string]any) {
 	data["UpdPrerelease"] = s.cfg.UpdatePrerelease
 	// Обновление контейнера через Docker (helper пересоздаёт контейнер).
 	data["UpdDockerOTA"] = s.dockerOTAEnabled()
+	// Автообновление: сама настройка и признак того, что в этом окружении
+	// её есть чем применить (Docker OTA или подмена бинарника). В контейнере
+	// без docker-сокета переключатель не показываем: он ничего не изменит.
+	data["UpdAuto"] = s.autoUpdateEnabled()
+	data["UpdCanApply"] = (st.InContainer && s.dockerOTAEnabled()) || st.CanSelfUpdate
 	data["UpdOTA"] = ota
 	// Панель «Что нового»: несколько последних версий (кэш апдейтера).
 	data["UpdChangelog"] = changelogEntries(st)

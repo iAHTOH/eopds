@@ -114,6 +114,11 @@ func serve() error {
 		if err := srv.LoadLogSettings(ctx); err != nil {
 			log.Warn("настройки журнала", "err", err)
 		}
+		// Автообновление («Настройки → Обновления»): настройка и версия,
+		// на которой попытка уже падала, — из БД, переживают пересоздание.
+		if err := srv.LoadUpdateSettings(ctx); err != nil {
+			log.Warn("настройки автообновления", "err", err)
+		}
 		log.Info("БД подключена", "type", cfg.DBType, "version", version.String())
 		// Применяем config.json (root-администратор, каталоги сканирования).
 		if err := srv.ApplyConfigOnStart(ctx); err != nil {
@@ -133,6 +138,9 @@ func serve() error {
 	if !srv.StartUpdater(ctxUpdate) {
 		log.Info("самообновление неактивно", "interval", cfg.UpdateCheckInterval.String())
 	}
+	// Автоустановка обновлений (если включена в «Настройки → Обновления»):
+	// работает в ночном окне, сеть без нужды не трогает.
+	srv.StartAutoUpdate(ctxUpdate)
 	stopTelegram := srv.StartTelegram(ctxUpdate)
 	defer stopTelegram()
 	stopWhatsApp := srv.StartWhatsApp(ctxUpdate)

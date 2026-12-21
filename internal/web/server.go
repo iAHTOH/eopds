@@ -69,6 +69,11 @@ type Server struct {
 	// Меняются из «Настройки → Журнал» на лету, без перезапуска.
 	logs *logState
 
+	// autoUpdate — автообновление (Настройки → Обновления): настройка и
+	// версия, на которой попытка уже падала. Заполняется при старте из БД
+	// (LoadUpdateSettings), меняется из веба на лету.
+	autoUpdate *autoUpdateState
+
 	// mail — отправка исходящих писем (SMTP).
 	mail *mailService
 	// mailCheck — проверка адресов (синтаксис + MX) с кэшем.
@@ -109,6 +114,7 @@ func New(cfg config.Config, log *slog.Logger) (*Server, error) {
 	s := &Server{cfg: cfg, log: log, pages: make(map[string]*template.Template), i18n: bundle,
 		scan: newScanState(), clear: newClearState(), mailCheck: emailcheck.NewChecker(),
 		logs:         newLogState(cfg),
+		autoUpdate:   newAutoUpdateState(),
 		resetByEmail: newRateLimiter(resetPerEmailLimit, resetPerEmailWindow),
 		resetByIP:    newRateLimiter(resetPerIPLimit, resetPerIPWindow)}
 	s.mail = newMailService(s)
@@ -262,6 +268,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /settings/update", s.requireAuth(s.requireRole("admin", s.handleUpdatePage)))
 	mux.HandleFunc("POST /settings/update/check", s.requireAuth(s.requireRole("admin", s.handleUpdatePageCheck)))
 	mux.HandleFunc("POST /settings/update/apply", s.requireAuth(s.requireRole("admin", s.handleUpdatePageApply)))
+	mux.HandleFunc("POST /settings/update/auto", s.requireAuth(s.requireRole("admin", s.handleSaveAutoUpdate)))
 	// Обработчики дополнительно проверяют, может ли актор управлять целевым пользователем.
 	mux.HandleFunc("POST /settings/users/create", s.requireAuth(s.requireMinRole("moderator", s.handleUserCreate)))
 	mux.HandleFunc("POST /settings/users/{id}/role", s.requireAuth(s.requireRole("admin", s.handleUserRole)))
