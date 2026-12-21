@@ -23,7 +23,7 @@ RUN VERSION="$(cat /VERSION)" && \
     -X github.com/iAHTOH/eopds/internal/platform/version.BuildTime=${BUILDTIME}" \
     -o /out/eopds ./cmd/eopds
 
-FROM alpine:3.24
+FROM alpine:3.25
 RUN apk add --no-cache ca-certificates tzdata poppler-utils djvulibre font-dejavu \
     && adduser -D -u 1000 eopds \
     && mkdir -p /config /books \
