@@ -175,3 +175,21 @@ func TestReaderTemplateParses(t *testing.T) {
 		}
 	}
 }
+
+// TestReaderPDFKeepsStreaming: читалка PDF не должна отключать потоковое
+// чтение файла. С disableStream: true PDF.js сначала скачивает весь PDF
+// (книга на 100 МБ открывается минутами), поэтому читатель получает только
+// первую страницу после полной загрузки.
+func TestReaderPDFKeepsStreaming(t *testing.T) {
+	src, err := os.ReadFile(filepath.Join("static", "js", "reader-documents.js"))
+	if err != nil {
+		t.Fatalf("reader script: %v", err)
+	}
+	script := string(src)
+	if strings.Contains(script, "disableStream: true") {
+		t.Fatal("reader-documents.js отключает потоковое чтение PDF: большие книги не открываются")
+	}
+	if !strings.Contains(script, "disableAutoFetch: true") {
+		t.Fatal("reader-documents.js не отключает фоновую загрузку всего PDF")
+	}
+}

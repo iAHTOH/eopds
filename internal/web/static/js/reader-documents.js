@@ -94,7 +94,11 @@ async function openPDF() {
         cMapUrl: root + 'cmaps/', cMapPacked: true,
         standardFontDataUrl: root + 'standard_fonts/',
         wasmUrl: root + 'wasm/', iccUrl: root + 'iccs/',
-        disableAutoFetch: true, disableStream: true,
+        // disableStream отключает потоковое чтение: перед первой страницей
+        // PDF.js скачивает весь файл кусками (для книги 100 МБ это минуты).
+        // disableAutoFetch оставляем: он лишь отключает фоновую догрузку
+        // всего файла, нужные страницы запрашиваются по мере чтения.
+        disableAutoFetch: true,
         isEvalSupported: false, enableXfa: false,
     }).promise;
     let activePage;
