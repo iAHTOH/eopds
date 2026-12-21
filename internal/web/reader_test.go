@@ -205,4 +205,15 @@ func TestReaderDocumentWheelNavigation(t *testing.T) {
 	if !strings.Contains(string(src), "addEventListener('wheel'") {
 		t.Fatal("reader-documents.js не обрабатывает колесо мыши")
 	}
+	// При масштабе 1 страница должна вписываться в окно целиком, иначе
+	// колесо сначала прокручивает страницу и листает только у её края.
+	if !strings.Contains(string(src), "scrollBox.clientHeight * aspect") {
+		t.Fatal("reader-documents.js не вписывает страницу в окно по высоте")
+	}
+	// Читалку чаще открывают с телефона: листание свайпом обязательно.
+	for _, event := range []string{"'touchstart'", "'touchend'"} {
+		if !strings.Contains(string(src), event) {
+			t.Fatalf("reader-documents.js не листает свайпом: нет обработчика %s", event)
+		}
+	}
 }

@@ -80,8 +80,14 @@ async function checkedFetch(url, options) {
     return response;
 }
 
-function pageWidth() {
-    return Math.max(1, Math.min(scrollBox.clientWidth, 1000) * scale);
+// pageWidth вписывает страницу в окно чтения: при масштабе 1 она видна
+// целиком (и по ширине, и по высоте), поэтому колесо сразу листает, а не
+// прокручивает. При увеличении (scale > 1) появляется прокрутка.
+// aspect — отношение ширины страницы к её высоте.
+function pageWidth(aspect) {
+    const width = Math.min(scrollBox.clientWidth, 1000);
+    const fit = aspect > 0 ? Math.min(width, scrollBox.clientHeight * aspect) : width;
+    return Math.max(1, Math.floor(fit * scale));
 }
 
 async function openPDF() {
@@ -107,7 +113,7 @@ async function openPDF() {
         async display(page) {
             const pdfPage = await pdf.getPage(page);
             const base = pdfPage.getViewport({scale: 1});
-            const viewport = pdfPage.getViewport({scale: pageWidth() / base.width});
+            const viewport = pdfPage.getViewport({scale: pageWidth(base.width / base.height) / base.width});
             const density = Math.min(window.devicePixelRatio || 1, 2,
                 Math.sqrt(10000000 / (viewport.width * viewport.height)),
                 8192 / Math.max(viewport.width, viewport.height));
@@ -148,7 +154,7 @@ async function openDjVu() {
             image.alt = `${page} / ${pages}`;
             image.src = await load(page);
             await image.decode();
-            image.style.width = pageWidth() + 'px';
+            image.style.width = pageWidth(image.naturalWidth / image.naturalHeight) + 'px';
             image.style.height = 'auto';
             body.replaceChildren(image);
             for (const [number, request] of cache) {
@@ -255,6 +261,31 @@ menu.addEventListener('keydown', e => { if (e.key === 'Escape') menu.open = fals
 window.addEventListener('blur', () => { menu.open = false; });
 document.addEventListener('keydown', handleKey);
 scrollBox.addEventListener('scroll', () => { menu.open = false; }, {passive: true});
+// На устройствах с касанием (чаще всего мобильный) страницы листает
+// горизонтальный свайп: палец влево — вперёд, вправо — назад. Вертикальные
+// движения и увеличение двумя пальцами не перехватываем.
+if (kind !== 'epub') {
+    let touchX = 0, touchY = 0, touchAt = 0, tracking = false;
+    scrollBox.addEventListener('touchstart', event => {
+        tracking = event.touches.length === 1;
+        if (!tracking) return;
+        touchX = event.touches[0].clientX;
+        touchY = event.touches[0].clientY;
+        touchAt = event.timeStamp;
+    }, {passive: true});
+    scrollBox.addEventListener('touchend', event => {
+        if (!tracking) return;
+        tracking = false;
+        const touch = event.changedTouches[0];
+        if (!touch || event.timeStamp - touchAt > 800) return;
+        const dx = touch.clientX - touchX;
+        const dy = touch.clientY - touchY;
+        if (Math.abs(dx) < 50 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+        navigate(dx < 0 ? 1 : -1);
+    }, {passive: true});
+    scrollBox.addEventListener('touchcancel', () => { tracking = false; }, {passive: true});
+}
+
 // Колесо мыши листает страницы, когда прокручивать в этом направлении уже
 // некуда: увеличенную страницу сначала докручиваем до края, как в FB2.
 // Для EPUB прокруткой и перелистыванием управляет foliate.
@@ -289,11 +320,13 @@ async function start() {
         total = renderer.pages;
         const position = /^page:(\d+)$/.exec(body.dataset.position);
         await displayPage(position ? Number(position[1]) : 1, true);
-        let lastWidth = scrollBox.clientWidth;
+        let lastSize = scrollBox.clientWidth + 'x' + scrollBox.clientHeight;
         let timer;
         const observer = new ResizeObserver(() => {
-            if (lastWidth === scrollBox.clientWidth) return;
-            lastWidth = scrollBox.clientWidth;
+            // Размер страницы зависит и от ширины, и от высоты окна чтения.
+            const size = scrollBox.clientWidth + 'x' + scrollBox.clientHeight;
+            if (lastSize === size) return;
+            lastSize = size;
             clearTimeout(timer);
             timer = setTimeout(() => displayPage(current, false), 150);
         });
