@@ -9,20 +9,23 @@
 # скрипт запускает владелец демо на своём хосте после обновления образа.
 #
 # Использование:
-#   EOPDS_DEMO_BOOKS=/path/to/books sh scripts/demo-docs.sh
+#   EOPDS_DEMO_BOOKS=/path/to/books EOPDS_DEMO_SEED=/path/to/seed \
+#     sh scripts/demo-docs.sh
 #
 # Переменные:
-#   EOPDS_DEMO_BOOKS    каталог демо-книг (обязательно)
-#   EOPDS_DEMO_COMPOSE  каталог compose-проекта демо; если задан, после
-#                       сборки книги пересобирается эталон и перезапускается демо
-#   EOPDS_DEMO_IMAGE    образ EOPDS (по умолчанию ghcr.io/iahtoh/eopds:latest)
-#   EOPDS_DEMO_FOLDER   папка книги в демо-каталоге (по умолчанию «Документация»)
+#   EOPDS_DEMO_BOOKS      каталог демо-книг (обязательно)
+#   EOPDS_DEMO_SEED       каталог эталона SQLite; если задан, эталон
+#                         пересобирается, иначе обновится только книга
+#   EOPDS_DEMO_CONTAINER  контейнер демо для перезапуска (по умолчанию eopds-demo)
+#   EOPDS_DEMO_IMAGE      образ EOPDS (по умолчанию ghcr.io/iahtoh/eopds:latest)
+#   EOPDS_DEMO_FOLDER     папка книги в демо-каталоге (по умолчанию «Документация»)
 set -eu
 
 repo=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 books=${EOPDS_DEMO_BOOKS:?укажите EOPDS_DEMO_BOOKS: каталог демо-книг}
 image=${EOPDS_DEMO_IMAGE:-ghcr.io/iahtoh/eopds:latest}
 folder=${EOPDS_DEMO_FOLDER:-Документация}
+container=${EOPDS_DEMO_CONTAINER:-eopds-demo}
 book="$folder/Руководство EOPDS.epub"
 
 if [ ! -d "$books" ]; then
@@ -39,12 +42,23 @@ docker run --rm --user 0:0 \
 	-v "$books:/books" \
 	"$image" docs-epub --src /repo/docs --root /repo --out "/books/$book"
 
-if [ -n "${EOPDS_DEMO_COMPOSE:-}" ]; then
-	# Эталон собирается заново, иначе сканер не увидит новую книгу
-	# (demo-seed --if-missing уже не пересобирает существующий эталон).
-	cd "$EOPDS_DEMO_COMPOSE"
-	docker compose run --rm --no-deps eopds-demo-seed demo-seed
-	docker compose restart eopds-demo
+if [ -n "${EOPDS_DEMO_SEED:-}" ]; then
+	if [ ! -d "$EOPDS_DEMO_SEED" ]; then
+		echo "нет каталога эталона: $EOPDS_DEMO_SEED" >&2
+		exit 1
+	fi
+	# Эталон собирается заново: demo-seed не пересобирает существующий.
+	docker run --rm --user 1000:1000 \
+		-e DEMO_MODE=true \
+		-e EOPDS_ROOT_LIB=/books \
+		-e EOPDS_DEMO_DIR=/seed \
+		-v "$books:/books:ro" \
+		-v "$EOPDS_DEMO_SEED:/seed" \
+		"$image" demo-seed
+	# Демо читает эталон при старте: без перезапуска книга не появится.
+	if docker inspect "$container" >/dev/null 2>&1; then
+		docker restart "$container" >/dev/null
+	fi
 fi
 
 echo "готово: $books/$book"

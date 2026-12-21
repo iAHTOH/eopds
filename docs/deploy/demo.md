@@ -97,15 +97,16 @@ docker compose run --rm --no-deps eopds-demo-seed demo-seed
 
 ```bash
 EOPDS_DEMO_BOOKS=/srv/eopds-demo/books \
-EOPDS_DEMO_COMPOSE=/srv/eopds-demo \
+EOPDS_DEMO_SEED=/srv/eopds-demo/seed \
 sh scripts/demo-docs.sh
 ```
 
-`EOPDS_DEMO_BOOKS` — каталог демо-книг. Если задан `EOPDS_DEMO_COMPOSE`
-(каталог compose-проекта демо), скрипт сразу пересобирает эталон
-и перезапускает сервис; иначе книгу достаточно пересобрать и обновить
-эталон вручную. Образ берётся из `EOPDS_DEMO_IMAGE`, по умолчанию
-`ghcr.io/iahtoh/eopds:latest`. Книгу можно собрать и без скрипта:
+`EOPDS_DEMO_BOOKS` — каталог демо-книг. Если задан `EOPDS_DEMO_SEED`
+(каталог эталона), скрипт пересобирает эталон и перезапускает контейнер
+демо (`EOPDS_DEMO_CONTAINER`, по умолчанию `eopds-demo`); без него
+обновится только книга. Образ берётся из `EOPDS_DEMO_IMAGE`, по
+умолчанию `ghcr.io/iahtoh/eopds:latest`. Книгу можно собрать и без
+скрипта:
 
 ```bash
 docker run --rm --user 0:0 -v "$PWD:/repo:ro" -v "$BOOKS:/books" \
