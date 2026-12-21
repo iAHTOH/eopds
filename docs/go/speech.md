@@ -27,9 +27,17 @@
 (`F12` → Console):
 
 ```js
+// 1. Какие русские голоса видит браузер
 speechSynthesis.getVoices()
   .filter(v => v.lang.toLowerCase().startsWith('ru'))
-  .map(v => v.name + ' (' + v.lang + '), ' + (v.localService ? 'на устройстве' : 'сеть'))
+  .map(v => v.name + ' (' + v.lang + '), ' + (v.localService ? 'на устройстве' : 'сеть'));
+
+// 2. Проиграть фразу первым русским голосом из списка
+const utterance = new SpeechSynthesisUtterance('Проверка озвучки');
+utterance.voice = speechSynthesis.getVoices()
+  .find(v => v.lang.toLowerCase().startsWith('ru'));
+utterance.lang = utterance.voice?.lang || 'ru-RU';
+speechSynthesis.speak(utterance);
 ```
 
 Пустой список означает, что в системе нет голосов для этого языка (или
@@ -43,12 +51,17 @@ Firefox, Chromium и Chrome на Linux берут локальные голос�
 Если установлен только `espeak-ng`, звучание будет машинным: это нормальное
 поведение `espeak-ng`, а не ошибка EOPDS.
 
-Проверить, что видит система:
+Проверить, что видит система (Manjaro, Arch и производные):
 
 ```sh
-spd-say -L | grep -i russian     # список русских голосов
-spd-say -l ru "Проверка озвучки" # озвучить фразу
+systemctl --user status speech-dispatcher.socket  # служба запущена
+spd-say -L | grep -i russian                      # список русских голосов
+spd-say -l ru "Проверка озвучки"                  # озвучить фразу
 ```
+
+Строки `spd-say -L` состоят из имени голоса, языка и варианта, например
+`Russian+irina ru irina`. Если служба не запущена, включите юнит
+`speech-dispatcher.socket` (он же `speech-dispatcher.service`).
 
 Поставить разборчивый русский голос — [RHVoice](https://wiki.archlinux.org/title/RHVoice):
 
@@ -60,7 +73,8 @@ sudo pacman -S rhvoice rhvoice-language-russian rhvoice-voice-irina
 `elena`, `irina`, `tatiana`, `victoria`, мужские — `aleksandr`,
 `artemiy`, `mikhail`, `pavel`, `yuriy`, `timofey`, `evgeniy-rus`.
 Пакеты голосов называются `rhvoice-voice-<имя>`, полный список
-показывает `pacman -Ss rhvoice-voice`.
+показывает `pacman -Ss rhvoice-voice`. В других дистрибутивах названия
+отличаются: в Debian и Ubuntu посмотрите `apt search rhvoice`.
 
 После установки:
 
@@ -94,20 +108,40 @@ Chrome на Android использует системный движок син�
 4. В Google Синтезе речи есть «Установить голосовые данные» — офлайн-голоса
    для работы без сети.
 
+Проверка: в настройках синтеза речи нажмите «Прослушать образец». Если
+пользуетесь отладкой по adb, текущий движок и скорость видно так:
+
+```sh
+adb shell settings get secure tts_default_synth  # выбранный движок
+adb shell settings get secure tts_default_rate   # системная скорость
+```
+
 После смены настройки страницу читалки нужно перезагрузить.
 
 ## iPhone и iPad
 
 «Настройки» → «Универсальный доступ» → «Устная речь» → «Голоса» →
 «Русский»: скачать нужные голоса, в том числе варианты «Улучшенное
-качество». Safari использует системные голоса; после скачивания голоса
-появятся в меню читалки, страницу нужно перезагрузить.
+качество».
+
+Проверка: нажмите на голос в этом списке — iOS продиктует образец.
+Safari использует системные голоса; после скачивания голоса появятся в
+меню читалки, страницу нужно перезагрузить (если не появились —
+закрыть вкладку и открыть заново).
 
 ## macOS
 
 «Системные настройки» → «Универсальный доступ» → «Устная речь» →
-«Системный голос» → «Управление голосами…»: отметить русские голоса и
-скачать их. Safari и Chrome используют эти голоса.
+«Системный голос» → «Управление голосами…» → «Русский»: отметить русские
+голоса (например, Milena, Yuri) и скачать их, при желании вариант
+«Улучшенное качество». Safari и Chrome используют эти голоса.
+
+Проверка в терминале:
+
+```sh
+say -v '?' | grep -i ru            # установленные русские голоса
+say -v Milena "Проверка озвучки"   # озвучить фразу выбранным голосом
+```
 
 ## Windows
 
@@ -115,6 +149,20 @@ Chrome на Android использует системный движок син�
 «Добавить голоса» → «Русский» (Microsoft Irina, Pavel, Dmitry). Chrome и
 Firefox используют эти голоса; Chrome дополнительно может предлагать
 сетевые голоса Google — в меню читалки они помечены «сеть».
+
+Проверка в Windows PowerShell:
+
+```powershell
+Add-Type -AssemblyName System.Speech
+$speech = New-Object System.Speech.Synthesis.SpeechSynthesizer
+$speech.GetInstalledVoices() | ForEach-Object {
+  $_.VoiceInfo.Name + ' — ' + $_.VoiceInfo.Culture
+}
+$speech.Speak('Проверка озвучки')
+```
+
+Чтобы озвучить конкретным голосом, возьмите имя из списка выше и вызовите
+`$speech.SelectVoice('Microsoft Irina Desktop')` перед `Speak`.
 
 ## Если голос звучит плохо
 
