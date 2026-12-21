@@ -193,3 +193,16 @@ func TestReaderPDFKeepsStreaming(t *testing.T) {
 		t.Fatal("reader-documents.js не отключает фоновую загрузку всего PDF")
 	}
 }
+
+// TestReaderDocumentWheelNavigation: в читалке документов колесо мыши должно
+// перелистывать страницы, как в FB2-читалке. Иначе на PDF остаётся только
+// прыжок по номеру страницы.
+func TestReaderDocumentWheelNavigation(t *testing.T) {
+	src, err := os.ReadFile(filepath.Join("static", "js", "reader-documents.js"))
+	if err != nil {
+		t.Fatalf("reader script: %v", err)
+	}
+	if !strings.Contains(string(src), "addEventListener('wheel'") {
+		t.Fatal("reader-documents.js не обрабатывает колесо мыши")
+	}
+}

@@ -255,6 +255,24 @@ menu.addEventListener('keydown', e => { if (e.key === 'Escape') menu.open = fals
 window.addEventListener('blur', () => { menu.open = false; });
 document.addEventListener('keydown', handleKey);
 scrollBox.addEventListener('scroll', () => { menu.open = false; }, {passive: true});
+// Колесо мыши листает страницы, когда прокручивать в этом направлении уже
+// некуда: увеличенную страницу сначала докручиваем до края, как в FB2.
+// Для EPUB прокруткой и перелистыванием управляет foliate.
+if (kind !== 'epub') {
+    let lastWheel = -Infinity;
+    scrollBox.addEventListener('wheel', event => {
+        if (dialog.open || event.ctrlKey || !event.deltaY) return;
+        const down = event.deltaY > 0;
+        const room = down
+            ? scrollBox.scrollHeight - scrollBox.clientHeight - scrollBox.scrollTop
+            : scrollBox.scrollTop;
+        if (room > 1) return;
+        event.preventDefault();
+        if (event.timeStamp - lastWheel < 250) return;
+        lastWheel = event.timeStamp;
+        navigate(down ? 1 : -1);
+    }, {passive: false});
+}
 document.addEventListener('visibilitychange', () => { if (document.hidden) saveProgress(true); });
 window.addEventListener('pagehide', () => saveProgress(true));
 
