@@ -48,6 +48,8 @@ func (s *Server) demoGuard(mux *http.ServeMux, next http.Handler) http.Handler {
 		}
 		format := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("fmt")))
 		if route == "GET /library/book/{id}/html" ||
+			route == "GET /library/book/{id}/reader/pages" ||
+			route == "GET /library/book/{id}/reader/page/{page}" ||
 			route == "GET /library/book/{id}/download" &&
 				(format == "zip" || format == "fb2+zip" || strings.HasPrefix(format, "epub") || format == "kepub") {
 			select {

@@ -141,4 +141,18 @@ func TestDjVuMetadataAndCover(t *testing.T) {
 	if err != nil || format != "jpeg" || cfg.Width > 400 || cfg.Height > 600 {
 		t.Fatalf("DjVu cover: %+v %s %v", cfg, format, err)
 	}
+	if pages, err := DjVuPageCount(t.Context(), f, info.Size()); err != nil || pages != 1 {
+		t.Fatalf("DjVu pages: %d %v", pages, err)
+	}
+	raw, err := os.ReadFile(djvu)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := DjVuPage(t.Context(), bytes.NewReader(raw), info.Size(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg, typ, err := image.DecodeConfig(bytes.NewReader(data)); err != nil || typ != "jpeg" || cfg.Width > 1600 || cfg.Height > 2400 {
+		t.Fatalf("DjVu page: %+v %s %v", cfg, typ, err)
+	}
 }

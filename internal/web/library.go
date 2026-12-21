@@ -492,6 +492,7 @@ func (s *Server) handleLibraryBook(w http.ResponseWriter, r *http.Request) {
 	// Можно ли получить файл: для ограниченных книг шаблон показывает
 	// плашку вместо кнопок скачивания (проверка в обработчике — mayDownloadBook).
 	data["CanDownloadBook"] = mayDownloadBook(u, book)
+	data["CanReadBook"] = readerKind(book.Format) != ""
 	// Одноразовые сообщения после оценки/отзыва.
 	if k := takeFlash(w, r, "book", "ok"); k != "" {
 		data["FlashOK"] = s.tr(r)(k)

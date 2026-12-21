@@ -28,7 +28,7 @@ open it at full size.
 
 ## Features
 
-- **Read on a phone or computer.** The FB2 reader saves your place and supports footnotes, illustrations, and jumping to a page.
+- **Read on a phone or computer.** The online reader supports FB2, PDF, DjVu and EPUB, with saved reading positions, page navigation, illustrations and adjustable text size or zoom.
 - **Personalize the interface.** Switch between light and dark themes with one button. Switch between English and Russian from the header or mobile menu.
 - **Browse large collections.** Search by title, author, or series, browse FictionBook genres and new arrivals, and keep a personal bookshelf. A book can belong to several genres. Book pages show covers, descriptions, ratings, and reviews.
 - **Use OPDS and download books.** Connect a reading app over OPDS 1.2 or 2.0. Download original files or convert FB2 to EPUB 2, EPUB 3, or Kobo EPUB.

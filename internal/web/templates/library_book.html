@@ -38,7 +38,7 @@
           <a class="dl-link" href="/library/book/{{.Book.ID}}/download?fmt=kepub">kepub</a>
           {{end}}
         </p>
-        {{if eq .Book.Format "fb2"}}
+        {{if .CanReadBook}}
         <p class="read-row"><a class="dl-link read-wide" href="/library/book/{{.Book.ID}}/read">{{T "lib.read"}}</a></p>
         {{end}}
         {{else}}

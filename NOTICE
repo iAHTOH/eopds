@@ -17,3 +17,11 @@ WebP thumbnail encoding uses nativewebp by Hugo Smits under the MIT license
 (docs/third-party/nativewebp.LICENSE).
 Image decoding and resizing use golang.org/x/image under the BSD 3-Clause
 license (docs/third-party/go-x-image.LICENSE).
+
+PDF rendering uses Mozilla PDF.js 6.5.438 (Apache License 2.0).
+EPUB rendering uses Foliate.js by John Factotum, revision
+78914aef4466eb960965702401634c2cb348e9b1 (MIT), and zip.js 2.8.22
+by Gildas Lormeau (BSD 3-Clause). Their licenses and PDF.js resource
+licenses are included under internal/web/static/vendor. The Foliate.js
+copy disables scripts in publication frames and external resource loading,
+and uses viewport-relative zoom for fixed-layout publications.

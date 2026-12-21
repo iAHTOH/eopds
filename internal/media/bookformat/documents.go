@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/iAHTOH/eopds/internal/media/fb2"
 	meta "github.com/iAHTOH/eopds/internal/media/metadata"
@@ -99,18 +100,9 @@ func inspectDocument(ctx context.Context, filename, format string, wantMetadata,
 			return m, fb2.Cover{Data: raw, ContentType: "image/jpeg"}, nil
 		}
 	} else {
-		raw, err = renderDjVu(ctx, file)
+		raw, err = renderDjVuJPEG(ctx, file, 1, 400, 600)
 		if err == nil {
-			cfg, _, decodeErr := image.DecodeConfig(bytes.NewReader(raw))
-			if decodeErr == nil && cfg.Width > 0 && cfg.Width <= 400 && cfg.Height > 0 && cfg.Height <= 600 {
-				img, _, decodeErr := image.Decode(bytes.NewReader(raw))
-				if decodeErr == nil {
-					var out bytes.Buffer
-					if jpeg.Encode(&out, img, &jpeg.Options{Quality: 85}) == nil {
-						return m, fb2.Cover{Data: out.Bytes(), ContentType: "image/jpeg"}, nil
-					}
-				}
-			}
+			return m, fb2.Cover{Data: raw, ContentType: "image/jpeg"}, nil
 		}
 	}
 	if err != nil {
@@ -119,9 +111,33 @@ func inspectDocument(ctx context.Context, filename, format string, wantMetadata,
 	return m, fb2.Cover{}, fb2.ErrNoCover
 }
 
-func renderDjVu(ctx context.Context, file string) ([]byte, error) {
+func renderDjVuJPEG(ctx context.Context, file string, page, width, height int) ([]byte, error) {
+	raw, err := renderDjVu(ctx, file, page, width, height)
+	if err != nil {
+		return nil, err
+	}
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(raw))
+	if err != nil || cfg.Width <= 0 || cfg.Width > width || cfg.Height <= 0 || cfg.Height > height {
+		return nil, fmt.Errorf("invalid DjVu page dimensions")
+	}
+	img, _, err := image.Decode(bytes.NewReader(raw))
+	if err != nil {
+		return nil, err
+	}
+	var out bytes.Buffer
+	if err = jpeg.Encode(&out, img, &jpeg.Options{Quality: 85}); err != nil {
+		return nil, err
+	}
+	return out.Bytes(), nil
+}
+
+func renderDjVu(ctx context.Context, file string, page, width, height int) ([]byte, error) {
+	file, err := filepath.Abs(file)
+	if err != nil {
+		return nil, err
+	}
 	// TIFF output must be seekable for ddjvu.
-	out, err := os.CreateTemp("", "eopds-cover-*.tiff")
+	out, err := os.CreateTemp("", "eopds-djvu-*.tiff")
 	if err != nil {
 		return nil, err
 	}
@@ -130,7 +146,7 @@ func renderDjVu(ctx context.Context, file string) ([]byte, error) {
 	if err = out.Close(); err != nil {
 		return nil, err
 	}
-	if _, err = documentCommand(ctx, maxCover, "ddjvu", "-format=tiff", "-page=1", "-size=400x600", file, name); err != nil {
+	if _, err = documentCommand(ctx, maxCover, "ddjvu", "-format=tiff", "-page="+strconv.Itoa(page), fmt.Sprintf("-size=%dx%d", width, height), file, name); err != nil {
 		return nil, err
 	}
 	r, err := os.Open(name)
@@ -142,6 +158,45 @@ func renderDjVu(ctx context.Context, file string) ([]byte, error) {
 	if err == nil && len(data) > maxCover {
 		err = ErrMetadataTooLarge
 	}
+	return data, err
+}
+
+// DjVuPageCount reads the document directory without decoding its pages.
+func DjVuPageCount(ctx context.Context, r io.Reader, size int64) (int, error) {
+	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
+	defer cancel()
+	var pages int
+	err := withFile(ctx, r, size, func(file *os.File) error {
+		name, err := filepath.Abs(file.Name())
+		if err != nil {
+			return err
+		}
+		raw, err := documentCommand(ctx, 1024, "djvused", "-e", "n", name)
+		if err != nil {
+			return err
+		}
+		pages, err = strconv.Atoi(strings.TrimSpace(string(raw)))
+		if err != nil || pages < 1 {
+			return fmt.Errorf("invalid DjVu page count")
+		}
+		return nil
+	})
+	return pages, err
+}
+
+// DjVuPage renders a single page at a bounded resolution suitable for zooming.
+func DjVuPage(ctx context.Context, r io.Reader, size int64, page int) ([]byte, error) {
+	if page < 1 {
+		return nil, fmt.Errorf("invalid DjVu page number")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
+	defer cancel()
+	var data []byte
+	err := withFile(ctx, r, size, func(file *os.File) error {
+		var err error
+		data, err = renderDjVuJPEG(ctx, file.Name(), page, 1600, 2400)
+		return err
+	})
 	return data, err
 }
 

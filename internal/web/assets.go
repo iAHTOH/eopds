@@ -41,7 +41,7 @@ func buildStaticAssets() staticAssets {
 		_, _ = digest.Write([]byte(name))
 		_, _ = digest.Write(sum[:])
 		a := staticAsset{data: data, etag: hex.EncodeToString(sum[:])}
-		if path.Ext(name) == ".css" || path.Ext(name) == ".js" {
+		if path.Ext(name) == ".css" || path.Ext(name) == ".js" || path.Ext(name) == ".mjs" {
 			var buf bytes.Buffer
 			zip := gzip.NewWriter(&buf)
 			_, _ = zip.Write(data)

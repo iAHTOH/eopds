@@ -1,13 +1,108 @@
 package web
 
 import (
+	"archive/zip"
 	"bytes"
+	"context"
+	"fmt"
 	"html/template"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/iAHTOH/eopds/internal/store"
 )
+
+func TestDocumentReaderRoutes(t *testing.T) {
+	srv, st := newTestServer(t)
+	ctx := context.Background()
+	dir := t.TempDir()
+	contents := []byte("0123456789")
+	if err := os.WriteFile(filepath.Join(dir, "manual.pdf"), contents, 0600); err != nil {
+		t.Fatal(err)
+	}
+	archive, err := os.Create(filepath.Join(dir, "books.zip"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	zw := zip.NewWriter(archive)
+	entry, err := zw.Create("nested/novel.epub")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = entry.Write(contents); err != nil {
+		t.Fatal(err)
+	}
+	if err = zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err = archive.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range []store.IngestBook{
+		{BookPath: "//" + dir, RelPath: ".", Filename: "manual.pdf", Format: "pdf", Title: "Manual", Restricted: true},
+		{BookPath: "//" + filepath.Join(dir, "books.zip"), RelPath: "books.zip", Filename: "nested/novel.epub", Format: "epub", Title: "Novel"},
+		{BookPath: "//" + dir, RelPath: ".", Filename: "notes.docx", Format: "docx", Title: "Notes"},
+	} {
+		book, err := st.ImportBook(ctx, b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := fmt.Sprintf("/library/book/%d", book.BookID)
+		hdr := adminHdr()
+		card := do(t, srv, http.MethodGet, path, nil, hdr)
+		read := do(t, srv, http.MethodGet, path+"/read", nil, hdr)
+		if b.Format == "docx" {
+			if read.Code != http.StatusSeeOther || strings.Contains(card.Body.String(), `href="`+path+`/read"`) {
+				t.Fatalf("unsupported format reader: %d", read.Code)
+			}
+			continue
+		}
+		if read.Code != http.StatusOK || !strings.Contains(read.Body.String(), `data-kind="`+b.Format+`"`) ||
+			!strings.Contains(card.Body.String(), `href="`+path+`/read"`) {
+			t.Fatalf("%s reader: %d", b.Format, read.Code)
+		}
+		source := path + "/reader/source"
+		if got := do(t, srv, http.MethodGet, source, nil, nil); got.Code != http.StatusSeeOther {
+			t.Fatalf("guest source status: %d", got.Code)
+		}
+		if b.Restricted {
+			uid := seedPeer(t, st, "documentreader")
+			if _, err := st.(*store.DBStore).DB().ExecContext(ctx, "UPDATE users SET allow_adult = 0 WHERE id = ?", uid); err != nil {
+				t.Fatal(err)
+			}
+			other := map[string]string{"Authorization": "Basic " + basicAuth("documentreader", "password")}
+			for _, endpoint := range []string{source, path + "/read"} {
+				if got := do(t, srv, http.MethodGet, endpoint, nil, other); got.Code != http.StatusForbidden {
+					t.Fatalf("restricted reader %s: %d", endpoint, got.Code)
+				}
+			}
+		}
+		hdr["Range"] = "bytes=2-5"
+		response := do(t, srv, http.MethodGet, source, nil, hdr)
+		if b.Format == "pdf" {
+			if response.Code != http.StatusPartialContent || response.Body.String() != "2345" || response.Header().Get("Content-Range") != "bytes 2-5/10" {
+				t.Fatalf("PDF range: %d %q %v", response.Code, response.Body.String(), response.Header())
+			}
+		} else if response.Code != http.StatusOK || !bytes.Equal(response.Body.Bytes(), contents) || response.Header().Get("Accept-Ranges") != "" {
+			t.Fatalf("ZIP stream: %d %q %v", response.Code, response.Body.String(), response.Header())
+		}
+		delete(hdr, "Range")
+		position := "page:7"
+		if b.Format == "epub" {
+			position = "epubcfi(/6/2[chapter]!/4/2/2/1:19[" + strings.Repeat("a", 100) + "])"
+		}
+		if saved := do(t, srv, http.MethodPost, path+"/progress", url.Values{"position": {position}}, hdr); saved.Code != http.StatusNoContent {
+			t.Fatalf("save position: %d", saved.Code)
+		}
+		if restored := do(t, srv, http.MethodGet, path+"/read", nil, hdr); !strings.Contains(restored.Body.String(), position) {
+			t.Fatal("reading position was not restored")
+		}
+	}
+}
 
 func TestParsePercent(t *testing.T) {
 	cases := map[string]float64{

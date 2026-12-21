@@ -18,6 +18,18 @@ var errTooLarge = errors.New("reader: source too large")
 // (включая тексты с base64-иллюстрациями).
 const maxReaderSource = 64 << 20
 
+func readerKind(format string) string {
+	format = strings.ToLower(format)
+	switch format {
+	case "fb2", "pdf", "epub":
+		return format
+	case "djvu", "djv":
+		return "djvu"
+	default:
+		return ""
+	}
+}
+
 func (s *Server) handleBookRead(w http.ResponseWriter, r *http.Request) {
 	st := s.getStore()
 	if st == nil {
@@ -37,8 +49,8 @@ func (s *Server) handleBookRead(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Читалка поддерживает только FB2 (для прочих форматов — скачивание).
-	if !strings.EqualFold(book.Format, "fb2") {
+	kind := readerKind(book.Format)
+	if kind == "" {
 		http.Redirect(w, r, "/library/book/"+strconv.FormatInt(id, 10), http.StatusSeeOther)
 		return
 	}
@@ -46,6 +58,7 @@ func (s *Server) handleBookRead(w http.ResponseWriter, r *http.Request) {
 	data := s.libData(r, "books")
 	data["MobileSearch"] = false
 	data["ReaderMode"] = true
+	data["ReaderKind"] = kind
 	data["Book"] = book
 
 	// Открытие читалки кладёт книгу на полку пользователя (как и скачивание)
@@ -65,6 +78,7 @@ func (s *Server) handleBookRead(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	data["StartPercent"] = parsePercent(pos)
+	data["StartPosition"] = pos
 
 	s.render(w, r, "reader", data)
 }
@@ -87,6 +101,10 @@ func (s *Server) handleBookHTML(w http.ResponseWriter, r *http.Request) {
 	}
 	if !mayDownloadBook(currentUser(r), book) {
 		s.denyRestrictedBooks(w, r)
+		return
+	}
+	if readerKind(book.Format) != "fb2" {
+		http.NotFound(w, r)
 		return
 	}
 	src, err := st.BookFile(r.Context(), id)
@@ -125,12 +143,23 @@ func (s *Server) handleBookProgress(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := atoi64(r.PathValue("id"))
+	book, err := st.GetBook(r.Context(), id)
+	if err != nil || readerKind(book.Format) == "" {
+		http.NotFound(w, r)
+		return
+	}
+	if !mayDownloadBook(currentUser(r), book) {
+		s.denyRestrictedBooks(w, r)
+		return
+	}
 	pos := strings.TrimSpace(r.FormValue("position"))
 	if pos == "" {
 		pos = strings.TrimSpace(r.URL.Query().Get("position"))
 	}
-	if len(pos) > 64 {
-		pos = pos[:64]
+	// EPUB positions are CFIs and can exceed the old 64-byte limit.
+	if len(pos) > 4096 {
+		http.Error(w, "invalid reading position", http.StatusBadRequest)
+		return
 	}
 	u := currentUser(r)
 	if err := st.SaveReadingProgress(r.Context(), u.ID, id, pos); err != nil {

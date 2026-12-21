@@ -45,6 +45,13 @@
   #reader-body .fb2-notes{margin-top:3em;border-top:1px solid var(--border);padding-top:1em;font-size:.92em}
   #reader-body .fb2-note{margin:.6em 0}
   .reader-loading{opacity:.6;font-style:italic}
+  #reader-scroll.document-scroll{max-width:none;overflow:auto;overscroll-behavior:contain}
+  #reader-body.document-body{display:flex;width:max-content;min-width:100%;min-height:100%;justify-content:center;align-items:flex-start;padding:0}
+  #reader-body.document-body canvas,#reader-body.document-body img{display:block;flex:none;margin:0 auto}
+  #reader-scroll.epub-scroll{overflow:hidden}
+  #reader-body.epub-body{display:block;width:100%;height:100%;padding:0}
+  #reader-body.epub-body foliate-view{display:block;width:100%;height:100%}
+  .document-status{margin:8px auto;padding:0 12px;color:var(--muted);text-align:center}
   @media (max-width:900px), (pointer:coarse){
     .reader-viewport>.topbar,.reader-page>.site-footer{display:none}
     .reader-viewport>.page{padding:0}
@@ -66,10 +73,15 @@
     #reader-scroll{overscroll-behavior-y:contain;scroll-padding-block:8px}
     #reader-body{padding:0 12px 12px;padding-bottom:max(12px,env(safe-area-inset-bottom));line-height:1.55}
     #reader-body p{margin-block:.65em}
+    .document-toolbar{flex-wrap:wrap;justify-content:space-between}
+    .document-toolbar .reader-pages{display:flex;margin-inline-start:0;gap:2px}
+    .document-toolbar .reader-font{margin-inline-start:0;gap:2px}
+    .document-toolbar .reader-pages button,.document-toolbar .reader-font button,
+    .document-toolbar .reader-back,.document-toolbar .reader-mobile-download summary{min-width:36px;min-height:44px;padding:0 2px}
   }
 </style>
 
-<div class="reader-toolbar" id="reader-toolbar">
+<div class="reader-toolbar{{if and .ReaderKind (ne .ReaderKind "fb2")}} document-toolbar{{end}}" id="reader-toolbar">
   <a class="btn reader-back" href="/library/book/{{.Book.ID}}" aria-label="{{T "lib.read_back"}}"><span aria-hidden="true">&larr;</span><span class="reader-back-label"> {{T "lib.read_back"}}</span></a>
   <div class="grp reader-downloads">{{template "reader_download_links" .}}</div>
   <details class="reader-mobile-download">
@@ -81,19 +93,19 @@
     <button type="button" id="page-next" title="{{T "lib.read_next"}}" aria-label="{{T "lib.read_next"}}" disabled>&#8250;</button>
   </div>
   <div class="grp reader-font">
-    <button type="button" id="font-dec" title="A−">A−</button>
-    <button type="button" id="font-inc" title="A+">A+</button>
+    <button type="button" id="font-dec" title="{{T "lib.read_smaller"}}">{{if or (eq .ReaderKind "pdf") (eq .ReaderKind "djvu")}}−{{else}}A−{{end}}</button>
+    <button type="button" id="font-inc" title="{{T "lib.read_larger"}}">{{if or (eq .ReaderKind "pdf") (eq .ReaderKind "djvu")}}+{{else}}A+{{end}}</button>
   </div>
   <button type="button" class="reader-progress" id="page-jump" aria-haspopup="dialog" aria-controls="page-dialog"
-          aria-label="{{T "lib.read_jump"}}" aria-describedby="page-count" title="{{T "lib.read_jump"}}" disabled>
+          aria-label="{{if eq .ReaderKind "epub"}}{{T "lib.read_jump_position"}}{{else}}{{T "lib.read_jump"}}{{end}}" aria-describedby="page-count" title="{{if eq .ReaderKind "epub"}}{{T "lib.read_jump_position"}}{{else}}{{T "lib.read_jump"}}{{end}}" disabled>
     <span id="page-count">–</span><span id="progress-label">0%</span>
   </button>
 </div>
 
 <dialog class="reader-page-dialog" id="page-dialog" aria-labelledby="page-dialog-title">
   <form method="dialog" id="page-jump-form">
-    <h2 id="page-dialog-title">{{T "lib.read_jump"}}</h2>
-    <label for="page-number">{{T "lib.read_page_number"}}</label>
+    <h2 id="page-dialog-title">{{if eq .ReaderKind "epub"}}{{T "lib.read_jump_position"}}{{else}}{{T "lib.read_jump"}}{{end}}</h2>
+    <label for="page-number">{{if eq .ReaderKind "epub"}}{{T "lib.read_position_number"}}{{else}}{{T "lib.read_page_number"}}{{end}}</label>
     <div class="reader-page-field">
       <input id="page-number" type="number" inputmode="numeric" enterkeyhint="go" min="1" max="1" required autofocus aria-describedby="page-total">
       <span id="page-total"></span>
@@ -105,6 +117,7 @@
   </form>
 </dialog>
 
+{{if or (not .ReaderKind) (eq .ReaderKind "fb2")}}
 <div id="reader-scroll" tabindex="0" role="region" aria-label="{{.Book.Title}}">
   <div id="reader-body" class="reader-loading" data-book-id="{{.Book.ID}}" data-start="{{printf "%.2f" .StartPercent}}">{{T "lib.read_loading"}}</div>
 </div>
@@ -295,6 +308,16 @@
   window.addEventListener('pagehide', () => saveProgress(true));
 })();
 </script>
+{{else}}
+<p id="document-status" class="document-status" role="status">{{T "lib.read_loading"}}</p>
+<div id="reader-scroll" class="{{if eq .ReaderKind "epub"}}epub-scroll{{else}}document-scroll{{end}}" tabindex="0" role="region" aria-label="{{.Book.Title}}">
+  <div id="reader-body" class="{{if eq .ReaderKind "epub"}}epub-body{{else}}document-body{{end}}"
+       data-book-id="{{.Book.ID}}" data-kind="{{.ReaderKind}}" data-position="{{.StartPosition}}"
+       data-csrf="{{csrfToken $}}" data-version="{{assetVersion}}" data-theme="{{.Theme}}"
+       data-error="{{T "lib.read_error"}}" data-loading="{{T "lib.read_loading"}}"></div>
+</div>
+<script type="module" src="/static/js/reader-documents.js?v={{assetVersion}}"></script>
+{{end}}
 {{end}}
 
 {{define "reader_download_links"}}
