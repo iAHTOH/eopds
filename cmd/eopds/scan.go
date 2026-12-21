@@ -3,16 +3,16 @@ package main
 
 // runScan — запуск сканера: eopds scan --root /library --workers 8.
 import (
-	"fmt"
-
 	"flag"
-	"github.com/iAHTOH/eopds/internal/platform/version"
+	"fmt"
 	"os"
 	"runtime"
 	"strings"
 
 	"github.com/iAHTOH/eopds/internal/events/emit"
+	"github.com/iAHTOH/eopds/internal/media/bookformat"
 	"github.com/iAHTOH/eopds/internal/platform/logx"
+	"github.com/iAHTOH/eopds/internal/platform/version"
 	"github.com/iAHTOH/eopds/internal/service/scanning/walk"
 )
 
@@ -30,7 +30,7 @@ func runScan(args []string) error {
 	fs.StringVar(&root, "root", "", "Корневой каталог библиотеки (EOPDS_ROOT_LIB)")
 	fs.IntVar(&workers, "workers", 0, "Число параллельных воркеров (0 = NumCPU)")
 	fs.BoolVar(&zipScan, "zip", true, "Сканировать ZIP-архивы")
-	fs.StringVar(&extsStr, "exts", ".fb2", "Расширения книг через запятую (например: .fb2)")
+	fs.StringVar(&extsStr, "exts", strings.Join(bookformat.Extensions(), ","), "Расширения книг через запятую (например: .fb2)")
 	fs.BoolVar(&debug, "debug", false, "Подробные отладочные логи (эквивалент --level debug)")
 	fs.StringVar(&levelStr, "level", "info", "Уровень логов: error|warn|info|debug")
 	if err := fs.Parse(args); err != nil {
@@ -82,7 +82,7 @@ func runScan(args []string) error {
 
 func parseExts(s string) []string {
 	if strings.TrimSpace(s) == "" {
-		return []string{".fb2"}
+		return bookformat.Extensions()
 	}
 	parts := strings.Split(s, ",")
 	out := make([]string, 0, len(parts))

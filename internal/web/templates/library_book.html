@@ -21,6 +21,7 @@
         {{if .Book.Series}}<p><b>{{T "lib.field_series"}}:</b> {{range $i, $s := .Book.Series}}{{if $i}}, {{end}}<a href="/library/books?series={{$s.ID}}">{{$s.Title}}</a>{{if $s.Seq}} #{{$s.Seq}}{{end}}{{end}}</p>{{end}}
         {{if .Book.DocDate}}<p><b>{{T "lib.field_date"}}:</b> {{.Book.DocDate}}</p>{{end}}
         {{if .Book.Lang}}<p><b>{{T "lib.field_lang"}}:</b> {{.Book.Lang}}</p>{{end}}
+        <p><b>{{T "lib.field_format"}}:</b> {{.Book.Format}}</p>
         <p><b>{{T "lib.field_size"}}:</b> {{kb .Book.SizeBytes}} {{T "lib.kb"}}</p>
       </div>
       <div class="book-card-actions">

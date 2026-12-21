@@ -50,7 +50,7 @@
         <div class="catnav-sub">
           <a href="/library">{{T "lang.all"}}</a>
           {{range $.RootCatalogs}}
-          <a href="/library/catalog/{{.ID}}">{{.Name}}</a>
+          <a href="/library/catalog/{{.ID}}">{{if eq .Name "."}}{{T "lib.root"}}{{else}}{{.Name}}{{end}}</a>
           {{end}}
         </div>
       </div>

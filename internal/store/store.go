@@ -288,7 +288,7 @@ type Store interface {
 	SearchBooks(ctx context.Context, q string, page, size int) (LibraryPage, error)
 	// GetBook возвращает книгу со связями по id.
 	GetBook(ctx context.Context, id int64) (LibraryBook, error)
-	// LoadBookMetadata дочитывает и сохраняет недостающую аннотацию и переводчика из FB2.
+	// LoadBookMetadata дочитывает и сохраняет недостающую аннотацию и переводчика.
 	LoadBookMetadata(ctx context.Context, book *LibraryBook) error
 	// BookCover возвращает обложку книги (ленивое извлечение из файла, кэш).
 	BookCover(ctx context.Context, id int64) (Cover, error)

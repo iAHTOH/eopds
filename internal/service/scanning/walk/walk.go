@@ -9,9 +9,11 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -19,6 +21,7 @@ import (
 	"time"
 
 	"github.com/iAHTOH/eopds/internal/events/emit"
+	"github.com/iAHTOH/eopds/internal/media/bookformat"
 	"github.com/iAHTOH/eopds/internal/media/fb2"
 	meta "github.com/iAHTOH/eopds/internal/media/metadata"
 	"github.com/iAHTOH/eopds/internal/platform/logx"
@@ -44,6 +47,12 @@ type Options struct {
 	// Если nil — инкрементальность выключена (полный скан).
 	Known          map[string]meta.Fingerprint
 	FingerprintKey func(string) string
+	// Separate checkpoints for extra formats allow inspecting old ZIP directories
+	// without decompressing their already indexed FB2 entries.
+	ExtraArchiveKey   func(string, []string) string
+	SkipFB2           func(string) bool
+	SkipArchiveExtras func(string) bool
+	IndexedFormats    map[string]map[string]bool
 	// FullRescan — игнорировать Known и перечитать всё (например, принудительно).
 	FullRescan bool
 
@@ -62,14 +71,16 @@ func ctxOf(opts Options) context.Context {
 }
 
 type job struct {
-	kind    int    // jobFile | jobZip
-	absPath string // абсолютный путь к файлу/архиву
-	relDir  string // путь относительно Root (для БД)
-	name    string // имя файла (для БД)
-	format  string // расширение без точки
-	size    int64
-	relPath string // полный путь относительно Root (для отпечатка)
-	mtime   int64  // unix-время модификации (наносекунды)
+	kind           int    // jobFile | jobZip
+	absPath        string // абсолютный путь к файлу/архиву
+	relDir         string // путь относительно Root (для БД)
+	name           string // имя файла (для БД)
+	format         string // расширение без точки
+	size           int64
+	relPath        string // полный путь относительно Root (для отпечатка)
+	mtime          int64  // unix-время модификации (наносекунды)
+	extensions     map[string]struct{}
+	checkpointKeys []string
 }
 
 const (
@@ -191,6 +202,9 @@ func Run(opts Options) {
 	log.Infof("walk", "starting scan: root=%s workers=%d zip=%v exts=%v", opts.Root, opts.Workers, opts.Zip, opts.Exts)
 
 	var stats Stats
+	if len(opts.Exts) == 0 {
+		opts.Exts = bookformat.Extensions()
+	}
 	extSet := make(map[string]struct{}, len(opts.Exts))
 	for _, e := range opts.Exts {
 		extSet[strings.ToLower(e)] = struct{}{}
@@ -232,7 +246,7 @@ func Run(opts Options) {
 				if ctxOf(opts).Err() != nil {
 					continue // отмена: дорабатываем очередь вхолостую
 				}
-				processJob(j, opts, em, log, &stats, extSet, entries)
+				processJob(j, opts, em, log, &stats, entries)
 			}
 		}(i)
 	}
@@ -325,19 +339,21 @@ func produce(opts Options, jobs chan<- job, em *emit.Emitter, log *logx.Logger, 
 				return nil
 			}
 			relPath := normalizeRel(relDir, name)
-			if unchanged(opts, relPath, info) {
+			selected, checkpoints := archivePlan(opts, extSet, relPath, info)
+			if len(selected) == 0 {
 				atomic.AddInt64(&stats.skipped, 1)
 				return nil
 			}
 			select {
 			case jobs <- job{
-				kind:    jobZip,
-				absPath: path,
-				relDir:  relDir,
-				name:    name,
-				size:    info.Size(),
-				relPath: relPath,
-				mtime:   info.ModTime().UnixNano(),
+				kind:       jobZip,
+				absPath:    path,
+				relDir:     relDir,
+				name:       name,
+				size:       info.Size(),
+				relPath:    relPath,
+				mtime:      info.ModTime().UnixNano(),
+				extensions: selected, checkpointKeys: checkpoints,
 			}:
 			case <-ctx.Done():
 				return filepath.SkipAll
@@ -346,6 +362,9 @@ func produce(opts Options, jobs chan<- job, em *emit.Emitter, log *logx.Logger, 
 		}
 
 		if _, ok := extSet[ext]; !ok {
+			return nil
+		}
+		if ext == ".fb2" && opts.SkipFB2 != nil && opts.SkipFB2(normalizeRel(relDir, name)) {
 			return nil
 		}
 		info, ierr := d.Info()
@@ -396,13 +415,13 @@ type zipEntry struct {
 	data           []byte // содержимое книги
 }
 
-func processJob(j job, opts Options, em *emit.Emitter, log *logx.Logger, stats *Stats, extSet map[string]struct{}, entries chan<- zipEntry) {
+func processJob(j job, opts Options, em *emit.Emitter, log *logx.Logger, stats *Stats, entries chan<- zipEntry) {
 	switch j.kind {
 	case jobFile:
 		emitFileBook(j, opts, em, log, stats, CatNormal, j.relDir, j.name, j.absPath, j.size)
 	case jobZip:
 		atomic.AddInt64(&stats.archivesSeen, 1)
-		processZip(j, opts, em, log, stats, extSet, entries)
+		processZip(j, opts, em, log, stats, j.extensions, entries)
 	}
 }
 
@@ -418,8 +437,11 @@ func emitFileBook(j job, opts Options, em *emit.Emitter, log *logx.Logger, stats
 	format = strings.TrimPrefix(format, ".")
 
 	parseStart := time.Now()
-	data, err := parseBookFile(absPath, format)
+	data, err := parseBookFile(ctxOf(opts), absPath, format, size, log)
 	addNS(&stats.fileParseNS, time.Since(parseStart))
+	if ctxOf(opts).Err() != nil {
+		return
+	}
 	if err != nil {
 		atomic.AddInt64(&stats.badBooks, 1)
 		log.Warnf("walk", "parse error %s: %v", absPath, err)
@@ -434,6 +456,7 @@ func emitFileBook(j job, opts Options, em *emit.Emitter, log *logx.Logger, stats
 
 	atomic.AddInt64(&stats.booksParsed, 1)
 
+	missing := metadataMissing(format, name, &data)
 	rec := meta.Record{
 		Kind:        meta.KindBook,
 		CatalogType: catalogType,
@@ -443,6 +466,7 @@ func emitFileBook(j job, opts Options, em *emit.Emitter, log *logx.Logger, stats
 		Size:        size,
 		MTime:       j.mtime,
 		Title:       data.Title,
+		Missing:     missing,
 		Lang:        data.Lang,
 		DocDate:     data.DocDate,
 		Annotation:  data.Annotation,
@@ -466,7 +490,7 @@ func processZip(j job, opts Options, em *emit.Emitter, log *logx.Logger, stats *
 	// rel_path для книг внутри ZIP — путь к каталогу с архивом.
 	archiveRel := filepath.Join(j.relDir, j.name)
 
-	em.Write(meta.Record{Kind: meta.KindArchiveStart, ArchivePath: archiveRel})
+	em.Write(meta.Record{Kind: meta.KindArchiveStart, ArchivePath: archiveRel, CheckpointKeys: j.checkpointKeys})
 	log.Debugf("walk", "archive start: %s", archiveRel)
 
 	// Замер открытия архива: чтение центрального каталога. На больших ZIP
@@ -508,6 +532,25 @@ func processZip(j job, opts Options, em *emit.Emitter, log *logx.Logger, stats *
 		format := strings.TrimPrefix(ext, ".")
 
 		atomic.AddInt64(&stats.booksFound, 1)
+		var legacyFilename string
+		base := filepath.Base(f.Name)
+		if base != f.Name && basenames[strings.ToLower(base)] == 1 {
+			legacyFilename = base
+		}
+		if f.UncompressedSize64 > math.MaxInt64 {
+			atomic.AddInt64(&stats.badBooks, 1)
+			em.Write(meta.Record{Kind: meta.KindError, RelPath: archiveRel, ArchivePath: archiveRel, Filename: f.Name, Error: "invalid ZIP entry size"})
+			continue
+		}
+		if f.UncompressedSize64 == 0 {
+			log.Warnf("walk", "skipping empty file %s/%s (0 bytes)", archiveRel, f.Name)
+			em.Write(meta.Record{Kind: meta.KindEmptyFile, RelPath: archiveRel, ArchivePath: archiveRel, Filename: f.Name})
+			continue
+		}
+		if format != "fb2" {
+			parseOtherZipEntry(ctx, f, archiveRel, legacyFilename, format, em, log, stats)
+			continue
+		}
 
 		// Распаковка в память ДО разбора, крупными блоками.
 		//
@@ -543,11 +586,6 @@ func processZip(j job, opts Options, em *emit.Emitter, log *logx.Logger, stats *
 			continue
 		}
 
-		var legacyFilename string
-		base := filepath.Base(f.Name)
-		if base != f.Name && basenames[strings.ToLower(base)] == 1 {
-			legacyFilename = base
-		}
 		select {
 		case entries <- zipEntry{
 			archiveRel:     archiveRel,
@@ -562,7 +600,7 @@ func processZip(j job, opts Options, em *emit.Emitter, log *logx.Logger, stats *
 		}
 	}
 
-	em.Write(meta.Record{Kind: meta.KindArchiveEnd, ArchivePath: archiveRel, Size: j.size, MTime: j.mtime})
+	em.Write(meta.Record{Kind: meta.KindArchiveEnd, ArchivePath: archiveRel, Size: j.size, MTime: j.mtime, CheckpointKeys: j.checkpointKeys})
 }
 
 // parseZipEntry разбирает распакованную книгу и отправляет Record.
@@ -587,35 +625,35 @@ func parseZipEntry(e zipEntry, opts Options, em *emit.Emitter, log *logx.Logger,
 		return
 	}
 
+	emitArchiveBook(e, parsed, em, stats)
+}
+
+func parseOtherZipEntry(ctx context.Context, f *zip.File, archive, legacy, format string, em *emit.Emitter, log *logx.Logger, stats *Stats) {
+	reader, err := f.Open()
+	if err != nil {
+		atomic.AddInt64(&stats.badBooks, 1)
+		em.Write(meta.Record{Kind: meta.KindError, RelPath: archive, ArchivePath: archive, Filename: f.Name, Error: err.Error()})
+		return
+	}
+	defer reader.Close()
+	data := readOtherMetadata(ctx, reader, int64(f.UncompressedSize64), format, archive+"/"+f.Name, log)
+	if ctx.Err() == nil {
+		emitArchiveBook(zipEntry{archiveRel: archive, legacyFilename: legacy, name: f.Name, format: format, size: int64(f.UncompressedSize64)}, data, em, stats)
+	}
+}
+
+func emitArchiveBook(e zipEntry, data meta.BookData, em *emit.Emitter, stats *Stats) {
 	atomic.AddInt64(&stats.booksParsed, 1)
-
-	// Для книги из ZIP: rel_path и book_path = путь к архиву.
-	// Это совпадает с текущей Python-логикой (opdsdb.addbook получает
-	// rel_path архива как book.path), поэтому дедупликация findbook()
-	// по (filename, path) работает с уже проиндексированной БД.
-	emitStart := time.Now()
+	missing := metadataMissing(e.format, e.name, &data)
+	start := time.Now()
 	em.Write(meta.Record{
-		Kind:           meta.KindBook,
-		CatalogType:    CatZip,
-		RelPath:        e.archiveRel,
-		Filename:       e.name,
-		LegacyFilename: e.legacyFilename,
-		Format:         e.format,
-		Size:           e.size,
-		Title:          parsed.Title,
-		Lang:           parsed.Lang,
-		DocDate:        parsed.DocDate,
-		Annotation:     parsed.Annotation,
-		Authors:        parsed.Authors,
-		Genres:         parsed.Genres,
-		Series:         parsed.Series,
-		BookPath:       e.archiveRel,
+		Kind: meta.KindBook, CatalogType: CatZip, RelPath: e.archiveRel,
+		Filename: e.name, LegacyFilename: e.legacyFilename, Format: e.format,
+		Size: e.size, BookPath: e.archiveRel, Title: data.Title, Lang: data.Lang,
+		DocDate: data.DocDate, Annotation: data.Annotation, Authors: data.Authors,
+		Genres: data.Genres, Series: data.Series, Missing: missing,
 	})
-	addNS(&stats.emitNS, time.Since(emitStart))
-
-	// Освобождаем буфер сразу: иначе пул разборщиков держит в памяти
-	// последние распакованные книги до следующей итерации.
-	e.data = nil
+	addNS(&stats.emitNS, time.Since(start))
 }
 
 // normalizeRel строит путь файла относительно корня: relDir/name без "./".
@@ -635,33 +673,103 @@ func unchanged(opts Options, relPath string, info os.FileInfo) bool {
 	if opts.FingerprintKey != nil {
 		relPath = opts.FingerprintKey(relPath)
 	}
-	fp, ok := opts.Known[relPath]
-	if !ok {
-		return false
-	}
-	return fp.Size == info.Size() && fp.MTime == info.ModTime().UnixNano()
+	return unchangedKey(opts, relPath, info)
 }
 
-func parseBookFile(absPath, format string) (meta.BookData, error) {
+func parseBookFile(ctx context.Context, absPath, format string, size int64, log *logx.Logger) (meta.BookData, error) {
 	f, err := os.Open(absPath)
 	if err != nil {
 		return meta.BookData{}, err
 	}
 	defer f.Close()
-	return parseBookReader(f, format)
+	if format == "fb2" {
+		return fb2.Parse(f)
+	}
+	return readOtherMetadata(ctx, f, size, format, absPath, log), ctx.Err()
 }
 
-// parseBookReader выбирает парсер по формату (пока только FB2).
-func parseBookReader(r io.Reader, format string) (meta.BookData, error) {
-	switch format {
-	case "fb2":
-		return fb2.Parse(r)
-	default:
-		// На текущем этапе поддерживается только FB2.
-		// Остальные форматы будут добавлены позже; возвращаем пустые метаданные,
-		// но не считаем это ошибкой парсинга — книга всё равно будет учтена.
-		return meta.BookData{}, nil
+func readOtherMetadata(ctx context.Context, r io.Reader, size int64, format, source string, log *logx.Logger) meta.BookData {
+	data, err := bookformat.ReadMetadata(ctx, format, r, size)
+	if err != nil && ctx.Err() == nil {
+		log.Debugf("walk", "metadata unavailable for %s: %v", source, err)
 	}
+	return data
+}
+
+func metadataMissing(format, name string, data *meta.BookData) meta.MissingFields {
+	if format == "fb2" {
+		return 0
+	}
+	var missing meta.MissingFields
+	if strings.TrimSpace(data.Title) == "" {
+		base := filepath.Base(name)
+		data.Title = strings.TrimSuffix(base, filepath.Ext(base))
+		missing |= meta.MissingTitle
+	}
+	if data.Lang == "" {
+		missing |= meta.MissingLanguage
+	}
+	if data.DocDate == "" {
+		missing |= meta.MissingDocDate
+	}
+	if len(data.Authors) == 0 {
+		missing |= meta.MissingAuthors
+	}
+	if len(data.Genres) == 0 {
+		missing |= meta.MissingGenres
+	}
+	if data.Series == nil {
+		missing |= meta.MissingSeries
+	}
+	return missing
+}
+
+func archivePlan(opts Options, exts map[string]struct{}, relPath string, info os.FileInfo) (map[string]struct{}, []string) {
+	selected := make(map[string]struct{})
+	var checkpoints []string
+	baseKey := relPath
+	if opts.FingerprintKey != nil {
+		baseKey = opts.FingerprintKey(relPath)
+	}
+	// Keep compatibility with callers supplying only the legacy checkpoint.
+	if opts.ExtraArchiveKey == nil {
+		if !unchanged(opts, relPath, info) {
+			return exts, []string{baseKey}
+		}
+		return selected, nil
+	}
+	if _, ok := exts[".fb2"]; ok && !opts.IndexedFormats[relPath]["fb2"] && (opts.SkipFB2 == nil || !opts.SkipFB2(relPath)) && !unchangedKey(opts, baseKey, info) {
+		selected[".fb2"] = struct{}{}
+		checkpoints = append(checkpoints, baseKey)
+	}
+	if opts.SkipArchiveExtras != nil && opts.SkipArchiveExtras(relPath) {
+		return selected, checkpoints
+	}
+	var extras []string
+	for ext := range exts {
+		if ext != ".fb2" && ext != ".fb2.zip" && ext != ".zip" && !opts.IndexedFormats[relPath][strings.TrimPrefix(ext, ".")] {
+			extras = append(extras, ext)
+		}
+	}
+	if len(extras) > 0 {
+		slices.Sort(extras)
+		key := opts.ExtraArchiveKey(relPath, extras)
+		if !unchangedKey(opts, key, info) {
+			for _, ext := range extras {
+				selected[ext] = struct{}{}
+			}
+			checkpoints = append(checkpoints, key)
+		}
+	}
+	return selected, checkpoints
+}
+
+func unchangedKey(opts Options, key string, info os.FileInfo) bool {
+	if opts.FullRescan || opts.Known == nil {
+		return false
+	}
+	fp, ok := opts.Known[key]
+	return ok && fp.Size == info.Size() && fp.MTime == info.ModTime().UnixNano()
 }
 
 // readZipEntry раскатывает содержимое записи архива в память.
@@ -696,14 +804,20 @@ func readZipEntry(f *zip.File) ([]byte, error) {
 		// дочитает их сам, а не оборвётся молча.
 		buf.Grow(int(size) + 1)
 	}
-	if _, err := buf.ReadFrom(rc); err != nil {
+	if _, err := buf.ReadFrom(io.LimitReader(rc, maxZipEntry+1)); err != nil {
 		return nil, err
+	}
+	if buf.Len() > maxZipEntry {
+		return nil, fmt.Errorf("размер записи превышает предел %d", maxZipEntry)
 	}
 	return buf.Bytes(), nil
 }
 
 func parseBookBytes(data []byte, format string) (meta.BookData, error) {
-	return parseBookReader(bytes.NewReader(data), format)
+	if format == "fb2" {
+		return fb2.Parse(bytes.NewReader(data))
+	}
+	return bookformat.ReadMetadata(context.Background(), format, bytes.NewReader(data), int64(len(data)))
 }
 
 // maxZipEntry ограничивает размер распаковываемой записи.

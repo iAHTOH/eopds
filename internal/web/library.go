@@ -629,9 +629,12 @@ func (s *Server) handleBookDownload(w http.ResponseWriter, r *http.Request) {
 	base := downloadBaseName(book)
 	downloadCtx := context.WithoutCancel(r.Context())
 	switch fmtParam {
-	case "", book.Format:
+	case "", strings.ToLower(book.Format):
 		// Отдать исходный файл как есть.
 		name := base + "." + book.Format
+		if !strings.EqualFold(book.Format, "fb2") && src.Filename != "" {
+			name = filepath.Base(src.Filename)
+		}
 		w.Header().Set("Content-Type", src.ContentType)
 		if src.Size >= 0 {
 			w.Header().Set("Content-Length", itoa64(src.Size))

@@ -352,3 +352,76 @@ func TestLegacyNestedZipKeepsBookID(t *testing.T) {
 	}
 	assertBookSource(t, st, "Legacy book")
 }
+
+func TestAdditionalFormatsInExistingArchive(t *testing.T) {
+	root := t.TempDir()
+	reviewArchive(t, filepath.Join(root, "mixed.zip"), map[string]string{"one.fb2": reviewFB2("Existing FB2"), "Manual.pdf": "PDF fallback"})
+	reviewFile(t, filepath.Join(root, "Notes.txt"), "Original text")
+	reviewFile(t, filepath.Join(root, "empty.pdf"), "")
+	st := newScanStore(t)
+	opts := Options{Roots: []string{root}, Workers: 1, Zip: true, Exts: []string{".fb2"}}
+	first := reviewRun(t, st, opts)
+	if first.BooksCreated != 1 || first.ImportErrors != 0 {
+		t.Fatalf("FB2 scan: %+v", first)
+	}
+	empty := 0
+	opts.OnEmptyFile = func(path string) {
+		if strings.HasSuffix(path, "empty.pdf") {
+			empty++
+		}
+	}
+	opts.Exts = nil // default all supported formats
+	second := reviewRun(t, st, opts)
+	if second.BooksCreated != 2 || second.BooksUpdated != 0 || second.ImportErrors != 0 {
+		t.Fatalf("supplemental scan: %+v", second)
+	}
+	third := reviewRun(t, st, opts)
+	if third.BooksCreated != 0 || third.BooksUpdated != 0 || third.Skipped != 3 || third.ImportErrors != 0 {
+		t.Fatalf("repeat scan: %+v", third)
+	}
+	if empty != 1 {
+		t.Fatalf("empty PDF logged %d times", empty)
+	}
+	opts.FullRescan = true
+	full := reviewRun(t, st, opts)
+	if full.BooksCreated != 0 || full.BooksUpdated != 3 || full.ImportErrors != 0 || empty != 2 {
+		t.Fatalf("full scan: %+v, empty=%d", full, empty)
+	}
+	pg, err := st.SearchBooks(t.Context(), "Manual", 1, 20)
+	if err != nil || len(pg.Items) != 1 || pg.Items[0].Title != "Manual" || pg.Items[0].Format != "pdf" {
+		t.Fatalf("book: %+v %v", pg, err)
+	}
+	source, err := st.BookFile(t.Context(), pg.Items[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer source.Reader.Close()
+	data, err := io.ReadAll(source.Reader)
+	if err != nil || string(data) != "PDF fallback" || source.ContentType != "application/pdf" {
+		t.Fatalf("original: %q %s %v", data, source.ContentType, err)
+	}
+}
+
+func TestMixedScanINPXAndOtherFormats(t *testing.T) {
+	root := t.TempDir()
+	indexed, technical := filepath.Join(root, "Fiction"), filepath.Join(root, "Technical")
+	for _, dir := range []string{indexed, technical} {
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	line := strings.Join([]string{"Author:", "sf:", "Excluded book", "", "0", "book", "20", "book", "1", "fb2", "2020-01-01", "ru", "0", ""}, "\x04")
+	reviewArchive(t, filepath.Join(indexed, "index.inpx"), map[string]string{"books.inp": line + "\n"})
+	reviewArchive(t, filepath.Join(indexed, "books.zip"), map[string]string{"book.fb2": reviewFB2("Excluded book"), "Manual.txt": "Technical manual"})
+	reviewFile(t, filepath.Join(technical, "one.fb2"), reviewFB2("Outside index"))
+	reviewFile(t, filepath.Join(technical, "radio.djvu"), "test book")
+	st := newScanStore(t)
+	res := reviewRun(t, st, Options{Roots: []string{root}, Workers: 1, Zip: true, UseINPX: true})
+	if res.BooksCreated != 3 || res.ImportErrors != 0 {
+		t.Fatalf("mixed scan: %+v", res)
+	}
+	pg, err := st.SearchBooks(t.Context(), "Excluded", 1, 20)
+	if err != nil || pg.Total != 0 {
+		t.Fatalf("excluded book was imported: %+v %v", pg, err)
+	}
+}

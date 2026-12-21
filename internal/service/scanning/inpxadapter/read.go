@@ -44,6 +44,9 @@ type Options struct {
 }
 
 type Result struct {
+	IndexedDirs     []string
+	FailedIndexDirs []string
+	IndexedFormats  map[string]map[string]bool
 	IndexesFound    int
 	Archives        int64
 	BooksTotal      int64
@@ -97,12 +100,22 @@ func Run(ctx context.Context, opts Options) (Result, error) {
 	}
 
 	res.IndexesFound = len(inpxFiles)
+	res.IndexedFormats = make(map[string]map[string]bool)
+	for _, abs := range inpxFiles {
+		dir, _ := splitRel(opts.Root, abs)
+		res.IndexedDirs = append(res.IndexedDirs, dir)
+	}
 	for _, abs := range inpxFiles {
 		if ctx.Err() != nil {
 			break
 		}
+		errorsBefore := res.Errors
 		if err := readOne(ctx, abs, opts, &res, report); err != nil {
 			report(abs, err)
+		}
+		if res.Errors != errorsBefore {
+			dir, _ := splitRel(opts.Root, abs)
+			res.FailedIndexDirs = append(res.FailedIndexDirs, dir)
 		}
 	}
 	return res, nil
@@ -197,6 +210,14 @@ func readOne(ctx context.Context, abs string, opts Options, res *Result, report 
 			continue
 		}
 
+		// Include excluded rows: the INPX remains authoritative for this
+		// format in its archive during the supplemental file walk.
+		indexed := b.Record()
+		archive := filepath.ToSlash(filepath.Clean(indexed.BookPath))
+		if res.IndexedFormats[archive] == nil {
+			res.IndexedFormats[archive] = make(map[string]bool)
+		}
+		res.IndexedFormats[archive][strings.ToLower(indexed.Format)] = true
 		rec, ok := resolve(b)
 		if !ok {
 			continue

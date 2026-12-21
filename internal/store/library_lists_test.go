@@ -1,6 +1,10 @@
 package store
 
-import "testing"
+import (
+	"testing"
+
+	meta "github.com/iAHTOH/eopds/internal/media/metadata"
+)
 
 func TestLibraryListsLoadSharedFieldsAndRelations(t *testing.T) {
 	st := newTestStore(t)
@@ -54,5 +58,75 @@ func TestAuthorListsKeepEmptyNameFilter(t *testing.T) {
 	list, total, err := st.ListAuthorsByPrefix(ctx, "", false, 1, 1)
 	if err != nil || total != 1 || len(list) != 1 || list[0].Title != "Петров" {
 		t.Fatalf("authors with searchable names: %+v, total %d, %v", list, total, err)
+	}
+}
+
+func TestMissingFormatMetadataPreserved(t *testing.T) {
+	checkMissingFormatMetadata(t, newTestStore(t))
+}
+
+func checkMissingFormatMetadata(t *testing.T, st Store) {
+	t.Helper()
+	ctx := t.Context()
+	b := IngestBook{RelPath: ".", Filename: "file.pdf", Format: "pdf", Title: "Actual title", Lang: "ru", DocDate: "2020-01-01", Annotation: "Actual annotation", Authors: []string{"Actual author"}, Genres: []string{"sf"}, SeriesTitle: "Actual series"}
+	if res, err := st.ImportBooks(ctx, []IngestBook{b}); err != nil || res.Created != 1 {
+		t.Fatalf("initial: %+v %v", res, err)
+	}
+	fallback := IngestBook{RelPath: ".", Filename: "file.pdf", Format: "pdf", Title: "file", Missing: meta.MissingTitle | meta.MissingLanguage | meta.MissingDocDate | meta.MissingAuthors | meta.MissingGenres | meta.MissingSeries | meta.MissingLibraryRating, AnnotationUnavailable: true}
+	if res, err := st.ImportBooks(ctx, []IngestBook{fallback}); err != nil || res.Updated != 1 {
+		t.Fatalf("update: %+v %v", res, err)
+	}
+	pg, err := st.SearchBooks(ctx, "Actual title", 1, 20)
+	if err != nil || pg.Total != 1 || len(pg.Items) != 1 {
+		t.Fatalf("search: %+v %v", pg, err)
+	}
+	book := pg.Items[0]
+	if book.Title != b.Title || book.Lang != b.Lang || book.DocDate != b.DocDate || book.Annotation != b.Annotation || len(book.Authors) != 1 || book.Authors[0].Name != b.Authors[0] || len(book.Genres) != 1 || book.Genres[0].Code != "sf" || len(book.Series) != 1 || book.Series[0].Title != b.SeriesTitle {
+		t.Fatalf("metadata was lost: %+v", book)
+	}
+	// The row importer must follow the same rules as the grouped importer.
+	if _, err := st.ImportBook(ctx, fallback); err != nil {
+		t.Fatal(err)
+	}
+	book, err = st.GetBook(ctx, book.ID)
+	if err != nil || book.Title != b.Title || book.DocDate != b.DocDate || book.Lang != b.Lang || book.Annotation != b.Annotation {
+		t.Fatalf("row update: %+v %v", book, err)
+	}
+}
+
+func TestLazyDocumentMetadataEnrichesFallback(t *testing.T) {
+	checkLazyDocumentEnrichment(t, newTestStore(t).(*DBStore))
+}
+
+func checkLazyDocumentEnrichment(t *testing.T, st *DBStore) {
+	t.Helper()
+	ctx := t.Context()
+	id, err := st.ImportBook(ctx, IngestBook{RelPath: ".", Filename: "manual.epub", Format: "epub", Title: "manual", Annotation: "Preserved annotation", Genres: []string{"sf"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	book, err := st.GetBook(ctx, id.BookID)
+	if err != nil || len(book.Genres) != 1 {
+		t.Fatalf("initial: %+v %v", book, err)
+	}
+	genreID := book.Genres[0].ID
+	if err := st.SetBookGenres(ctx, book.ID, []int64{genreID}); err != nil {
+		t.Fatal(err)
+	}
+	data := meta.BookData{Title: "Technical manual", Authors: []string{"First author"}, Genres: []string{"det"}, Series: &meta.Series{Title: "Technical series", Index: 2}, Lang: "ru", DocDate: "2023-01-02", Annotation: "Embedded annotation"}
+	if err := st.saveBookMetadata(ctx, &book, data); err != nil {
+		t.Fatal(err)
+	}
+	if book.Title != data.Title || book.Lang != data.Lang || book.DocDate != data.DocDate || book.Annotation != "Preserved annotation" || len(book.Authors) != 1 || book.Authors[0].Name != "First author" || len(book.Series) != 1 || book.Series[0].Title != "Technical series" || len(book.Genres) != 1 || book.Genres[0].ID != genreID {
+		t.Fatalf("enriched book: %+v", book)
+	}
+	if needsBookMetadata(&book) {
+		t.Fatal("metadata must not be loaded again after successful enrichment")
+	}
+	if err := st.saveBookMetadata(ctx, &book, meta.BookData{Title: "Different title", Authors: []string{"Other author"}, Genres: []string{"det"}, Annotation: "Other annotation"}); err != nil {
+		t.Fatal(err)
+	}
+	if book.Title != data.Title || book.Annotation != "Preserved annotation" || len(book.Authors) != 1 || book.Authors[0].Name != "First author" || len(book.Genres) != 1 || book.Genres[0].ID != genreID {
+		t.Fatalf("existing data was replaced: %+v", book)
 	}
 }

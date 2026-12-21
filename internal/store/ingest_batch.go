@@ -206,6 +206,14 @@ func (s *DBStore) importBookCore(ctx context.Context, tx *sql.Tx, cache *ingestC
 		return false, err
 	}
 
+	if err := s.updateBookLinks(ctx, tx, cache, bookID, b, created, manualGenres, genreIDs); err != nil {
+		return false, err
+	}
+	return created, nil
+}
+
+// updateBookLinks is shared by the row importer and lazy metadata enrichment.
+func (s *DBStore) updateBookLinks(ctx context.Context, tx *sql.Tx, cache *ingestCache, bookID int64, b IngestBook, created, manualGenres bool, genreIDs map[string]int64) error {
 	if !created {
 		for _, relation := range []struct {
 			table string
@@ -218,7 +226,7 @@ func (s *DBStore) importBookCore(ctx context.Context, tx *sql.Tx, cache *ingestC
 				continue
 			}
 			if _, err := tx.ExecContext(ctx, "DELETE FROM "+relation.table+" WHERE book_id = "+s.ph(1), bookID); err != nil {
-				return false, fmt.Errorf("store: replace %s: %w", relation.table, err)
+				return fmt.Errorf("store: replace %s: %w", relation.table, err)
 			}
 		}
 	}
@@ -236,12 +244,12 @@ func (s *DBStore) importBookCore(ctx context.Context, tx *sql.Tx, cache *ingestC
 			"SELECT id FROM authors WHERE full_name = %s",
 			name, name, strings.ToLower(name))
 		if err != nil {
-			return false, fmt.Errorf("store: upsert author: %w", err)
+			return fmt.Errorf("store: upsert author: %w", err)
 		}
 		authorLinks = append(authorLinks, bookID, authorID)
 	}
 	if err := s.linkMany(ctx, tx, "INSERT INTO book_authors (book_id, author_id)", 2, authorLinks); err != nil {
-		return false, err
+		return err
 	}
 
 	// Серия (кэш title -> id).
@@ -251,19 +259,19 @@ func (s *DBStore) importBookCore(ctx context.Context, tx *sql.Tx, cache *ingestC
 			"SELECT id FROM series WHERE title = %s",
 			st, st, strings.ToLower(st))
 		if err != nil {
-			return false, fmt.Errorf("store: upsert series: %w", err)
+			return fmt.Errorf("store: upsert series: %w", err)
 		}
 		if err := s.link(ctx, tx,
 			"INSERT INTO book_series (book_id, series_id, seq_no) VALUES (%s, %s, %s)",
 			bookID, seriesID, int64(b.SeriesIndex)); err != nil {
-			return false, err
+			return err
 		}
 	}
 
 	if !manualGenres && (created || b.Missing&meta.MissingGenres == 0) {
 		if !created {
 			if _, err := tx.ExecContext(ctx, "DELETE FROM book_genres WHERE book_id = "+s.ph(1), bookID); err != nil {
-				return false, err
+				return err
 			}
 		}
 		var links []any
@@ -271,7 +279,7 @@ func (s *DBStore) importBookCore(ctx context.Context, tx *sql.Tx, cache *ingestC
 			links = append(links, bookID, id)
 		}
 		if err := s.linkMany(ctx, tx, "INSERT INTO book_genres (book_id, genre_id)", 2, links); err != nil {
-			return false, err
+			return err
 		}
 	}
 
@@ -281,12 +289,12 @@ func (s *DBStore) importBookCore(ctx context.Context, tx *sql.Tx, cache *ingestC
 	if b.Missing&meta.MissingLibraryRating == 0 && (b.LibRate > 0 || !created) {
 		if id := s.libraryUserID.Load(); id > 0 {
 			if err := s.setLibraryRating(ctx, tx, id, bookID, b.LibRate); err != nil {
-				return false, err
+				return err
 			}
 		}
 	}
 
-	return created, nil
+	return nil
 }
 
 func (b IngestBook) importPath() string {

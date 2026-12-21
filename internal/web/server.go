@@ -211,6 +211,9 @@ func (s *Server) Handler() http.Handler {
 
 	// OPDS запрашивает HTTP Basic через ответ 401 с WWW-Authenticate.
 	mux.HandleFunc("GET /opds", s.requireAuthOPDS(s.handleOPDSRoot))
+	mux.HandleFunc("GET /opds/catalogs", s.requireAuthOPDS(s.handleOPDSCatalogs))
+	mux.HandleFunc("GET /opds/catalog/{id}", s.requireAuthOPDS(s.handleOPDSCatalog))
+	mux.HandleFunc("GET /opds/catalog/{id}/books", s.requireAuthOPDS(s.handleOPDSCatalogBooks))
 	mux.HandleFunc("GET /opds/new", s.requireAuthOPDS(s.handleOPDSNew))
 	mux.HandleFunc("GET /opds/books", s.requireAuthOPDS(s.handleOPDSBooks))
 	mux.HandleFunc("GET /opds/search", s.requireAuthOPDS(s.handleOPDSSearch))

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"unicode"
@@ -39,6 +40,9 @@ func chatBookLabel(book store.LibraryBook) string {
 	if len(book.Authors) != 0 {
 		title += " — " + book.Authors[0].Name
 	}
+	if book.Format != "" && !strings.EqualFold(book.Format, "fb2") {
+		title += " [" + strings.ToUpper(book.Format) + "]"
+	}
 	return title
 }
 
@@ -63,12 +67,16 @@ func (s *Server) sendChatBook(ctx context.Context, st store.Store, user *store.U
 		return delivery.message(ctx, tr("telegram.file_unavailable"))
 	}
 	defer src.Reader.Close()
+	fileName := trimText(bookTitle(book), 120) + "." + book.Format
+	if !strings.EqualFold(book.Format, "fb2") && src.Filename != "" {
+		fileName = filepath.Base(src.Filename)
+	}
 	name := strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) || r == '/' || r == '\\' {
 			return '_'
 		}
 		return r
-	}, trimText(bookTitle(book), 120)+"."+book.Format)
+	}, fileName)
 	if err := delivery.document(ctx, name, src.ContentType, src.Reader, src.Size); err != nil {
 		if errors.Is(err, delivery.tooLarge) {
 			text := tr(delivery.oversizeKey)

@@ -24,7 +24,7 @@ func newPostgresImportTestStore(t testing.TB) *DBStore {
 	t.Cleanup(func() { _ = db.Close() })
 	db.SetMaxOpenConns(1)
 	for _, table := range []string{"catalogs", "books", "authors", "genres", "series",
-		"book_authors", "book_genres", "book_series", "book_ratings", "users", "settings", "genre_aliases"} {
+		"book_authors", "book_genres", "book_series", "book_ratings", "users", "settings", "genre_aliases", "legacy_book_genres"} {
 		if _, err := db.ExecContext(t.Context(), "CREATE TEMP TABLE "+table+" (LIKE public."+table+" INCLUDING ALL)"); err != nil {
 			t.Fatal(err)
 		}
@@ -135,4 +135,12 @@ func assertPostgresCount(t *testing.T, ctx context.Context, st *DBStore, query s
 	if err := st.db.QueryRowContext(ctx, query).Scan(&got); err != nil || got != want {
 		t.Fatalf("%s = %d, want %d (%v)", query, got, want, err)
 	}
+}
+
+func TestPostgresMissingFormatMetadataPreserved(t *testing.T) {
+	checkMissingFormatMetadata(t, newPostgresImportTestStore(t))
+}
+
+func TestPostgresLazyDocumentMetadataEnrichesFallback(t *testing.T) {
+	checkLazyDocumentEnrichment(t, newPostgresImportTestStore(t))
 }

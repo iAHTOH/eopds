@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/iAHTOH/eopds/internal/events/emit"
+	"github.com/iAHTOH/eopds/internal/media/bookformat"
 	meta "github.com/iAHTOH/eopds/internal/media/metadata"
 	"github.com/iAHTOH/eopds/internal/platform/logx"
 	"github.com/iAHTOH/eopds/internal/service/scanning/inpxadapter"
@@ -85,6 +87,9 @@ const defaultBatchSize = 500
 // пачка сбрасывается, а прерванная — не учитывается в Errors.
 func Run(ctx context.Context, st store.Store, opts Options) (Result, error) {
 	res := Result{Roots: opts.Roots, StartedAt: time.Now()}
+	if len(opts.Exts) == 0 {
+		opts.Exts = bookformat.Extensions()
+	}
 	if len(opts.Roots) == 0 {
 		return res, nil
 	}
@@ -145,9 +150,13 @@ func Run(ctx context.Context, st store.Store, opts Options) (Result, error) {
 	}
 
 	// The importer is the only writer of results, fingerprints and reports.
-	archives := make(map[string]store.FileFingerprint)
+	type archiveCheckpoint struct {
+		fp   store.FileFingerprint
+		keys []string
+	}
+	archives := make(map[string]archiveCheckpoint)
 	failedArchives := make(map[string]bool)
-	startedArchives := make(map[string]bool)
+	startedArchives := make(map[string][]string)
 	failedFiles := make(map[string]bool)
 	loggedErrors := 0
 	reportError := func(path, name, reason string, count int64) {
@@ -225,7 +234,7 @@ func Run(ctx context.Context, st store.Store, opts Options) (Result, error) {
 				continue
 			}
 			if rec.CatalogType == walk.CatNormal && rec.MTime != 0 {
-				key := fingerprintKey(sourceFile(rec.BookPath, rec.Filename))
+				key := fileFingerprintKey(sourceFile(rec.BookPath, rec.Filename))
 				fps[key] = store.FileFingerprint{Size: rec.Size, MTime: rec.MTime}
 			}
 		}
@@ -280,10 +289,10 @@ func Run(ctx context.Context, st store.Store, opts Options) (Result, error) {
 					reportPhases(false)
 				}
 			case meta.KindArchiveStart:
-				startedArchives[rec.ArchivePath] = true
+				startedArchives[rec.ArchivePath] = rec.CheckpointKeys
 			case meta.KindArchiveEnd:
 				if rec.ArchivePath != "" && rec.MTime != 0 {
-					archives[rec.ArchivePath] = store.FileFingerprint{Size: rec.Size, MTime: rec.MTime}
+					archives[rec.ArchivePath] = archiveCheckpoint{fp: store.FileFingerprint{Size: rec.Size, MTime: rec.MTime}, keys: rec.CheckpointKeys}
 				}
 			case meta.KindError:
 				if rec.ArchivePath != "" {
@@ -301,7 +310,7 @@ func Run(ctx context.Context, st store.Store, opts Options) (Result, error) {
 					opts.OnEmptyFile(path)
 				}
 				if rec.ArchivePath == "" && rec.MTime != 0 {
-					completed[fingerprintKey(path)] = store.FileFingerprint{Size: rec.Size, MTime: rec.MTime}
+					completed[fileFingerprintKey(path)] = store.FileFingerprint{Size: rec.Size, MTime: rec.MTime}
 				}
 			case meta.KindStats:
 				res.Skipped += rec.Skipped
@@ -310,20 +319,22 @@ func Run(ctx context.Context, st store.Store, opts Options) (Result, error) {
 		if flush(batch) && ctx.Err() == nil {
 			// A ZIP checkpoint is safe only when the producer, parsers and
 			// importer have all finished processing its entries.
-			for path, fp := range archives {
+			for path, archive := range archives {
 				if !failedArchives[path] {
-					completed[fingerprintKey(path)] = fp
+					for _, key := range archive.keys {
+						completed[key] = archive.fp
+					}
 				}
 			}
 			saveFingerprints(completed)
 		}
 		toForget := make([]string, 0, len(failedFiles)+len(failedArchives))
 		for path := range failedFiles {
-			toForget = append(toForget, fingerprintKey(path))
+			toForget = append(toForget, fileFingerprintKey(path))
 		}
-		for path := range startedArchives {
+		for path, keys := range startedArchives {
 			if _, completed := archives[path]; !completed || failedArchives[path] || ctx.Err() != nil {
-				toForget = append(toForget, fingerprintKey(path))
+				toForget = append(toForget, keys...)
 			}
 		}
 		if len(toForget) > 0 {
@@ -381,6 +392,7 @@ func Run(ctx context.Context, st store.Store, opts Options) (Result, error) {
 			write(meta.Record{Kind: meta.KindError, RelPath: root, Error: err.Error()})
 			continue
 		}
+		var indexed inpxadapter.Result
 		if opts.UseINPX {
 			inpxResult, err := inpxadapter.Run(ctx, inpxadapter.Options{
 				Root: root, Logger: opts.Logger, ImportRestricted: opts.ImportRestricted,
@@ -393,21 +405,27 @@ func Run(ctx context.Context, st store.Store, opts Options) (Result, error) {
 					write(rec)
 				},
 			})
+			indexed = inpxResult
 			if err != nil {
 				write(meta.Record{Kind: meta.KindError, RelPath: root, Error: err.Error()})
-				continue
+				indexed.Errors++
 			}
-			// A readable index with no eligible books is still authoritative.
-			// A damaged index may leave some books unclassified.
-			if inpxResult.IndexesFound != 0 || inpxResult.Errors != 0 {
-				continue
+			if indexed.Errors != 0 && len(indexed.IndexedDirs) == 0 {
+				indexed.IndexedDirs = []string{""}
+				indexed.FailedIndexDirs = []string{""}
 			}
 		}
 		walk.Run(walk.Options{
 			Ctx: ctx, Root: root, Workers: opts.Workers, Zip: opts.Zip, Exts: opts.Exts,
 			Logger: opts.Logger, Emitter: emit.NewRecords(write),
 			Known: known, FullRescan: opts.FullRescan,
-			FingerprintKey: func(path string) string { return fingerprintKey(scope(path)) },
+			FingerprintKey: func(path string) string { return fileFingerprintKey(scope(path)) },
+			ExtraArchiveKey: func(path string, exts []string) string {
+				return "//extra-v1/" + strings.Join(exts, ",") + "/" + scope(path)
+			},
+			IndexedFormats:    indexed.IndexedFormats,
+			SkipFB2:           func(path string) bool { return inIndexedDirectory(path, indexed.IndexedDirs) },
+			SkipArchiveExtras: func(path string) bool { return inIndexedDirectory(path, indexed.FailedIndexDirs) },
 		})
 	}
 	close(records)
@@ -442,9 +460,6 @@ func ingestFromRecord(rec meta.Record) store.IngestBook {
 	missing := rec.Missing
 	if !isINPX {
 		missing |= meta.MissingLibraryRating
-		if !parsedFB2 {
-			missing |= meta.MissingAuthors | meta.MissingGenres | meta.MissingSeries
-		}
 	}
 	return store.IngestBook{
 		Missing:               missing,
@@ -461,7 +476,7 @@ func ingestFromRecord(rec meta.Record) store.IngestBook {
 		Lang:                  rec.Lang,
 		DocDate:               rec.DocDate,
 		Annotation:            rec.Annotation,
-		AnnotationUnavailable: isINPX || !parsedFB2,
+		AnnotationUnavailable: isINPX || (!parsedFB2 && strings.TrimSpace(rec.Annotation) == ""),
 		Authors:               rec.Authors,
 		Genres:                rec.Genres,
 		SeriesTitle:           seriesTitle,
@@ -482,6 +497,25 @@ func sourceFile(dir, name string) string {
 
 // A versioned key forces a one-time rescan of files checkpointed by older builds.
 func fingerprintKey(path string) string { return "//v2/" + path }
+
+func fileFingerprintKey(path string) string {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".fb2", ".zip":
+		return fingerprintKey(path)
+	default:
+		return "//format-v1/" + path
+	}
+}
+
+func inIndexedDirectory(path string, dirs []string) bool {
+	path = filepath.ToSlash(path)
+	for _, dir := range dirs {
+		if dir == "" || dir == "." || strings.HasPrefix(path, dir+"/") {
+			return true
+		}
+	}
+	return false
+}
 
 // sourcePath keeps legacy relative paths under the library base. Books outside
 // it use the explicit double-slash namespace understood by the file store.

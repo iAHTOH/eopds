@@ -10,6 +10,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/iAHTOH/eopds/internal/media/bookformat"
 )
 
 // BookSource — поток с содержимым файла книги для отдачи клиенту.
@@ -132,28 +134,7 @@ func (r *zipEntryReader) Close() error {
 }
 
 func contentTypeByFormat(format string) string {
-	switch strings.ToLower(strings.TrimPrefix(format, ".")) {
-	case "fb2":
-		return "application/x-fictionbook+xml"
-	case "epub":
-		return "application/epub+zip"
-	case "mobi":
-		return "application/x-mobipocket-ebook"
-	case "azw", "azw3", "azw8", "kfx":
-		return "application/x-mobipocket-ebook"
-	case "pdf":
-		return "application/pdf"
-	case "txt":
-		return "text/plain; charset=utf-8"
-	case "md":
-		return "text/markdown; charset=utf-8"
-	case "zip":
-		return "application/zip"
-	case "djvu":
-		return "image/vnd.djvu"
-	default:
-		return "application/octet-stream"
-	}
+	return bookformat.MIME(format)
 }
 
 // AddToShelf добавляет книгу на книжную полку пользователя (upsert) и обновляет

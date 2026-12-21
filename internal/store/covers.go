@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/iAHTOH/eopds/internal/media/bookformat"
 	"github.com/iAHTOH/eopds/internal/media/fb2"
 	"github.com/iAHTOH/eopds/internal/media/metadata"
 )
@@ -30,7 +31,7 @@ func (r coverReader) Read(p []byte) (int, error) {
 	return r.ReadCloser.Read(p)
 }
 
-// BookCover сначала ищет обложку в файловом кеше, затем извлекает её из FB2, в том числе из ZIP.
+// BookCover ищет обложку в файловом кэше, затем извлекает её из исходной книги.
 // Извлечённая обложка попадает в кеш и book_covers. Книга без обложки даёт fb2.ErrNoCover.
 func (s *DBStore) BookCover(ctx context.Context, id int64) (Cover, error) {
 	if c, ok := s.readCoverCache(id); ok {
@@ -63,19 +64,30 @@ func (s *DBStore) loadBookCover(ctx context.Context, id int64) (Cover, error) {
 		}
 		return Cover{}, err
 	}
-	if !strings.EqualFold(book.Format, "fb2") {
+	if !strings.EqualFold(book.Format, "fb2") && !bookformat.HasCover(book.Format) {
 		return Cover{}, fb2.ErrNoCover
 	}
 	book.Translator = translator.String
 	book.TranslatorLoaded = translator.Valid
 	book.AnnotationLoaded = annLoaded.Valid && annLoaded.Int64 != 0
-	c, data, err := fb2.ExtractCover(func() (io.ReadCloser, error) {
-		src, err := s.openBookSource(book.Path, book.Filename, book.Format)
-		if err != nil {
-			return nil, err
+	var c Cover
+	var data *meta.BookData
+	if strings.EqualFold(book.Format, "fb2") {
+		c, data, err = fb2.ExtractCover(func() (io.ReadCloser, error) {
+			src, err := s.openBookSource(book.Path, book.Filename, book.Format)
+			if err != nil {
+				return nil, err
+			}
+			return coverReader{ReadCloser: src.Reader, ctx: ctx}, nil
+		}, needsBookMetadata(&book))
+	} else {
+		src, openErr := s.openBookSource(book.Path, book.Filename, book.Format)
+		if openErr != nil {
+			return Cover{}, openErr
 		}
-		return coverReader{ReadCloser: src.Reader, ctx: ctx}, nil
-	}, needsBookMetadata(&book))
+		defer src.Reader.Close()
+		c, data, err = bookformat.ExtractCover(ctx, book.Format, src.Reader, src.Size, needsBookMetadata(&book))
+	}
 	if ctx.Err() != nil {
 		return Cover{}, ctx.Err()
 	}
@@ -93,13 +105,14 @@ func (s *DBStore) loadBookCover(ctx context.Context, id int64) (Cover, error) {
 }
 
 func needsBookMetadata(book *LibraryBook) bool {
-	return !book.TranslatorLoaded || (!book.AnnotationLoaded && book.Annotation == "")
+	supported := strings.EqualFold(book.Format, "fb2") || bookformat.HasMetadata(book.Format)
+	return supported && (!book.TranslatorLoaded || (!book.AnnotationLoaded && book.Annotation == ""))
 }
 
-// LoadBookMetadata заполняет только недостающие поля карточки из FB2.
+// LoadBookMetadata заполняет недостающую аннотацию и переводчика из источника.
 // Пустые результаты помечаются прочитанными, а при ошибке чтения можно повторить попытку.
 func (s *DBStore) LoadBookMetadata(ctx context.Context, book *LibraryBook) error {
-	if !strings.EqualFold(book.Format, "fb2") || !needsBookMetadata(book) {
+	if !needsBookMetadata(book) {
 		return nil
 	}
 
@@ -107,8 +120,13 @@ func (s *DBStore) LoadBookMetadata(ctx context.Context, book *LibraryBook) error
 	if err != nil {
 		return err
 	}
-	data, err := fb2.Parse(coverReader{ReadCloser: src.Reader, ctx: ctx})
-	_ = src.Reader.Close()
+	defer src.Reader.Close()
+	var data meta.BookData
+	if strings.EqualFold(book.Format, "fb2") {
+		data, err = fb2.Parse(coverReader{ReadCloser: src.Reader, ctx: ctx})
+	} else {
+		data, err = bookformat.ReadMetadata(ctx, book.Format, src.Reader, src.Size)
+	}
 	if err != nil {
 		return err
 	}
@@ -116,6 +134,15 @@ func (s *DBStore) LoadBookMetadata(ctx context.Context, book *LibraryBook) error
 }
 
 func (s *DBStore) saveBookMetadata(ctx context.Context, book *LibraryBook, data meta.BookData) error {
+	if bookformat.HasMetadata(book.Format) {
+		return s.enrichDocumentMetadata(ctx, book, data)
+	}
+	return s.saveAnnotation(ctx, s.db, book, data)
+}
+
+func (s *DBStore) saveAnnotation(ctx context.Context, db interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}, book *LibraryBook, data meta.BookData) error {
 	// Проверяем поля в самой БД: параллельный запрос или скан могли заполнить
 	// их, пока открывали архив. Аннотация из БД сохраняется даже без флага.
 	const annotationMissing = "annotation = '' AND COALESCE(annotation_loaded, 0) = 0"
@@ -125,7 +152,7 @@ func (s *DBStore) saveBookMetadata(ctx context.Context, book *LibraryBook, data 
 		"WHERE id = " + s.ph(3) + " RETURNING translator, annotation, annotation_loaded"
 	var translator, annotation string
 	var annotationLoaded sql.NullInt64
-	if err := s.db.QueryRowContext(ctx, query, strings.TrimSpace(data.Translator),
+	if err := db.QueryRowContext(ctx, query, strings.TrimSpace(data.Translator),
 		strings.TrimSpace(data.Annotation), book.ID).Scan(&translator, &annotation, &annotationLoaded); err != nil {
 		return fmt.Errorf("store: save book metadata: %w", err)
 	}

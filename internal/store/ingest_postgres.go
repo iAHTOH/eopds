@@ -45,15 +45,18 @@ const mergePostgresImportBooks = `
 WITH incoming AS MATERIALIZED (
 	SELECT * FROM unnest(
 		$1::bigint[], $2::text[], $3::text[], $4::text[], $5::bigint[], $6::text[],
-		$7::text[], $8::text[], $9::text[], $10::text[], $11::smallint[], $12::smallint[], $13::boolean[]
+		$7::text[], $8::text[], $9::text[], $10::text[], $11::smallint[], $12::smallint[], $13::boolean[], $14::boolean[], $15::boolean[], $16::boolean[]
 	) AS i(catalog_id, filename, path, format, size_bytes, title, search_title,
-		annotation, docdate, lang, lang_code, restricted, annotation_available)
+		annotation, docdate, lang, lang_code, restricted, annotation_available, title_available, date_available, language_available)
 ),
 updated AS (
 	UPDATE books b SET catalog_id = i.catalog_id, format = i.format, size_bytes = i.size_bytes,
-		title = i.title, search_title = i.search_title,
+		title = CASE WHEN i.title_available THEN i.title ELSE b.title END,
+		search_title = CASE WHEN i.title_available THEN i.search_title ELSE b.search_title END,
 		annotation = CASE WHEN i.annotation_available THEN i.annotation ELSE b.annotation END,
-		docdate = i.docdate, lang = i.lang, lang_code = i.lang_code,
+		docdate = CASE WHEN i.date_available THEN i.docdate ELSE b.docdate END,
+		lang = CASE WHEN i.language_available THEN i.lang ELSE b.lang END,
+		lang_code = CASE WHEN i.title_available THEN i.lang_code ELSE b.lang_code END,
 		restricted = COALESCE(i.restricted, b.restricted), updated_at = CURRENT_TIMESTAMP
 	FROM incoming i
 	WHERE b.path = i.path AND b.filename = i.filename
@@ -88,6 +91,7 @@ func (s *DBStore) importPostgresBooks(ctx context.Context, tx *sql.Tx, cache *in
 	titles, searchTitles := make([]string, n), make([]string, n)
 	docDates, languages := make([]string, n), make([]string, n)
 	annotations, annotationAvailable := make([]string, n), make([]bool, n)
+	titleAvailable, dateAvailable, languageAvailable := make([]bool, n), make([]bool, n), make([]bool, n)
 	langCodes, restrictions := make([]int16, n), make([]*int16, n)
 	records := make([]postgresImportBook, n)
 	catalogIDs := make(map[string]int64)
@@ -110,6 +114,9 @@ func (s *DBStore) importPostgresBooks(ctx context.Context, tx *sql.Tx, cache *in
 		docDates[i], languages[i] = b.DocDate, b.Lang
 		langCodes[i] = int16(langCodeOf(searchTitles[i]))
 		annotations[i], annotationAvailable[i] = b.Annotation, !b.AnnotationUnavailable
+		titleAvailable[i] = b.Missing&meta.MissingTitle == 0
+		dateAvailable[i] = b.Missing&meta.MissingDocDate == 0
+		languageAvailable[i] = b.Missing&meta.MissingLanguage == 0
 		if b.RestrictionKnown || b.Restricted {
 			flag := int16(restrictedFlag(b.Restricted))
 			restrictions[i] = &flag
@@ -122,7 +129,7 @@ func (s *DBStore) importPostgresBooks(ctx context.Context, tx *sql.Tx, cache *in
 	}
 
 	rows, err := tx.QueryContext(ctx, mergePostgresImportBooks, catalogs, filenames, paths, formats,
-		sizes, titles, searchTitles, annotations, docDates, languages, langCodes, restrictions, annotationAvailable)
+		sizes, titles, searchTitles, annotations, docDates, languages, langCodes, restrictions, annotationAvailable, titleAvailable, dateAvailable, languageAvailable)
 	if err != nil {
 		return BatchResult{}, fmt.Errorf("store: merge books: %w", err)
 	}

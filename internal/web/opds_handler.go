@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/iAHTOH/eopds/internal/media/bookformat"
 	"github.com/iAHTOH/eopds/internal/service/discovery/opds"
 	"github.com/iAHTOH/eopds/internal/store"
 )
@@ -132,22 +133,7 @@ func bookEntry(b store.LibraryBook, preference string) opds.Entry {
 	return e
 }
 
-func mimeForFormat(format string) string {
-	switch strings.ToLower(format) {
-	case "fb2":
-		return "application/x-fictionbook+xml"
-	case "epub":
-		return "application/epub+zip"
-	case "pdf":
-		return "application/pdf"
-	case "txt":
-		return "text/plain"
-	case "md", "markdown":
-		return "text/markdown"
-	default:
-		return "application/octet-stream"
-	}
-}
+func mimeForFormat(format string) string { return bookformat.MIME(format) }
 
 func navEntry(title, href, summary string) opds.Entry {
 	return opds.Entry{
@@ -170,6 +156,7 @@ func (s *Server) handleOPDSRoot(w http.ResponseWriter, r *http.Request) {
 		Self:    opds.Link{Rel: opds.RelSelf, Href: "/opds", Type: opds.TypeNavigation},
 	}
 	feed.Entries = []opds.Entry{
+		navEntry(s.i18n.Translator(resolveLang(r))("cat.catalogs"), "/opds/catalogs", ""),
 		navEntry("Новые поступления", "/opds/new", "Последние добавленные книги"),
 		navEntry("Все книги", "/opds/books", "Каталог всех книг"),
 		navEntry("Авторы", "/opds/authors", "Книги по авторам"),

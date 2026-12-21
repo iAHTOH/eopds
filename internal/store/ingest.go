@@ -174,14 +174,24 @@ func (s *DBStore) upsertBook(ctx context.Context, tx *sql.Tx, catalogID int64, b
 		if b.RestrictionKnown || b.Restricted {
 			restricted = restrictedFlag(b.Restricted)
 		}
+		var updateTitle, updateSearchTitle, updateLangCode, updateDate, updateLanguage any = title, searchTitle, langCodeOf(searchTitle), b.DocDate, b.Lang
+		if b.Missing&meta.MissingTitle != 0 {
+			updateTitle, updateSearchTitle, updateLangCode = nil, nil, nil
+		}
+		if b.Missing&meta.MissingDocDate != 0 {
+			updateDate = nil
+		}
+		if b.Missing&meta.MissingLanguage != 0 {
+			updateLanguage = nil
+		}
 		updQ := fmt.Sprintf(
-			"UPDATE books SET title = %s, search_title = %s, format = %s, size_bytes = %s, "+
-				"annotation = COALESCE(%s, annotation), docdate = %s, lang = %s, lang_code = %s, restricted = COALESCE(%s, restricted), "+
+			"UPDATE books SET title = COALESCE(%s, title), search_title = COALESCE(%s, search_title), format = %s, size_bytes = %s, "+
+				"annotation = COALESCE(%s, annotation), docdate = COALESCE(%s, docdate), lang = COALESCE(%s, lang), lang_code = COALESCE(%s, lang_code), restricted = COALESCE(%s, restricted), "+
 				"updated_at = CURRENT_TIMESTAMP, filename = %s, catalog_id = %s WHERE id = %s RETURNING genres_manual",
 			s.ph(1), s.ph(2), s.ph(3), s.ph(4), s.ph(5), s.ph(6), s.ph(7), s.ph(8), s.ph(9), s.ph(10), s.ph(11), s.ph(12))
 		var manual int
-		if err := tx.QueryRowContext(ctx, updQ, title, searchTitle, b.Format, b.Size,
-			annotation, b.DocDate, b.Lang, langCodeOf(searchTitle), restricted, b.Filename, catalogID, existingID).Scan(&manual); err != nil {
+		if err := tx.QueryRowContext(ctx, updQ, updateTitle, updateSearchTitle, b.Format, b.Size,
+			annotation, updateDate, updateLanguage, updateLangCode, restricted, b.Filename, catalogID, existingID).Scan(&manual); err != nil {
 			return 0, false, false, fmt.Errorf("store: update book: %w", err)
 		}
 		return existingID, false, manual != 0, nil

@@ -7,10 +7,11 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/iAHTOH/eopds/internal/media/bookformat"
 	"github.com/iAHTOH/eopds/internal/store"
 )
 
-var defaultScanExts = []string{".fb2", ".fb2.zip"}
+var defaultScanExts = bookformat.Extensions()
 
 // handleScanRun запускает сканирование каталогов из настроек (scan.paths)
 // в ФОНОВОЙ горутине и сразу возвращает пользователя на страницу «Настройки»

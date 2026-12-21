@@ -52,6 +52,9 @@ const (
 	MissingSeries
 	MissingRestriction
 	MissingLibraryRating
+	MissingTitle
+	MissingLanguage
+	MissingDocDate
 )
 
 // Record — одна строка потока JSON Lines.
@@ -101,7 +104,8 @@ type Record struct {
 	Restricted bool `json:"restricted,omitempty"`
 
 	// --- Поля для KindArchiveStart/End ---
-	ArchivePath string `json:"archive_path,omitempty"`
+	ArchivePath    string   `json:"archive_path,omitempty"`
+	CheckpointKeys []string `json:"-"`
 
 	// --- Поля для KindError ---
 	Error string `json:"error,omitempty"`

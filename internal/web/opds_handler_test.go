@@ -121,3 +121,66 @@ func TestOPDSProfileDownloadFormat(t *testing.T) {
 		t.Fatalf("download is not a valid EPUB archive: %v", err)
 	}
 }
+
+func TestOPDSCatalogFoldersAndOriginalFormats(t *testing.T) {
+	srv, st := newTestServer(t)
+	ctx := t.Context()
+	user, err := st.GetUserByUsername(ctx, "root")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetOPDSFormat(ctx, user.ID, "epub"); err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range []store.IngestBook{{RelPath: "Радио", Filename: "manual.pdf", Format: "pdf", Title: "Manual PDF"}, {RelPath: "Радио/2024", Filename: "issue.djvu", Format: "djvu", Title: "Issue DjVu"}, {RelPath: "Радио/2024", Filename: "notes.docx", Format: "docx", Title: "Notes DOCX"}} {
+		if _, err := st.ImportBook(ctx, b); err != nil {
+			t.Fatal(err)
+		}
+	}
+	roots, err := st.ListRootCatalogs(ctx)
+	if err != nil || len(roots) != 1 || roots[0].Name != "Радио" {
+		t.Fatalf("roots: %+v %v", roots, err)
+	}
+	children, err := st.ListChildCatalogs(ctx, roots[0].ID)
+	if err != nil || len(children) != 1 || children[0].Name != "2024" {
+		t.Fatalf("children: %+v %v", children, err)
+	}
+	hdr := map[string]string{"Authorization": "Basic " + basicAuth("root", "password")}
+	rootURL := fmt.Sprintf("/opds/catalog/%d", roots[0].ID)
+	childURL := fmt.Sprintf("/opds/catalog/%d", children[0].ID)
+	for _, x := range []struct {
+		url  string
+		want []string
+	}{
+		{"/opds", []string{"/opds/catalogs"}},
+		{"/opds/catalogs", []string{"Радио", rootURL}},
+		{rootURL, []string{"2024", childURL, rootURL + "/books"}},
+		{rootURL + "/books", []string{"Manual PDF", "application/pdf", "fmt=pdf"}},
+		{childURL, []string{"Issue DjVu", "image/vnd.djvu", "fmt=djvu", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "fmt=docx"}},
+		{childURL + "?format=json", []string{`"publications"`, "Issue DjVu", "image/vnd.djvu"}},
+	} {
+		w := do(t, srv, http.MethodGet, x.url, nil, hdr)
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s: %d", x.url, w.Code)
+		}
+		for _, want := range x.want {
+			if !strings.Contains(w.Body.String(), want) {
+				t.Fatalf("%s missing %s: %s", x.url, want, w.Body.String())
+			}
+		}
+	}
+	// Originals are delivered byte for byte, regardless of the reader's FB2 preference.
+	dir := t.TempDir()
+	original := []byte("original technical document")
+	if err := os.WriteFile(filepath.Join(dir, "Doc.PDF"), original, 0600); err != nil {
+		t.Fatal(err)
+	}
+	book, err := st.ImportBook(ctx, store.IngestBook{RelPath: ".", BookPath: "//" + dir, Filename: "Doc.PDF", Format: "pdf", Title: "Different display title"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := do(t, srv, http.MethodGet, fmt.Sprintf("/library/book/%d/download?fmt=pdf", book.BookID), nil, hdr)
+	if w.Code != http.StatusOK || !bytes.Equal(w.Body.Bytes(), original) || w.Header().Get("Content-Type") != "application/pdf" || !strings.Contains(w.Header().Get("Content-Disposition"), "Doc.PDF") {
+		t.Fatalf("original download: %d %v %q", w.Code, w.Header(), w.Body.String())
+	}
+}

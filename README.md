@@ -2,8 +2,8 @@
 
 [Live demo](https://demo.eopds.ru/) · [Русский](README_RUS.md) · [Documentation in Russian](docs/README.md) · [Latest release](https://github.com/iAHTOH/eopds/releases/latest)
 
-**A personal ebook library on your own server.** Bring your FB2 files and
-ZIP archives into one catalogue. Read in your browser, connect an OPDS app,
+**A personal ebook library on your own server.** Bring FB2, EPUB, PDF, DjVu, Office documents and other ebook formats,
+including ZIP archives, into one catalogue. Read in your browser, connect an OPDS app,
 or get books in Telegram and WhatsApp.
 
 On the [demo sign-in page](https://demo.eopds.ru/login), choose Reader,
@@ -47,9 +47,9 @@ cp .env.example .env
 2. Run `docker compose up -d` and open <http://localhost:8080/install>. In the setup wizard, use PostgreSQL host `db`, port `5432`, and the database details from `.env`.
 3. Sign in as the administrator and scan `/books` from Settings.
 
-File scans skip unchanged FB2 files and ZIP archives. EOPDS can import
-metadata from an INPX index when available, and loads covers and missing
-descriptions on demand. [Scanner guide](docs/go/scanner.md)
+File scans skip unchanged books and ZIP archives. EOPDS reads metadata
+from INPX indexes alongside other book formats, preserves the folder tree,
+and loads covers and missing descriptions on demand. [Scanner guide](docs/go/scanner.md)
 
 In **Settings → General**, set the base URL readers use to reach your
 library. **Profile → OPDS** shows the catalogue URL, setup instructions,

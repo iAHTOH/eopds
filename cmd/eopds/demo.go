@@ -49,7 +49,7 @@ func buildDemoSeed(ctx context.Context, cfg config.Config, log *slog.Logger) err
 		}
 	}
 	result, err := scansvc.Run(ctx, st, scansvc.Options{
-		Roots: []string{cfg.RootLib}, Zip: true, Exts: []string{".fb2"}, Workers: 1,
+		Roots: []string{cfg.RootLib}, Zip: true, Workers: 1,
 	})
 	if err != nil {
 		return err

@@ -24,7 +24,7 @@ RUN VERSION="$(cat /VERSION)" && \
     -o /out/eopds ./cmd/eopds
 
 FROM alpine:3.24
-RUN apk add --no-cache ca-certificates tzdata \
+RUN apk add --no-cache ca-certificates tzdata poppler-utils djvulibre font-dejavu \
     && adduser -D -u 1000 eopds \
     && mkdir -p /config /books \
     && chown -R eopds:eopds /config /books
