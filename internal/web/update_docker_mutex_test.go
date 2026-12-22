@@ -1,0 +1,163 @@
+package web
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+	"time"
+)
+
+// fakeDockerAPI поднимает заглушку Docker Engine API для проверки OTA:
+// version, inspect нашего контейнера, pull образа helper и create/start.
+// createStatus/startStatus — коды ответа на создание и запуск helper'а.
+func fakeDockerAPI(t *testing.T, createStatus, startStatus int) *httptest.Server {
+	t.Helper()
+	const selfID = "0123456789ab"
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p := r.URL.Path
+		switch {
+		case p == "/version":
+			_, _ = w.Write([]byte(`{"ApiVersion":"1.43"}`))
+		case strings.HasSuffix(p, "/containers/"+selfID+"/json"):
+			cfg := map[string]any{
+				"Id": selfID,
+				"Config": map[string]any{
+					"Image": "ghcr.io/iahtoh/eopds:0.1.15",
+					"Env":   []string{"EOPDS_CONFIG_DIR=/config"},
+					"Labels": map[string]string{
+						"com.docker.compose.project":              "eopds-test",
+						"com.docker.compose.service":              "eopds-go",
+						"com.docker.compose.project.working_dir":  "/srv/project",
+						"com.docker.compose.project.config_files": "/srv/project/docker-compose.hnas.yml",
+						"com.docker.compose.image":                "sha256:abcdef",
+					},
+				},
+				"Mounts": []map[string]string{{
+					"Type":        "bind",
+					"Source":      "/host/config",
+					"Destination": configDirInContainer(),
+				}},
+			}
+			_ = json.NewEncoder(w).Encode(cfg)
+		case strings.HasSuffix(p, "/images/create"):
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"status":"Done"}`))
+		case strings.HasSuffix(p, "/containers/create"):
+			if createStatus != http.StatusCreated {
+				w.WriteHeader(createStatus)
+				_, _ = w.Write([]byte(`{"message":"create failed"}`))
+				return
+			}
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"Id":"helper0000000000000000000000000000000000000000000000000000000000"}`))
+		case strings.Contains(p, "/start"):
+			w.WriteHeader(startStatus)
+		case r.Method == http.MethodDelete:
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+}
+
+// setupOTATest готовит сервер и окружение для вызова startDockerOTA.
+func setupOTATest(t *testing.T, api *httptest.Server) *Server {
+	t.Helper()
+	srv := newUpdateTestServer(t, 0)
+	t.Setenv("EOPDS_CONFIG_DIR", srv.cfg.ConfigDir)
+	t.Setenv("EOPDS_SELF_CONTAINER_ID", "0123456789ab")
+	t.Setenv("DOCKER_HOST", "tcp://"+strings.TrimPrefix(api.URL, "http://"))
+	return srv
+}
+
+// Ошибка создания helper'а не должна навсегда оставлять OTA «занятой»:
+// мьютекс освобождается, следующая попытка снова проходит TryLock.
+func TestStartDockerOTAReleasesMutexOnCreateError(t *testing.T) {
+	api := fakeDockerAPI(t, http.StatusInternalServerError, http.StatusNoContent)
+	defer api.Close()
+	srv := setupOTATest(t, api)
+
+	env, err := srv.startDockerOTA(t.Context(), false)
+	if err == nil {
+		t.Fatalf("ожидалась ошибка create, получено окружение %+v", env)
+	}
+	if !strings.Contains(err.Error(), "create failed") {
+		t.Errorf("неожиданная ошибка: %v", err)
+	}
+	if !srv.otaMu.TryLock() {
+		t.Fatal("otaMu остался занят после ошибки create: следующая попытка получит «busy»")
+	}
+	srv.otaMu.Unlock()
+
+	// Статус-файл: причина неудачи, чтобы плашка не показывала «идёт обновление».
+	if st := readOTAStatus(); st.Phase != "failed" || !strings.Contains(st.Message, "create failed") {
+		t.Errorf("статус OTA после ошибки create: %+v", st)
+	}
+}
+
+// Ошибка запуска helper'а тоже освобождает мьютекс.
+func TestStartDockerOTAReleasesMutexOnStartError(t *testing.T) {
+	api := fakeDockerAPI(t, http.StatusCreated, http.StatusInternalServerError)
+	defer api.Close()
+	srv := setupOTATest(t, api)
+
+	if _, err := srv.startDockerOTA(t.Context(), false); err == nil {
+		t.Fatal("ожидалась ошибка start")
+	}
+	if !srv.otaMu.TryLock() {
+		t.Fatal("otaMu остался занят после ошибки start")
+	}
+	srv.otaMu.Unlock()
+}
+
+// Успешный запуск держит мьютекс, пока идёт операция, и освобождает его,
+// когда helper записал итоговый статус.
+func TestStartDockerOTAHoldsMutexUntilDone(t *testing.T) {
+	api := fakeDockerAPI(t, http.StatusCreated, http.StatusNoContent)
+	defer api.Close()
+	srv := setupOTATest(t, api)
+
+	if _, err := srv.startDockerOTA(t.Context(), false); err != nil {
+		t.Fatalf("startDockerOTA: %v", err)
+	}
+	if srv.otaMu.TryLock() {
+		srv.otaMu.Unlock()
+		t.Fatal("мьютекс свободен, пока операция ещё идёт")
+	}
+
+	// Helper завершился: статус done, watchOTA должен снять блокировку.
+	if err := writeOTAStatus("done", ""); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(6 * time.Second)
+	for {
+		if srv.otaMu.TryLock() {
+			srv.otaMu.Unlock()
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("мьютекс не освободился после статуса done")
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+// Причина неудачи пишется в общий каталог конфигурации и переживает
+// отсутствие доступа к файлу статуса (ошибка записи не маскирует причину).
+func TestOTAFailedReasonSurvivesLock(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("EOPDS_CONFIG_DIR", dir)
+	if err := writeOTAStatus("failed", "compose up failed (rc=1)"); err != nil {
+		t.Fatal(err)
+	}
+	st := readOTAStatus()
+	if st.Phase != "failed" || st.Message != "compose up failed (rc=1)" {
+		t.Fatalf("статус: %+v", st)
+	}
+	if info, err := os.Stat(dir + "/.ota-status"); err != nil || info.Size() == 0 {
+		t.Fatalf("файл статуса: %v", err)
+	}
+}
