@@ -14,7 +14,7 @@ import (
 	"strings"
 )
 
-//go:embed migrations/pg/*.sql migrations/sqlite/*.sql migrations/common/*.sql
+//go:embed migrations/pg/*.sql migrations/sqlite/*.sql
 var migrationsFS embed.FS
 
 type Dialect string
@@ -41,18 +41,14 @@ func loadMigrations(d Dialect) ([]migration, error) {
 	if d != DialectPostgres && d != DialectSQLite {
 		return nil, fmt.Errorf("migrate: unsupported dialect %q", d)
 	}
-	local, err := fs.Glob(migrationsFS, "migrations/"+string(d)+"/*.sql")
-	if err != nil {
-		return nil, err
-	}
-	common, err := fs.Glob(migrationsFS, "migrations/common/*.sql")
+	files, err := fs.Glob(migrationsFS, "migrations/"+string(d)+"/*.sql")
 	if err != nil {
 		return nil, err
 	}
 
 	var out []migration
 	seen := make(map[int]string)
-	for _, file := range append(local, common...) {
+	for _, file := range files {
 		name := path.Base(file)
 		// Имя файла: NNNN_description.sql
 		base := strings.TrimSuffix(name, ".sql")
@@ -155,6 +151,13 @@ func applyMigrations(ctx context.Context, db *sql.DB, d Dialect, migs []migratio
 		}
 	}
 
+	// Схлопнутые миграции: если БД остановилась на промежуточной версии, а
+	// миграции до неё объединены в baseline, продолжать нельзя — baseline
+	// упадёт на существующих таблицах. Сообщаем об этом честно и до запуска.
+	if err := checkSquashed(applied, migs); err != nil {
+		return 0, err
+	}
+
 	count := 0
 	for _, m := range migs {
 		if applied[m.version] {
@@ -174,9 +177,9 @@ func applyMigrations(ctx context.Context, db *sql.DB, d Dialect, migs []migratio
 			return count, fmt.Errorf("migrate: exec v%d (%s): %w", m.version, m.name, err)
 		}
 
-		// Baseline-файл сам вставляет запись в schema_migrations и app_meta;
-		// повторная запись не нужна и вызовет конфликт по PK.
-		if has || m.version != 1 {
+		// Baseline-файл (первая миграция на пустой БД) сам вставляет запись в
+		// schema_migrations и app_meta; повторная запись вызовет конфликт по PK.
+		if has {
 			if err := recordApplied(ctx, tx, d, m.version, m.name); err != nil {
 				_ = tx.Rollback()
 				return count, fmt.Errorf("migrate: record v%d: %w", m.version, err)
@@ -202,6 +205,43 @@ func applyMigrations(ctx context.Context, db *sql.DB, d Dialect, migs []migratio
 		}
 	}
 	return count, nil
+}
+
+// checkSquashed отказывается применять набор миграций к БД, которая
+// остановилась на промежуточной версии: после объединения миграций в
+// baseline такой БД нечего применить (версии, которая её догонит, больше нет),
+// а baseline на существующих таблицах упадёт.
+//
+// Случаи без ошибки: пустая БД (applied пуст) и БД, где применена вся
+// цепочка, включая текущий baseline (применять нечего).
+func checkSquashed(applied map[int]bool, migs []migration) error {
+	if len(applied) == 0 {
+		return nil
+	}
+	pending := false
+	known := make(map[int]bool, len(migs))
+	for _, m := range migs {
+		known[m.version] = true
+		if !applied[m.version] {
+			pending = true
+		}
+	}
+	if !pending {
+		return nil
+	}
+	// Есть что применять, но в БД отмечены версии, которых в наборе больше
+	// нет: значит миграции до них схлопнуты в baseline.
+	squashed := 0
+	for v := range applied {
+		if !known[v] && v > squashed {
+			squashed = v
+		}
+	}
+	if squashed == 0 {
+		return nil
+	}
+	return fmt.Errorf("migrate: schema is at version %d, but earlier migrations were squashed into baseline %d; "+
+		"update this installation step by step to the version that applied schema %d", squashed, migs[len(migs)-1].version, squashed)
 }
 
 // CurrentVersion возвращает текущую версию схемы из app_meta.

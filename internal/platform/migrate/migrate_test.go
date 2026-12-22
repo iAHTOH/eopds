@@ -3,6 +3,7 @@ package migrate
 import (
 	"context"
 	"database/sql"
+	"strings"
 	"testing"
 
 	_ "modernc.org/sqlite"
@@ -13,41 +14,32 @@ type nopLogger struct{}
 func (nopLogger) Infof(string, string, ...any)  {}
 func (nopLogger) Debugf(string, string, ...any) {}
 
-func TestUpgradeGenreCatalogue(t *testing.T) {
-	db, err := sql.Open("sqlite", "file::memory:?_pragma=foreign_keys(1)")
-	if err != nil {
-		t.Fatal(err)
+// Схлопнутые миграции: БД, остановившаяся на промежуточной версии (миграций
+// до неё в наборе больше нет), получает честную ошибку до запуска SQL, а не
+// падение baseline на существующих таблицах.
+func TestApplyRefusesSquashedSchema(t *testing.T) {
+	db := newMemorySQLite(t)
+	ctx := context.Background()
+
+	// Актуальная схема (baseline 13), затем делаем вид, что БД остановилась
+	// на промежуточной версии: записи 13 в журнале нет, зато есть старая 12.
+	if _, err := Apply(ctx, db, DialectSQLite, nopLogger{}); err != nil {
+		t.Fatalf("apply: %v", err)
 	}
-	defer db.Close()
-	db.SetMaxOpenConns(1)
-	ctx := t.Context()
-	migrations, err := loadMigrations(DialectSQLite)
-	if err != nil {
-		t.Fatal(err)
+	if _, err := db.ExecContext(ctx, `DELETE FROM schema_migrations WHERE version = 13;
+		INSERT INTO schema_migrations (version, description) VALUES (12, 'library search');`); err != nil {
+		t.Fatalf("подготовка промежуточной версии: %v", err)
 	}
-	if _, err := applyMigrations(ctx, db, DialectSQLite, migrations[:7], nil); err != nil {
-		t.Fatal(err)
+
+	n, err := Apply(ctx, db, DialectSQLite, nopLogger{})
+	if err == nil {
+		t.Fatalf("ожидалась ошибка схлопывания, применилось миграций: %d", n)
 	}
-	if _, err := db.ExecContext(ctx, `INSERT INTO catalogs (id, name, path) VALUES (1, 'root', '.');
-		INSERT INTO books (id, catalog_id, filename, path) VALUES (1, 1, 'a', '.'), (2, 1, 'b', '.'), (3, 1, 'c', '.');
-		INSERT INTO genres (id, code) VALUES (1, 'sf_cyberpunk'), (2, ' SF_CYBER_PUNK '), (3, 'unknown code'), (4, 'ЮМОР');
-		INSERT INTO book_genres (book_id, genre_id) VALUES (1, 1), (1, 2), (1, 4), (2, 3);`); err != nil {
-		t.Fatal(err)
+	if !strings.Contains(err.Error(), "squashed") {
+		t.Fatalf("ошибка не про схлопывание: %v", err)
 	}
-	if _, err := Apply(ctx, db, DialectSQLite, nil); err != nil {
-		t.Fatal(err)
-	}
-	for query, want := range map[string]int{
-		`SELECT count(*) FROM book_genres WHERE book_id = 1`:                                                                        2,
-		`SELECT count(*) FROM book_genres WHERE book_id = 1 AND genre_id = 1`:                                                       1,
-		`SELECT count(*) FROM genre_aliases WHERE code = 'sf_cyber_punk' AND genre_id = 1`:                                          1,
-		`SELECT count(*) FROM book_genres bg JOIN genres g ON g.id = bg.genre_id WHERE g.code = 'unknown' AND bg.book_id IN (2, 3)`: 2,
-		`SELECT count(*) FROM legacy_book_genres WHERE book_id = 2 AND code = 'unknown code'`:                                       1,
-	} {
-		var got int
-		if err := db.QueryRowContext(ctx, query).Scan(&got); err != nil || got != want {
-			t.Fatalf("%s returned %d, want %d: %v", query, got, want, err)
-		}
+	if !strings.Contains(err.Error(), "version 12") {
+		t.Errorf("в ошибке нет версии остановки: %v", err)
 	}
 }
 
