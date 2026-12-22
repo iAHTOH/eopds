@@ -890,7 +890,11 @@
     "tts.err_timeout": "The speech server did not answer in time.",
     "tts.err_unreachable": "The speech server is unreachable.",
     "tts.err_audio": "The speech server returned invalid audio.",
-    "tts.err_engine": "The speech server returned an error."
+    "tts.err_engine": "The speech server returned an error.",
+    "lib.tts_engine": "Voice",
+    "lib.tts_engine_browser": "Browser voice",
+    "lib.tts_engine_server": "Server voice",
+    "lib.tts_server_fallback": "Server voice is unavailable, switched to the browser voice."
   },
   "ru": {
     "demo.banner": "Демо-режим. Данные сбрасываются каждые 30 минут. Логин и пароль администратора — admin / admin.",
@@ -1783,6 +1787,10 @@
     "tts.err_timeout": "Сервер синтеза не ответил вовремя.",
     "tts.err_unreachable": "Сервер синтеза недоступен.",
     "tts.err_audio": "Сервер синтеза вернул не аудио.",
-    "tts.err_engine": "Сервер синтеза вернул ошибку."
+    "tts.err_engine": "Сервер синтеза вернул ошибку.",
+    "lib.tts_engine": "Голос",
+    "lib.tts_engine_browser": "Голос браузера",
+    "lib.tts_engine_server": "Серверный голос",
+    "lib.tts_server_fallback": "Серверный голос недоступен, переключились на голос браузера."
   }
 }

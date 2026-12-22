@@ -13,6 +13,7 @@ package web
 import (
 	"context"
 	"errors"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
@@ -129,6 +130,19 @@ func (s *Server) handleReaderTTS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Темп речи из меню читалки: 1 — как задано администратором, 2 — вдвое
+	// быстрее. В Piper темп обратен length_scale, поэтому делим на темп.
+	lengthScale := set.LengthScale
+	if raw := strings.TrimSpace(r.PostFormValue("rate")); raw != "" {
+		if rate, err := strconv.ParseFloat(raw, 64); err == nil {
+			rate = math.Min(2, math.Max(0.5, rate))
+			if lengthScale == 0 {
+				lengthScale = 1
+			}
+			lengthScale /= rate
+		}
+	}
+
 	// Один запрос — один слот; при переполнении сразу отказываем, чтобы
 	// плеер успел переключиться на голос браузера, а не ждал в очереди.
 	sem := s.ttsSemaphore()
@@ -148,7 +162,7 @@ func (s *Server) handleReaderTTS(w http.ResponseWriter, r *http.Request) {
 	res, err := client.Synthesize(ctx, piper.SynthRequest{
 		Text:        text,
 		Voice:       set.Voice,
-		LengthScale: set.LengthScale,
+		LengthScale: lengthScale,
 	})
 	if err != nil {
 		s.ttsFailByError(w, r, ctx, err)

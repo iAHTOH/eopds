@@ -127,6 +127,13 @@
     <details class="reader-tts-menu" id="tts-menu">
       <summary title="{{T "lib.tts_settings"}}" aria-label="{{T "lib.tts_settings"}}">&#9881;</summary>
       <div class="reader-tts-options">
+        {{if .ServerVoice}}
+        <label for="tts-engine">{{T "lib.tts_engine"}}</label>
+        <select id="tts-engine">
+          <option value="browser">{{T "lib.tts_engine_browser"}}</option>
+          <option value="server">{{T "lib.tts_engine_server"}}</option>
+        </select>
+        {{end}}
         <label for="tts-voice">{{T "lib.tts_voice"}}</label>
         <select id="tts-voice"></select>
         <label for="tts-rate">{{T "lib.tts_rate"}}</label>
@@ -167,7 +174,8 @@
 <p id="tts-message" class="tts-message" role="status" hidden></p>
 <div id="reader-scroll" tabindex="0" role="region" aria-label="{{.Book.Title}}">
   <div id="reader-body" class="reader-loading" data-book-id="{{.Book.ID}}" data-start="{{printf "%.2f" .StartPercent}}"
-       data-lang="{{.Book.Lang}}"
+       data-lang="{{.Book.Lang}}" data-csrf="{{csrfToken $}}" data-server-voice="{{if .ServerVoice}}1{{end}}"
+       data-tts-server-fallback="{{T "lib.tts_server_fallback"}}"
        data-tts-unsupported="{{T "lib.tts_unsupported"}}"
        data-tts-no-voice="{{T "lib.tts_no_voice"}}"
        data-tts-network="{{T "lib.tts_network"}}"

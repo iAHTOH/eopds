@@ -228,3 +228,80 @@ func TestReaderTTSUnreachable(t *testing.T) {
 		t.Fatalf("недоступный Piper: код %d %s", w.Code, w.Body.String())
 	}
 }
+
+// Темп речи из меню читалки превращается в length_scale для Piper.
+func TestReaderTTSTempo(t *testing.T) {
+	srv, st := newTestServer(t)
+	var got []map[string]any
+	wav := speechWAV(22050, 1)
+	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/synthesize" {
+			http.NotFound(w, r)
+			return
+		}
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		got = append(got, body)
+		w.Header().Set("Content-Type", "audio/wav")
+		_, _ = w.Write(wav)
+	}))
+	defer fake.Close()
+	enableServerVoice(t, srv, fake.URL)
+	bookID := ttsBook(t, st, false)
+	csrf, session, csrfCookie := adminSession(t, srv)
+
+	for _, rate := range []string{"", "1", "2"} {
+		form := url.Values{"book_id": {itoa64(bookID)}, "text": {"Текст"}}
+		if rate != "" {
+			form.Set("rate", rate)
+		}
+		w := doWithCookies(t, srv, http.MethodPost, "/reader/tts", form,
+			map[string]string{csrfHeaderName: csrf}, session, csrfCookie)
+		if w.Code != http.StatusOK {
+			t.Fatalf("rate=%q: код %d %s", rate, w.Code, w.Body.String())
+		}
+	}
+	for i, want := range []float64{0, 1, 0.5} {
+		v, ok := got[i]["length_scale"]
+		if want == 0 {
+			if ok {
+				t.Errorf("без темпа length_scale не должен передаваться: %v", v)
+			}
+			continue
+		}
+		if f, _ := v.(float64); f != want {
+			t.Errorf("запрос %d: length_scale = %v, ожидалось %v", i, v, want)
+		}
+	}
+}
+
+// Страница читалки отдаёт плееру выбор движка, только когда серверный голос
+// включён; плеер получает и CSRF-токен для запросов синтеза.
+func TestReaderPageServerVoice(t *testing.T) {
+	srv, st := newTestServer(t)
+	fake := fakePiperServer(t)
+	defer fake.Close()
+	bookID := ttsBook(t, st, false)
+	_, session, csrfCookie := adminSession(t, srv)
+	page := "/library/book/" + itoa64(bookID) + "/read"
+
+	w := doWithCookies(t, srv, http.MethodGet, page, nil, nil, session, csrfCookie)
+	if w.Code != http.StatusOK {
+		t.Fatalf("страница читалки: код %d", w.Code)
+	}
+	if strings.Contains(w.Body.String(), `id="tts-engine"`) || strings.Contains(w.Body.String(), `data-server-voice="1"`) {
+		t.Error("при выключенном серверном голосе плеер не должен предлагать движок")
+	}
+	if !strings.Contains(w.Body.String(), `data-csrf="`) {
+		t.Error("в читалке нет CSRF-токена для запросов синтеза")
+	}
+
+	enableServerVoice(t, srv, fake.URL)
+	w = doWithCookies(t, srv, http.MethodGet, page, nil, nil, session, csrfCookie)
+	got := w.Body.String()
+	for _, want := range []string{`id="tts-engine"`, `data-server-voice="1"`, `reader-speech.js`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("в читалке со серверным голосом нет %q", want)
+		}
+	}
+}

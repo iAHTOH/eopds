@@ -4,11 +4,14 @@
 // устройстве. Очередь строится по абзацам: длинные абзацы режутся на
 // предложения, каждое предложение — отдельная utterance, поэтому текущий
 // абзац можно подсветить и подкрутить за ним читалку.
-// Позже сюда добавится второй движок (серверный синтез) как ещё один вариант
-// в том же плеере.
+// Второй движок — серверный синтез (Piper): порядок чтения по абзацам тот
+// же, но звук приходит с бэкенда (POST /reader/tts). Следующий фрагмент
+// синтезируется заранее, пока звучит текущий; при отказе сервера плеер
+// возвращается к голосу браузера с того же места.
 
 const voiceKey = 'reader:tts:voice';
 const rateKey = 'reader:tts:rate';
+const engineKey = 'reader:tts:engine';
 const chunkLimit = 240; // символов в одном фрагменте
 
 const body = document.getElementById('reader-body');
@@ -23,6 +26,7 @@ function init() {
   const rateSelect = document.getElementById('tts-rate');
   const message = document.getElementById('tts-message');
   const scrollBox = document.getElementById('reader-scroll');
+  const engineSelect = document.getElementById('tts-engine');
   if (!toggle || !stopButton || !menu || !voiceSelect || !rateSelect || !message || !scrollBox) return;
 
   const label = toggle.querySelector('.reader-tts-label');
@@ -34,14 +38,19 @@ function init() {
     noVoice: body.dataset.ttsNoVoice || '',
     network: body.dataset.ttsNetwork || '',
     local: body.dataset.ttsLocal || '',
+    serverFallback: body.dataset.ttsServerFallback || '',
   };
 
-  if (!('speechSynthesis' in window) || typeof SpeechSynthesisUtterance !== 'function') {
+  // Голос браузера может отсутствовать (например, в WebView): тогда остаётся
+  // только серверный синтез.
+  const serverAvailable = body.dataset.serverVoice === '1';
+  const hasBrowserVoice = 'speechSynthesis' in window && typeof SpeechSynthesisUtterance === 'function';
+  if (!hasBrowserVoice && !serverAvailable) {
     showMessage(words.unsupported);
     return;
   }
 
-  const synth = window.speechSynthesis;
+  const synth = hasBrowserVoice ? window.speechSynthesis : null;
   const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
   // Язык книги для подбора голоса; если в книге он не указан, берём язык
   // интерфейса, чтобы не читать русский текст английским голосом.
@@ -59,6 +68,16 @@ function init() {
   let active = null;
   let state = 'idle'; // idle | speaking | paused
   let programmaticUntil = 0;
+
+  // Движок: 'browser' (Web Speech API) или 'server' (Piper через бэкенд).
+  let engine = 'browser';
+  let serverVoices = null;   // ответ /reader/tts/voices
+  let serverChecked = null;  // обещание проверки серверного голоса
+  let audio = null;          // звук текущего фрагмента серверного голоса
+  let audioUrl = null;
+  let synthAbort = null;     // отмена запроса текущего фрагмента
+  let speakToken = 0;        // номер фрагмента: старые ответы игнорируются
+  let prefetch = null;       // заранее синтезированный следующий фрагмент
 
   // --- настройки, запоминаемые на устройстве ---
 
@@ -108,6 +127,12 @@ function init() {
   }
 
   function fillVoices() {
+    if (!synth) {
+      voiceSelect.disabled = true;
+      voices = [];
+      voice = null;
+      return;
+    }
     voices = matchingVoices();
     voiceSelect.replaceChildren();
     for (const item of voices) {
@@ -186,6 +211,206 @@ function init() {
     return parts;
   }
 
+  // --- серверный голос ---
+
+  function loadEngine() {
+    let saved = '';
+    try { saved = localStorage.getItem(engineKey) || ''; } catch {}
+    engine = saved === 'server' && serverAvailable ? 'server' : 'browser';
+    syncEngineSelect();
+  }
+
+  function syncEngineSelect() {
+    if (!engineSelect) return;
+    engineSelect.value = engine;
+    // Серверный голос выбирается только после успешной проверки.
+    const option = engineSelect.querySelector('option[value="server"]');
+    if (option) option.disabled = !serverApproved();
+    // Голос браузера при серверном движке не нужен, темп нужен обоим.
+    const browser = engine !== 'server';
+    const voiceLabel = menu.querySelector('label[for="tts-voice"]');
+    voiceSelect.hidden = !browser;
+    if (voiceLabel) voiceLabel.hidden = !browser;
+  }
+
+  function serverApproved() {
+    return !!(serverVoices && serverVoices.enabled && !serverVoices.error && voiceForBook());
+  }
+
+  // Голос сервера подходит книге, если его язык совпадает с языком текста
+  // (или язык не указан вовсе).
+  function voiceForBook() {
+    if (!serverVoices) return false;
+    const list = serverVoices.voices || [];
+    if (!list.length) return false;
+    const chosen = list.find(item => item.id === (serverVoices.voice || serverVoices.default)) || list[0];
+    const lang = normalizeLang(chosen && chosen.language);
+    return !lang || !bookLang || lang === bookLang;
+  }
+
+  function checkServerVoice() {
+    if (serverChecked) return serverChecked;
+    serverChecked = fetch('/reader/tts/voices', {credentials: 'same-origin'})
+      .then(response => response.ok ? response.json() : null)
+      .then(data => {
+        serverVoices = data;
+        if (!serverApproved() && engine === 'server') {
+          engine = 'browser';
+          saveSetting(engineKey, engine);
+        }
+        syncEngineSelect();
+        return serverApproved();
+      })
+      .catch(() => {
+        serverVoices = null;
+        syncEngineSelect();
+        return false;
+      });
+    return serverChecked;
+  }
+
+  function setEngine(value, remember) {
+    engine = value === 'server' && serverApproved() ? 'server' : 'browser';
+    if (remember !== false) saveSetting(engineKey, engine);
+    syncEngineSelect();
+  }
+
+  // Синтез фрагмента на сервере: WAV приходит целиком, дальше играет Audio.
+  async function synthesize(text, signal) {
+    const params = new URLSearchParams({
+      book_id: body.dataset.bookId || '',
+      text: text,
+      rate: String(rate),
+    });
+    const response = await fetch('/reader/tts', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: {'X-CSRF-Token': body.dataset.csrf || '', 'Content-Type': 'application/x-www-form-urlencoded'},
+      body: params.toString(),
+      signal: signal,
+    });
+    if (!response.ok) {
+      let detail = '';
+      try { detail = (await response.json()).message || ''; } catch {}
+      throw new Error(detail || ('HTTP ' + response.status));
+    }
+    const blob = await response.blob();
+    return {url: URL.createObjectURL(blob)};
+  }
+
+  function chunkKey(paragraphIndex, partIndex) {
+    return paragraphIndex + ':' + partIndex;
+  }
+
+  // Следующий фрагмент для предзагрузки: продолжение абзаца или начало
+  // следующего. Ошибки предзагрузки молча игнорируются.
+  function nextChunk() {
+    if (chunkIndex + 1 < chunks.length) {
+      return {key: chunkKey(index, chunkIndex + 1), text: chunks[chunkIndex + 1]};
+    }
+    const element = paragraphs[index + 1];
+    if (!element) return null;
+    const parts = splitSentences(element.textContent, chunkLimit);
+    if (!parts.length) return null;
+    return {key: chunkKey(index + 1, 0), text: parts[0]};
+  }
+
+  function prefetchNext() {
+    if (engine !== 'server') return;
+    const next = nextChunk();
+    if (!next) return;
+    if (prefetch && prefetch.key === next.key) return;
+    dropPrefetch();
+    const controller = new AbortController();
+    prefetch = {key: next.key, url: null, controller: controller};
+    synthesize(next.text, controller.signal)
+      .then(item => {
+        if (prefetch && prefetch.key === next.key) prefetch.url = item.url;
+        else URL.revokeObjectURL(item.url);
+      })
+      .catch(() => {});
+  }
+
+  function dropPrefetch() {
+    if (!prefetch) return;
+    try { prefetch.controller.abort(); } catch {}
+    if (prefetch.url) URL.revokeObjectURL(prefetch.url);
+    prefetch = null;
+  }
+
+  function takePrefetched(key) {
+    if (!prefetch || prefetch.key !== key || !prefetch.url) return null;
+    const url = prefetch.url;
+    prefetch.url = null; // ссылку забирает текущее воспроизведение
+    dropPrefetch();
+    return url;
+  }
+
+  // Остановка звука серверного голоса и отмена его запросов.
+  function stopServerAudio() {
+    speakToken += 1;
+    if (synthAbort) { try { synthAbort.abort(); } catch {} synthAbort = null; }
+    dropPrefetch();
+    if (audio) {
+      audio.onended = null;
+      audio.onerror = null;
+      try { audio.pause(); } catch {}
+      audio.removeAttribute('src');
+      try { audio.load(); } catch {}
+    }
+    if (audioUrl) { URL.revokeObjectURL(audioUrl); audioUrl = null; }
+  }
+
+  async function speakChunkServer(text) {
+    const token = ++speakToken;
+    if (synthAbort) { try { synthAbort.abort(); } catch {} }
+    const controller = new AbortController();
+    synthAbort = controller;
+    let url = takePrefetched(chunkKey(index, chunkIndex));
+    try {
+      if (!url) url = (await synthesize(text, controller.signal)).url;
+      if (token !== speakToken || state !== 'speaking') {
+        URL.revokeObjectURL(url);
+        return;
+      }
+      if (audioUrl) URL.revokeObjectURL(audioUrl);
+      audioUrl = url;
+      if (!audio) audio = new Audio();
+      audio.src = url;
+      audio.playbackRate = 1; // темп уже учтён при синтезе (rate → length_scale)
+      audio.onended = () => {
+        if (token !== speakToken || state !== 'speaking') return;
+        advance();
+      };
+      audio.onerror = () => {
+        if (token !== speakToken) return;
+        failOverServer('');
+      };
+      await audio.play();
+      prefetchNext();
+    } catch (error) {
+      if (error && error.name === 'AbortError') return;
+      if (token !== speakToken) return;
+      failOverServer(error && error.message ? error.message : '');
+    }
+  }
+
+  // Серверный голос не смог озвучить фрагмент: продолжаем голосом браузера
+  // с того же места, причину показываем строкой сообщения.
+  function failOverServer(detail) {
+    stopServerAudio();
+    setEngine('browser', false);
+    const text = (words.serverFallback + (detail ? ' ' + detail : '')).trim();
+    if (!hasBrowserVoice || (!voices.length && !matchingVoices().length)) {
+      finish();
+      showMessage(text);
+      return;
+    }
+    if (!voices.length) fillVoices();
+    showMessage(text);
+    if (state === 'speaking') speakChunk();
+  }
+
   // --- отображение состояния ---
 
   function showMessage(text) {
@@ -227,6 +452,8 @@ function init() {
     if (state !== 'speaking') return;
     const text = chunks[chunkIndex];
     if (!text) { advance(); return; }
+    if (engine === 'server') { speakChunkServer(text); return; }
+    if (!synth) { finish(); showMessage(words.unsupported); return; }
     const next = new SpeechSynthesisUtterance(text);
     if (voice) next.voice = voice;
     next.lang = (voice && voice.lang) || body.dataset.lang || document.documentElement.lang || '';
@@ -271,10 +498,12 @@ function init() {
   function start() {
     if (!paragraphs.length) refreshParagraphs();
     if (!paragraphs.length) return;
-    if (!voices.length) fillVoices();
-    if (!voices.length) {
-      showMessage(words.noVoice);
-      return;
+    if (engine !== 'server') {
+      if (!voices.length) fillVoices();
+      if (!voices.length) {
+        showMessage(words.noVoice);
+        return;
+      }
     }
     showMessage('');
     index = firstVisibleIndex(paragraphs);
@@ -290,7 +519,11 @@ function init() {
   function pause() {
     if (state !== 'speaking') return;
     state = 'paused';
-    try { synth.pause(); } catch {}
+    if (engine === 'server') {
+      if (audio) { try { audio.pause(); } catch {} }
+    } else {
+      try { synth && synth.pause(); } catch {}
+    }
     updateToggle();
   }
 
@@ -298,9 +531,15 @@ function init() {
     if (state !== 'paused') return;
     state = 'speaking';
     updateToggle();
+    if (engine === 'server') {
+      // Серверный фрагмент уже в памяти: продолжаем его с того же места.
+      if (audio && audioUrl) audio.play().catch(() => speakChunk());
+      else speakChunk();
+      return;
+    }
     // Где пауза поддерживается — продолжаем с места; где фрагмент уже
     // завершился (Android) — повторяем текущее предложение.
-    if (synth.paused) synth.resume();
+    if (synth && synth.paused) synth.resume();
     else if (!utterance) speakChunk();
   }
 
@@ -308,15 +547,17 @@ function init() {
   function finish() {
     state = 'idle';
     utterance = null;
+    stopServerAudio();
     markActive(null);
     updateToggle();
   }
 
   function stop() {
-    if (state === 'idle' && !utterance) return;
+    if (state === 'idle' && !utterance && !audioUrl) return;
     state = 'idle';
     utterance = null;
-    try { synth.cancel(); } catch {}
+    try { synth && synth.cancel(); } catch {}
+    stopServerAudio();
     markActive(null);
     updateToggle();
   }
@@ -325,7 +566,8 @@ function init() {
   function restartChunk() {
     if (state !== 'speaking') return;
     utterance = null;
-    try { synth.cancel(); } catch {}
+    try { synth && synth.cancel(); } catch {}
+    stopServerAudio();
     speakChunk();
   }
 
@@ -349,6 +591,25 @@ function init() {
     });
   }
 
+  if (engineSelect) {
+    engineSelect.addEventListener('change', () => {
+      if (engineSelect.value === 'server') {
+        checkServerVoice().then(ok => {
+          if (!ok) {
+            setEngine('browser');
+            showMessage(words.serverFallback.trim());
+            return;
+          }
+          setEngine('server');
+          restartChunk();
+        });
+        return;
+      }
+      setEngine('browser');
+      restartChunk();
+    });
+  }
+
   voiceSelect.addEventListener('change', () => {
     const chosen = voices.find(item => voiceValue(item) === voiceSelect.value);
     if (!chosen) return;
@@ -362,10 +623,12 @@ function init() {
     restartChunk();
   });
 
-  synth.addEventListener('voiceschanged', () => {
-    fillVoices();
-    if (state === 'idle' && !voices.length) showMessage(words.noVoice);
-  });
+  if (synth) {
+    synth.addEventListener('voiceschanged', () => {
+      fillVoices();
+      if (state === 'idle' && !voices.length && engine !== 'server') showMessage(words.noVoice);
+    });
+  }
 
   // Ручная прокрутка: читатель ушёл с этого места, поэтому озвучка
   // останавливается, а следующее нажатие «Слушать» начнёт с нового места.
@@ -391,7 +654,11 @@ function init() {
   // --- запуск ---
 
   syncRateSelect();
+  loadEngine();
   fillVoices();
+  // Серверный голос проверяем сразу: после проверки в меню появляется выбор
+  // движка (или он сбрасывается на голос браузера).
+  if (serverAvailable) checkServerVoice();
   if (body.classList.contains('reader-loading')) document.addEventListener('reader:ready', refreshParagraphs);
   else refreshParagraphs();
   updateToggle();
