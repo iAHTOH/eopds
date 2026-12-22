@@ -20,11 +20,11 @@ mkdir -p "$DATA_DIR"
 for v in $VOICE ${PIPER_EXTRA_VOICES:-}; do
   if [ ! -f "$DATA_DIR/$v.onnx" ]; then
     echo "piper: скачиваю голос $v"
-    python3 -m piper_tts.download_voices --data-dir "$DATA_DIR" "$v"
+    python3 -m piper.download_voices --data-dir "$DATA_DIR" "$v"
   fi
 done
 
-exec python3 -m piper_tts.http_server \
+exec python3 -m piper.http_server \
   --host 0.0.0.0 \
   --port "$PORT" \
   --data-dir "$DATA_DIR" \

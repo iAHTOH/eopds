@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -272,4 +273,42 @@ func TestParseWAVBad(t *testing.T) {
 			t.Errorf("ParseWAV(%q): ожидалась ErrBadAudio, получено %v", data, err)
 		}
 	}
+}
+
+// TestPiperLive проверяет клиент против настоящего сервера Piper.
+// Запуск вручную:
+//
+//	EOPDS_PIPER_LIVE_URL=http://127.0.0.1:5000 go test -run TestPiperLive ./internal/media/piper -v
+//
+// Без переменной тест пропускается: в обычном прогоне внешний сервис не нужен.
+func TestPiperLive(t *testing.T) {
+	base := strings.TrimSpace(os.Getenv("EOPDS_PIPER_LIVE_URL"))
+	if base == "" {
+		t.Skip("EOPDS_PIPER_LIVE_URL не задан: проверка с настоящим Piper пропущена")
+	}
+	c := New(base)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+
+	if err := c.Health(ctx); err != nil {
+		t.Fatalf("Health: %v", err)
+	}
+	voices, err := c.Voices(ctx)
+	if err != nil || len(voices) == 0 {
+		t.Fatalf("Voices: %v (%d голосов)", err, len(voices))
+	}
+	info, err := c.Info(ctx)
+	if err != nil {
+		t.Fatalf("Info: %v", err)
+	}
+	res, err := c.Synthesize(ctx, SynthRequest{Text: "Проверка серверного голоса."})
+	if err != nil {
+		t.Fatalf("Synthesize: %v", err)
+	}
+	if len(res.Audio) == 0 || res.Duration <= 0 || res.SampleRate == 0 {
+		t.Fatalf("пустой результат: %d байт, %v, %d Гц", len(res.Audio), res.Duration, res.SampleRate)
+	}
+	t.Logf("голос %s (%s): синтез %v, речь %v, отношение %.2f, %d байт, %d Гц",
+		info.Name, info.Language, res.Elapsed.Round(time.Millisecond),
+		res.Duration.Round(time.Millisecond), res.Ratio(), len(res.Audio), res.SampleRate)
 }
