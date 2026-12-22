@@ -1,25 +1,53 @@
 # Документация EOPDS
 
 EOPDS (Easy OPDS) — личная библиотека электронных книг на своём сервере:
-каталог, веб-читалка, OPDS-доступ и выдача книг в мессенджерах. Версию
-сборки смотрите в файле [`VERSION`](../VERSION) и в `/api/health`.
+каталог, веб-читалка, OPDS-доступ и выдача книг в мессенджерах. Версия
+сборки указана в [`VERSION`](../VERSION) и в `/api/health`.
 
-## Запуск и обслуживание
+Этот файл — оглавление руководства: то же самое открывается в самом EOPDS
+по адресу `/help` (в подменю «Каталоги»). Группы и порядок ссылок здесь
+задают порядок глав в приложении.
 
-- [Развёртывание в Docker](deploy/docker.md), [настройки сервера](deploy/configuration.md) и [публичное демо](deploy/demo.md).
-- [Мастер установки](go/install.md) и [обновление из интерфейса](go/self-update.md).
-- [Сканирование](go/scanner.md), [журнал приложения](go/logging.md) и [события системы](go/system-events.md).
-- [Тестовый стенд](deploy/hnas.md), [исходные замеры](deploy/baseline-scan.md) и [сравнение режимов сканирования](deploy/scan-walk-vs-inpx.md).
+## Библиотека и чтение
 
-## Библиотека и пользователи
+- [Веб-каталог](guide/library.md)
+- [Читалка](guide/reader.md)
+- [Озвучка и голоса](guide/speech.md)
+- [OPDS](guide/opds.md)
+- [Экспорт EPUB](guide/epub.md)
+- [Поиск и получение книг в Telegram](guide/telegram.md)
+- [Поиск и получение книг в WhatsApp](guide/whatsapp.md)
+- [Почта](guide/mail.md)
+- [Личные сообщения](guide/messages.md)
+- [Профиль и настройки](guide/profile-settings.md)
 
-- [Веб-каталог](go/library.md), [читалка](go/reader.md), [озвучка и голоса](go/speech.md), [OPDS](go/opds.md) и [экспорт EPUB](go/epub.md).
-- [Поиск и получение книг в Telegram](go/telegram.md).
-- [Поиск и получение книг в WhatsApp](go/whatsapp.md).
-- [Профиль и настройки](go/profile-settings.md), [роли и приглашения](go/users.md), [почта](go/mail.md) и [личные сообщения](go/messages.md).
+## Администрирование
+
+- [Мастер установки](admin/install.md)
+- [Сканирование библиотеки](admin/scanner.md)
+- [Роли и приглашения](admin/users.md)
+- [Журнал приложения](admin/logging.md)
+- [События системы](admin/system-events.md)
+- [Обновление из интерфейса](admin/self-update.md)
+- [HTTP API](admin/api.md)
+- [Локализация и темы](admin/i18n-themes.md)
+
+## Развёртывание
+
+- [Развёртывание в Docker](deploy/docker.md)
+- [Настройки сервера](deploy/configuration.md)
+- [Публичное демо](deploy/demo.md)
+- [Коллекция книг для демо](deploy/demo-books.md)
+- [Тестовый стенд](deploy/hnas.md)
+- [Исходные замеры](deploy/baseline-scan.md)
+- [Сравнение режимов сканирования](deploy/scan-walk-vs-inpx.md)
+- [Среда разработки на NAS](deploy/dev-env/README.md)
 
 ## Разработка
 
-- [Архитектура и сборка](architecture.md), [HTTP-маршруты](go/api.md), [схема БД](db-schema.md) и [релизы](versioning.md).
-- [Локализация и темы](go/i18n-themes.md), [вклад в проект](contributing.md) и [среда разработки на NAS](deploy/dev-env/README.md).
-- [Защита веб-форм](security.md), [политика безопасности](../SECURITY.md) и [план развития](roadmap.md).
+- [Архитектура и сборка](architecture.md)
+- [Схема БД](db-schema.md)
+- [Релизы](versioning.md)
+- [Защита веб-форм](security.md)
+- [Вклад в проект](contributing.md)
+- [План развития](roadmap.md)

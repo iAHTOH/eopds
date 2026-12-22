@@ -1,0 +1,27 @@
+{{define "content"}}
+<article class="card help-chapter">
+  {{if .NotFound}}
+  <h1>{{T "help.not_found"}}</h1>
+  <p><a href="/help">{{T "help.back"}}</a></p>
+  {{else}}
+  <nav class="help-crumbs muted small">
+    <a href="/help">{{T "help.menu"}}</a> &middot; {{.Page.Group}}
+  </nav>
+  <h1>{{.Page.Title}}</h1>
+  <p class="muted small">~{{.Page.Minutes}} {{T "help.minutes"}} &middot; <a href="{{.SourceURL}}" target="_blank" rel="noopener">{{T "help.source_github"}}</a></p>
+  {{if .Page.Sections}}
+  <details class="help-toc">
+    <summary>{{T "help.toc"}}</summary>
+    <ul>
+      {{range .Page.Sections}}<li class="help-toc-l{{.Level}}"><a href="#{{.ID}}">{{.Title}}</a></li>{{end}}
+    </ul>
+  </details>
+  {{end}}
+  <div class="help-body">{{.Page.Body}}</div>
+  <nav class="help-pager">
+    {{if .Page.Prev}}<a class="help-prev" href="/help/{{.Page.Prev.Slug}}">&larr; {{.Page.Prev.Title}}</a>{{else}}<span></span>{{end}}
+    {{if .Page.Next}}<a class="help-next" href="/help/{{.Page.Next.Slug}}">{{.Page.Next.Title}} &rarr;</a>{{end}}
+  </nav>
+  {{end}}
+</article>
+{{end}}

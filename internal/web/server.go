@@ -20,6 +20,7 @@ import (
 	"github.com/iAHTOH/eopds/internal/comms/emailcheck"
 	"github.com/iAHTOH/eopds/internal/comms/telegram"
 	"github.com/iAHTOH/eopds/internal/comms/whatsapp"
+	"github.com/iAHTOH/eopds/internal/help"
 	"github.com/iAHTOH/eopds/internal/platform/config"
 	"github.com/iAHTOH/eopds/internal/platform/i18n"
 	"github.com/iAHTOH/eopds/internal/platform/version"
@@ -87,6 +88,10 @@ type Server struct {
 	// бинарника). nil, если отключено конфигурацией или окружение
 	// не позволяет определить путь к исполняемому файлу.
 	updater *selfupdater.Updater
+
+	// Руководство (/help): встроенные markdown-документы docs.
+	helpOnce sync.Once
+	helpBook *help.Book
 	// stopMaintenance — остановка фонового обслуживания БД (выставляется
 	// в StartMaintenance); нужна для корректного завершения перед
 	// перезапуском после самообновления.
@@ -153,6 +158,8 @@ func New(cfg config.Config, log *slog.Logger) (*Server, error) {
 		"library_home":    "templates/library_home.html",
 		"messages":        "templates/messages.html",
 		"message_thread":  "templates/message_thread.html",
+		"help":            "templates/help.html",
+		"help_page":       "templates/help_page.html",
 	}
 	for name, file := range pageFiles {
 		for _, lang := range bundle.Languages() {
@@ -317,6 +324,13 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/health", s.handleHealth)
 	mux.HandleFunc("GET /api/version", s.handleVersion)
 	mux.HandleFunc("GET /static/", serveStatic)
+	// Руководство пользователя: те же markdown-документы, что в docs/
+	// репозитория. Публично, как /library.
+	mux.HandleFunc("GET /help", s.handleHelpIndex)
+	mux.HandleFunc("GET /help/cover/{path...}", s.handleHelpCover)
+	mux.HandleFunc("GET /help/img/{path...}", s.handleHelpImg)
+	mux.HandleFunc("GET /help/{path...}", s.handleHelpPage)
+	mux.HandleFunc("GET /doc", s.handleHelpDoc)
 	return s.demoGuard(mux, s.withAccessLog(s.withThemeCookie(mux)))
 }
 

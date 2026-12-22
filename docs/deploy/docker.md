@@ -38,7 +38,7 @@ docker run -d --name eopds -p 8080:8080 \
 ```
 
 В мастере выберите SQLite и путь `/config/eopds.db`. Файл базы и
-конфигурация сохраняются на хосте. [Мастер установки](../go/install.md)
+конфигурация сохраняются на хосте. [Мастер установки](../admin/install.md)
 
 ## Бот Telegram
 
@@ -46,7 +46,7 @@ docker run -d --name eopds -p 8080:8080 \
 через конфигурацию развёртывания, задайте `EOPDS_TELEGRAM_BOT_TOKEN` в `.env`
 и выполните `docker compose up -d eopds`. При запуске через `docker run`
 передайте переменную с помощью `--env EOPDS_TELEGRAM_BOT_TOKEN`.
-[Настройка и проверка бота](../go/telegram.md)
+[Настройка и проверка бота](../guide/telegram.md)
 
 ## Серверный синтез речи (Silero)
 
@@ -62,7 +62,7 @@ docker compose --profile speech up -d silero
 (нужен доступ к models.silero.ai). Адрес для настроек — `http://silero:9898`,
 если контейнеры в одной сети Compose. Проверка ресурсов и синтеза —
 в меню «Настройки → Озвучка».
-[Серверный голос Silero](../go/speech.md#серверный-голос-silero)
+[Серверный голос Silero](../guide/speech.md#серверный-голос-silero)
 
 ## Доступ и обновление
 
@@ -79,7 +79,7 @@ docker compose up -d eopds
 ```
 
 Корневой Compose-файл обходится без Docker-сокета. Для кнопки обновления
-в веб-интерфейсе нужны особые настройки, описанные в [Docker OTA](../go/self-update.md).
+в веб-интерфейсе нужны особые настройки, описанные в [Docker OTA](../admin/self-update.md).
 
 ## Сборка своего образа
 

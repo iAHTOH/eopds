@@ -24,7 +24,7 @@ open it at full size.
 | --- | --- |
 | [<img src="docs/img/library-desktop.webp" width="360" alt="EOPDS home page with new arrivals and a personal bookshelf">](docs/img/library-desktop.webp) | [<img src="docs/img/reader-desktop.webp" width="360" alt="Open book in the desktop reader with dark theme and page navigation">](docs/img/reader-desktop.webp) |
 
-[Online reader guide](docs/go/reader.md)
+[Online reader guide](docs/guide/reader.md)
 
 ## Features
 
@@ -49,15 +49,15 @@ cp .env.example .env
 
 File scans skip unchanged books and ZIP archives. EOPDS reads metadata
 from INPX indexes alongside other book formats, preserves the folder tree,
-and loads covers and missing descriptions on demand. [Scanner guide](docs/go/scanner.md)
+and loads covers and missing descriptions on demand. [Scanner guide](docs/admin/scanner.md)
 
 In **Settings → General**, set the base URL readers use to reach your
 library. **Profile → OPDS** shows the catalogue URL, setup instructions,
 and available download preferences. With SMTP configured, readers also
 receive the instructions after confirming their email address.
-[OPDS guide](docs/go/opds.md)
+[OPDS guide](docs/guide/opds.md)
 
-[Docker and SQLite setup](docs/deploy/docker.md) · [Updating from the web interface](docs/go/self-update.md)
+[Docker and SQLite setup](docs/deploy/docker.md) · [Updating from the web interface](docs/admin/self-update.md)
 
 ## Telegram and WhatsApp
 
@@ -69,8 +69,8 @@ personal bookshelf.
 
 | Messenger | Setup |
 | --- | --- |
-| **Telegram** | Create a bot in BotFather and enter the token under **Settings → Telegram**. Readers go to **Profile → Telegram** and start the bot from the linking URL. [Telegram setup guide](docs/go/telegram.md) |
-| **WhatsApp** | Open **Settings → WhatsApp** and scan the QR code as a linked device. Readers go to **Profile → WhatsApp** and send a one-time code to the chat. [WhatsApp setup guide](docs/go/whatsapp.md) |
+| **Telegram** | Create a bot in BotFather and enter the token under **Settings → Telegram**. Readers go to **Profile → Telegram** and start the bot from the linking URL. [Telegram setup guide](docs/guide/telegram.md) |
+| **WhatsApp** | Open **Settings → WhatsApp** and scan the QR code as a linked device. Readers go to **Profile → WhatsApp** and send a one-time code to the chat. [WhatsApp setup guide](docs/guide/whatsapp.md) |
 
 [Deploy a public demo (Russian)](docs/deploy/demo.md)
 

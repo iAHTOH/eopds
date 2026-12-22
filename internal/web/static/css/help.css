@@ -1,0 +1,133 @@
+/* Руководство (/help): карточка руководства, список глав, глава. */
+
+.help-hero {
+  display: flex;
+  gap: 18px;
+  align-items: flex-start;
+  padding: 18px;
+}
+
+.help-hero-cover img {
+  display: block;
+  width: 120px;
+  height: 180px;
+  border-radius: 6px;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, .35);
+}
+
+.help-hero-body { min-width: 0; }
+.help-hero-body h1 { margin: 0 0 8px; }
+.help-hero-actions { margin: 12px 0 0; }
+
+.help-group {
+  margin: 22px 0 4px;
+  font-size: 1.05rem;
+  letter-spacing: .01em;
+}
+
+.help-list { margin-top: 0; }
+
+/* Карточка главы: обложка 80x120 в стиле карточки книги. */
+.help-list .book-card-cover img {
+  width: 80px;
+  height: 120px;
+  border-radius: 4px;
+  object-fit: cover;
+}
+
+.help-chapter { padding: 18px 20px 8px; }
+.help-chapter h1 { margin: 4px 0 6px; }
+.help-crumbs { margin-bottom: 2px; }
+.help-crumbs a { color: inherit; }
+
+.help-toc {
+  margin: 12px 0 18px;
+  padding: 10px 14px;
+  border: 1px solid var(--border, #e5e5e5);
+  border-radius: 8px;
+  background: var(--hover-bg, rgba(128, 128, 128, .06));
+}
+
+.help-toc summary { cursor: pointer; font-weight: 600; }
+.help-toc ul { list-style: none; margin: 8px 0 0; padding: 0; }
+.help-toc li { margin: 3px 0; }
+.help-toc .help-toc-l3 { padding-left: 16px; font-size: .95em; }
+.help-toc a { text-decoration: none; }
+.help-toc a:hover { text-decoration: underline; }
+
+/* Текст главы: markdown-разметка. */
+.help-body { line-height: 1.6; overflow-wrap: anywhere; }
+.help-body h2 { margin: 26px 0 8px; font-size: 1.2rem; scroll-margin-top: 12px; }
+.help-body h3 { margin: 20px 0 6px; font-size: 1.05rem; scroll-margin-top: 12px; }
+.help-body h4 { margin: 16px 0 4px; font-size: 1rem; scroll-margin-top: 12px; }
+.help-body p { margin: 10px 0; }
+.help-body ul, .help-body ol { margin: 10px 0; padding-left: 22px; }
+.help-body li { margin: 4px 0; }
+.help-body img { max-width: 100%; height: auto; border-radius: 6px; }
+.help-body code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--hover-bg, rgba(128, 128, 128, .12));
+  font-size: .92em;
+}
+.help-body pre {
+  overflow-x: auto;
+  padding: 12px 14px;
+  border: 1px solid var(--border, #e5e5e5);
+  border-radius: 8px;
+  background: var(--hint-bg, rgba(128, 128, 128, .08));
+}
+.help-body pre code { padding: 0; background: none; }
+.help-body table {
+  display: block;
+  width: max-content;
+  max-width: 100%;
+  overflow-x: auto;
+  border-collapse: collapse;
+  margin: 12px 0;
+}
+.help-body th, .help-body td {
+  padding: 6px 10px;
+  border: 1px solid var(--border, #e5e5e5);
+  text-align: left;
+  vertical-align: top;
+}
+.help-body blockquote {
+  margin: 12px 0;
+  padding: 6px 14px;
+  border-left: 3px solid var(--accent, #f15a23);
+  background: var(--hover-bg, rgba(128, 128, 128, .06));
+}
+.help-body hr { border: 0; border-top: 1px solid var(--border, #e5e5e5); margin: 18px 0; }
+.help-body a { color: var(--accent, #2563eb); }
+
+.help-pager {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  margin-top: 26px;
+  padding: 14px 0;
+  border-top: 1px solid var(--border, #e5e5e5);
+}
+.help-pager a { text-decoration: none; max-width: 48%; }
+.help-pager a:hover { text-decoration: underline; }
+.help-next { text-align: right; margin-left: auto; }
+
+@media (max-width: 620px) {
+  .help-hero { flex-direction: column; gap: 12px; }
+  .help-hero-cover img { width: 96px; height: 144px; }
+  .help-list .book-card-cover img { width: 64px; height: 96px; }
+}
+
+/* Пункт «Руководство» в подменю «Каталоги» и в списке каталогов. */
+.catnav-sub a.catnav-help {
+  margin-top: 4px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border, #e5e5e5);
+}
+
+.cat-list-help {
+  margin-top: 10px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border, #e5e5e5);
+}

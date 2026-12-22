@@ -16,9 +16,9 @@
 | `EOPDS_DB_HOST`, `EOPDS_DB_PORT` | Хост и порт PostgreSQL, по умолчанию `localhost:5432` |
 | `EOPDS_DB_NAME`, `EOPDS_DB_USER`, `EOPDS_DB_PASSWORD` | Имя БД, пользователь и пароль PostgreSQL |
 | `EOPDS_DB_PATH` | Путь к файлу SQLite |
-| `EOPDS_LOG_LEVEL`, `EOPDS_LOG_HTTP` | [Журналирование](../go/logging.md) |
-| `EOPDS_UPDATE_*`, `EOPDS_GITHUB_TOKEN`, `DOCKER_HOST` | [Обновление и Docker OTA](../go/self-update.md) |
-| `EOPDS_TELEGRAM_BOT_TOKEN` | Необязательный токен [бота библиотеки](../go/telegram.md). Имеет приоритет над токеном, сохранённым в «Настройки → Telegram». |
+| `EOPDS_LOG_LEVEL`, `EOPDS_LOG_HTTP` | [Журналирование](../admin/logging.md) |
+| `EOPDS_UPDATE_*`, `EOPDS_GITHUB_TOKEN`, `DOCKER_HOST` | [Обновление и Docker OTA](../admin/self-update.md) |
+| `EOPDS_TELEGRAM_BOT_TOKEN` | Необязательный токен [бота библиотеки](../guide/telegram.md). Имеет приоритет над токеном, сохранённым в «Настройки → Telegram». |
 
 `EOPDS_BOOKS_DIR` и `EOPDS_IMAGE` подставляет корневой Compose-файл. Это
 переменные развёртывания, которые не требуется передавать в процесс EOPDS.

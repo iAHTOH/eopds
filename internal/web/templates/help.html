@@ -1,0 +1,37 @@
+{{define "content"}}
+<div class="card help-hero">
+  <a class="help-hero-cover" href="{{if .First}}/help/{{.First.Slug}}{{else}}/help{{end}}">
+    <img src="/help/cover/book.svg" width="120" height="180" alt="">
+  </a>
+  <div class="help-hero-body">
+    <h1>{{T "help.title"}}</h1>
+    <p class="muted">{{.Book.Summary}}</p>
+    <p class="muted small">{{T "help.build"}} {{.Book.Version}} &middot; {{len .Book.Order}} {{T "help.chapters_n"}}</p>
+    {{if .First}}
+    <p class="help-hero-actions">
+      <a class="btn btn-accent" href="/help/{{.First.Slug}}">{{T "help.read_from_start"}}</a>
+    </p>
+    {{end}}
+  </div>
+</div>
+
+{{range .Groups}}
+<h2 class="help-group">{{.Title}}</h2>
+<ul class="book-list help-list">
+  {{range .Pages}}
+  <li class="book-row">
+    <div class="book-card">
+      <a class="book-card-cover" href="/help/{{.Slug}}" aria-label="{{.Title}}">
+        <img src="/help/cover/{{.Slug}}.svg" width="80" height="120" alt="" loading="lazy">
+      </a>
+      <div class="book-card-content">
+        <p class="book-main"><a class="book-title" href="/help/{{.Slug}}"><b>{{.Title}}</b></a></p>
+        <p class="muted small">{{if .Sections}}{{len .Sections}} {{T "help.sections_n"}} &middot; {{end}}~{{.Minutes}} {{T "help.minutes"}}</p>
+        {{if .Summary}}<div class="annotation small">{{.Summary}}</div>{{end}}
+      </div>
+    </div>
+  </li>
+  {{end}}
+</ul>
+{{end}}
+{{end}}

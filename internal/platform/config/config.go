@@ -57,7 +57,7 @@ type Config struct {
 	HostLib string // EOPDS_HOST_LIB — путь библиотеки на хосте
 	RootLib string // EOPDS_ROOT_LIB — путь библиотеки внутри контейнера
 
-	// Самообновление (см. docs/go/self-update.md).
+	// Самообновление (см. docs/admin/self-update.md).
 	// UpdateCheckInterval — период фоновой проверки релизов на GitHub
 	// (EOPDS_UPDATE_CHECK_INTERVAL, по умолчанию 6h; 0 — проверки выключены).
 	// UpdatePrerelease — учитывать пре-релизы (EOPDS_UPDATE_PRERELEASE).

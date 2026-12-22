@@ -52,6 +52,7 @@
           {{range $.RootCatalogs}}
           <a href="/library/catalog/{{.ID}}">{{if eq .Name "."}}{{T "lib.root"}}{{else}}{{.Name}}{{end}}</a>
           {{end}}
+          <a class="catnav-help" href="/help">{{T "cat.help"}}</a>
         </div>
       </div>
       <div class="catnav-item has-sub{{if eq $.LibSection "books"}} active{{end}}">
