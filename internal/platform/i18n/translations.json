@@ -880,7 +880,17 @@
     "speech.sec": "s",
     "speech.hz": "Hz",
     "speech.src_meminfo": "source: /proc/meminfo (host)",
-    "speech.src_container": "container:"
+    "speech.src_container": "container:",
+    "tts.err_disabled": "Server voice is turned off by the administrator.",
+    "tts.err_no_book": "Book not found.",
+    "tts.err_forbidden": "This book cannot be read aloud.",
+    "tts.err_bad_text": "No text to synthesize.",
+    "tts.err_too_long": "The fragment is too long to synthesize.",
+    "tts.err_busy": "The speech server is busy, try again.",
+    "tts.err_timeout": "The speech server did not answer in time.",
+    "tts.err_unreachable": "The speech server is unreachable.",
+    "tts.err_audio": "The speech server returned invalid audio.",
+    "tts.err_engine": "The speech server returned an error."
   },
   "ru": {
     "demo.banner": "Демо-режим. Данные сбрасываются каждые 30 минут. Логин и пароль администратора — admin / admin.",
@@ -1763,6 +1773,16 @@
     "speech.sec": "с",
     "speech.hz": "Гц",
     "speech.src_meminfo": "источник: /proc/meminfo (хост)",
-    "speech.src_container": "контейнер:"
+    "speech.src_container": "контейнер:",
+    "tts.err_disabled": "Серверный голос выключен администратором.",
+    "tts.err_no_book": "Книга не найдена.",
+    "tts.err_forbidden": "Эту книгу озвучивать нельзя.",
+    "tts.err_bad_text": "Пустой текст для озвучки.",
+    "tts.err_too_long": "Фрагмент слишком длинный для озвучки.",
+    "tts.err_busy": "Сервер синтеза занят, попробуйте ещё раз.",
+    "tts.err_timeout": "Сервер синтеза не ответил вовремя.",
+    "tts.err_unreachable": "Сервер синтеза недоступен.",
+    "tts.err_audio": "Сервер синтеза вернул не аудио.",
+    "tts.err_engine": "Сервер синтеза вернул ошибку."
   }
 }

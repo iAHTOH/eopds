@@ -96,6 +96,12 @@ type Server struct {
 	// Держится с момента запуска helper-контейнера до его завершения, чтобы
 	// повторный запрос не запустил вторую операцию (см. update_docker.go).
 	otaMu sync.Mutex
+
+	// Серверный синтез речи в читалке: семафор одновременных запросов
+	// к Piper и его предел (0 — по умолчанию, см. reader_tts.go).
+	ttsSemOnce     sync.Once
+	ttsSem         chan struct{}
+	ttsMaxParallel int
 }
 
 // New создаёт сервер и строит наборы шаблонов.
@@ -213,6 +219,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /library/book/{id}/reader/source", s.requireAuth(s.handleReaderSource))
 	mux.HandleFunc("GET /library/book/{id}/reader/pages", s.requireAuth(s.handleDjVuPages))
 	mux.HandleFunc("GET /library/book/{id}/reader/page/{page}", s.requireAuth(s.handleDjVuPage))
+	// Серверный синтез речи: фрагмент книги и список голосов для плеера.
+	mux.HandleFunc("POST /reader/tts", s.requireAuth(s.handleReaderTTS))
+	mux.HandleFunc("GET /reader/tts/voices", s.requireAuth(s.handleReaderTTSVoices))
 	mux.HandleFunc("POST /library/book/{id}/progress", s.requireAuth(s.handleBookProgress))
 	mux.HandleFunc("POST /library/book/{id}/rate", s.requireAuth(s.handleBookRate))
 	mux.HandleFunc("POST /library/book/{id}/comment", s.requireAuth(s.handleBookCommentAdd))
