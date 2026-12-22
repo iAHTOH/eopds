@@ -14,6 +14,8 @@
     {{template "settings_telegram" .}}
     {{else if eq .Sec "whatsapp"}}
     {{template "settings_whatsapp" .}}
+    {{else if eq .Sec "speech"}}
+    {{template "settings_speech" .}}
     {{else if eq .Sec "general"}}
     {{template "settings_general" .}}
     {{else if eq .Sec "updates"}}
@@ -931,6 +933,76 @@
   <p class="muted">{{T "whatsapp.admin.setup_restore"}}</p>
 </section>
 <script src="/static/js/whatsapp-settings.js?v={{assetVersion}}" defer></script>
+{{end}}
+
+{{define "settings_speech"}}
+{{$sp := .Speech}}
+<header class="card-head">
+  <h1>{{T "settings.nav_speech"}}</h1>
+  <p class="muted">{{T "speech.subtitle"}}</p>
+</header>
+
+{{if .SpeechFlash}}<div class="alert alert-ok" role="status">{{T "speech.saved"}}</div>{{end}}
+{{if .SpeechErr}}<div class="alert" role="alert">
+  {{if eq .SpeechErr "url"}}{{T "speech.err_bad_url"}}
+  {{else if eq .SpeechErr "scale"}}{{T "speech.err_scale"}}
+  {{else if eq .SpeechErr "no_url"}}{{T "speech.err_no_url"}}
+  {{else if eq .SpeechErr "too_long"}}{{T "speech.field_too_long"}}
+  {{else}}{{T "speech.err_save"}}{{end}}
+</div>{{end}}
+
+<p class="muted small">{{T "speech.about"}}</p>
+
+<section class="form-section">
+<form method="post" action="/settings/speech" autocomplete="off" id="speech-form">
+  {{csrfField $}}
+  <label class="switch">
+    <input type="checkbox" name="enabled" value="1"{{if $sp.Enabled}} checked{{end}}>
+    <span class="switch-slider" aria-hidden="true"></span>
+    <span class="switch-label">{{T "speech.enabled"}}</span>
+  </label>
+  <p class="muted small">{{T "speech.enabled_hint"}}</p>
+
+  <label class="row"><span>{{T "speech.url"}}</span>
+    <input name="url" id="speech-url" value="{{$sp.URL}}" placeholder="{{$sp.DefaultURL}}"
+           spellcheck="false" maxlength="512"></label>
+  <p class="hint">{{T "speech.url_hint"}}</p>
+
+  <label class="row"><span>{{T "speech.voice"}}</span>
+    <input name="voice" id="speech-voice" value="{{$sp.Voice}}" list="speech-voices"
+           spellcheck="false" maxlength="128"></label>
+  <datalist id="speech-voices"></datalist>
+  <p class="hint">{{T "speech.voice_hint"}}</p>
+
+  <label class="row"><span>{{T "speech.scale"}}</span>
+    <input name="length_scale" id="speech-scale" type="number"
+           min="{{$sp.ScaleMin}}" max="{{$sp.ScaleMax}}" step="0.05" value="{{$sp.LengthScale}}"></label>
+  <p class="hint">{{T "speech.scale_hint"}}</p>
+
+  <div class="form-actions">
+    <button type="submit" class="btn btn-accent">{{T "settings.save"}}</button>
+    <button type="button" class="btn" id="speech-check"
+            data-busy="{{T "speech.checking"}}">{{T "speech.check"}}</button>
+    <button type="button" class="btn" id="speech-test"
+            data-busy="{{T "speech.testing"}}">{{T "speech.test"}}</button>
+  </div>
+</form>
+</section>
+
+<div id="speech-result" hidden>
+  <div class="alert" role="alert" id="speech-error" hidden></div>
+  <h2 class="section-title">{{T "speech.resources_title"}}</h2>
+  <table class="table">
+    <tbody id="speech-rows"></tbody>
+  </table>
+  <h2 class="section-title">{{T "speech.test_title"}}</h2>
+  <audio id="speech-audio" controls hidden style="max-width:100%"></audio>
+</div>
+
+<p class="muted small">{{T "speech.compose_hint"}}</p>
+<pre class="upd-cmd"><code>docker compose --profile speech up -d piper</code></pre>
+
+<script src="/static/js/speech-settings.js?v={{assetVersion}}" defer></script>
 {{end}}
 
 {{define "settings_updates"}}

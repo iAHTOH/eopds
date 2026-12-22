@@ -1,0 +1,456 @@
+package web
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"net"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"github.com/iAHTOH/eopds/internal/media/piper"
+	"github.com/iAHTOH/eopds/internal/platform/resources"
+	"github.com/iAHTOH/eopds/internal/store"
+)
+
+// Ключ настройки серверного синтеза речи (JSON).
+const speechPiperKey = "speech.piper"
+
+// Пределы полей настроек озвучки.
+const (
+	speechURLLimit  = 512   // символов в адресе сервера
+	speechVoiceMax  = 128   // символов в имени голоса
+	speechMinScale  = 0.5   // самая быстрая речь (length_scale)
+	speechMaxScale  = 2     // самая медленная речь
+	speechTailLimit = 24000 // символов тела запроса (страховка от мусора)
+)
+
+// SpeechSettings — настройки серверного синтеза речи (Piper).
+//
+// Enabled — серверный голос предлагается читателям как вариант озвучки;
+// URL — адрес HTTP API Piper; Voice — голос по умолчанию (пусто — голос
+// сервера); LengthScale — темп речи (0 — значение голоса, больше 1 — медленнее).
+type SpeechSettings struct {
+	Enabled     bool    `json:"enabled"`
+	URL         string  `json:"url"`
+	Voice       string  `json:"voice"`
+	LengthScale float64 `json:"length_scale,omitempty"`
+}
+
+// loadSpeechSettings читает настройки озвучки из БД. При отсутствии или
+// повреждении значения возвращает пустые настройки (озвучка выключена).
+func loadSpeechSettings(ctx context.Context, st store.Store) SpeechSettings {
+	raw, err := st.GetSetting(ctx, speechPiperKey)
+	if err != nil || raw == "" {
+		return SpeechSettings{}
+	}
+	var v SpeechSettings
+	if err := json.Unmarshal([]byte(raw), &v); err != nil {
+		return SpeechSettings{}
+	}
+	v.URL, _ = piper.NormalizeURL(v.URL)
+	v.Voice = strings.TrimSpace(v.Voice)
+	return v
+}
+
+// valid проверяет поля настроек и возвращает код ошибки ("" — всё верно).
+func (v SpeechSettings) valid() string {
+	norm, err := piper.NormalizeURL(v.URL)
+	if err != nil {
+		return "url"
+	}
+	if len(norm) > speechURLLimit || len(v.Voice) > speechVoiceMax {
+		return "too_long"
+	}
+	if v.LengthScale != 0 && (v.LengthScale < speechMinScale || v.LengthScale > speechMaxScale) {
+		return "scale"
+	}
+	if v.Enabled && norm == "" {
+		return "no_url"
+	}
+	return ""
+}
+
+// speechView — данные формы раздела «Озвучка».
+type speechView struct {
+	Enabled      bool
+	URL          string
+	Voice        string
+	LengthScale  string // текстом: пусто — не задано
+	DefaultURL   string // подсказка поля адреса
+	ScaleMin     string
+	ScaleMax     string
+	TestTextHint string
+}
+
+// speechData готовит данные раздела «Озвучка» для шаблона.
+func (s *Server) speechData(r *http.Request, data map[string]any, st store.Store) {
+	set := loadSpeechSettings(r.Context(), st)
+	v := speechView{
+		Enabled:    set.Enabled,
+		URL:        set.URL,
+		Voice:      set.Voice,
+		DefaultURL: "http://piper:5000",
+		ScaleMin:   strconv.FormatFloat(speechMinScale, 'f', -1, 64),
+		ScaleMax:   strconv.FormatFloat(speechMaxScale, 'f', -1, 64),
+	}
+	if set.LengthScale > 0 {
+		v.LengthScale = strconv.FormatFloat(set.LengthScale, 'f', -1, 64)
+	}
+	data["Speech"] = v
+	if f := r.URL.Query().Get("speech_flash"); f != "" {
+		data["SpeechFlash"] = f
+	}
+	if e := r.URL.Query().Get("speech_err"); e != "" {
+		data["SpeechErr"] = e
+	}
+}
+
+// speechErrRedirect возвращает в раздел «Озвучка» с кодом ошибки.
+func (s *Server) speechErrRedirect(w http.ResponseWriter, r *http.Request, code string) {
+	target := "/settings?sec=speech&lang=" + resolveLang(r)
+	if code != "" {
+		target += "&speech_err=" + code
+	} else {
+		target += "&speech_flash=saved"
+	}
+	http.Redirect(w, r, target+"#speech", http.StatusSeeOther)
+}
+
+// handleSaveSpeech сохраняет настройки серверного синтеза (POST /settings/speech).
+func (s *Server) handleSaveSpeech(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "bad form", http.StatusBadRequest)
+		return
+	}
+	set := SpeechSettings{
+		Enabled: r.PostFormValue("enabled") != "",
+		URL:     strings.TrimSpace(r.PostFormValue("url")),
+		Voice:   strings.TrimSpace(r.PostFormValue("voice")),
+	}
+	if raw := strings.TrimSpace(r.PostFormValue("length_scale")); raw != "" {
+		scale, err := strconv.ParseFloat(raw, 64)
+		if err != nil || scale < speechMinScale || scale > speechMaxScale {
+			s.speechErrRedirect(w, r, "scale")
+			return
+		}
+		set.LengthScale = scale
+	}
+	norm, err := piper.NormalizeURL(set.URL)
+	if err != nil {
+		s.speechErrRedirect(w, r, "url")
+		return
+	}
+	set.URL = norm
+	if code := set.valid(); code != "" {
+		s.speechErrRedirect(w, r, code)
+		return
+	}
+
+	st := s.getStore()
+	if st == nil {
+		http.Redirect(w, r, "/settings", http.StatusSeeOther)
+		return
+	}
+	enc, err := json.Marshal(set)
+	if err != nil {
+		s.log.Error("speech: marshal settings", "err", err)
+		http.Error(w, "save failed", http.StatusInternalServerError)
+		return
+	}
+	var uid int64
+	if u := currentUser(r); u != nil {
+		uid = u.ID
+	}
+	if err := st.SetSetting(r.Context(), speechPiperKey, string(enc), uid); err != nil {
+		s.log.Error("speech: save settings", "err", err)
+		http.Error(w, "save failed", http.StatusInternalServerError)
+		return
+	}
+	s.log.Info("озвучка: настройки сохранены", "enabled", set.Enabled, "url", set.URL, "voice", set.Voice)
+	s.speechErrRedirect(w, r, "")
+}
+
+// speechPiperURL выбирает адрес Piper для проверок: значение из формы (если
+// передано и корректно), иначе сохранённое. Второе значение — код ошибки
+// адреса.
+func (s *Server) speechPiperURL(r *http.Request, saved SpeechSettings) (string, string) {
+	raw := strings.TrimSpace(r.PostFormValue("url"))
+	if raw == "" {
+		raw = saved.URL
+	}
+	if raw == "" {
+		return "", "no_url"
+	}
+	norm, err := piper.NormalizeURL(raw)
+	if err != nil {
+		return "", "url"
+	}
+	return norm, ""
+}
+
+// speechTestText — фраза для проверки синтеза на языке запроса.
+func (s *Server) speechTestText(r *http.Request) string {
+	return s.i18n.Translator(resolveLang(r))("speech.test_text")
+}
+
+// speechErrorText переводит ошибку клиента Piper в текст на языке запроса.
+func (s *Server) speechErrorText(r *http.Request, err error) string {
+	tr := s.i18n.Translator(resolveLang(r))
+	switch {
+	case errors.Is(err, piper.ErrBadURL):
+		return tr("speech.err_bad_url")
+	case errors.Is(err, piper.ErrEmptyText):
+		return tr("speech.err_empty_text")
+	case errors.Is(err, piper.ErrTooLong):
+		return tr("speech.err_too_long")
+	case errors.Is(err, piper.ErrTooLarge):
+		return tr("speech.err_too_large")
+	case errors.Is(err, piper.ErrBadAudio):
+		return tr("speech.err_bad_audio")
+	case errors.Is(err, context.DeadlineExceeded):
+		return tr("speech.err_timeout")
+	}
+	var nerr net.Error
+	if errors.As(err, &nerr) && nerr.Timeout() {
+		return tr("speech.err_timeout")
+	}
+	// Сеть: отказ соединения, неизвестный хост, нет маршрута.
+	if isDialError(err) {
+		return tr("speech.err_unreachable")
+	}
+	return tr("speech.err_failed") + " " + err.Error()
+}
+
+// isDialError — ошибка установления соединения (сервер не отвечает вовсе).
+func isDialError(err error) bool {
+	var opErr *net.OpError
+	if errors.As(err, &opErr) {
+		return opErr.Op == "dial"
+	}
+	return false
+}
+
+// speechRow — строка отчёта проверки: подпись и значение, уже переведённые
+// на язык запроса (JS только выводит их в таблицу).
+type speechRow struct {
+	Label string `json:"label"`
+	Value string `json:"value"`
+	Note  string `json:"note,omitempty"`
+}
+
+// speechCheckView — ответ «Проверить ресурсы».
+type speechCheckView struct {
+	OK     bool          `json:"ok"`
+	Rows   []speechRow   `json:"rows"`
+	Voices []piper.Voice `json:"voices,omitempty"`
+	Error  string        `json:"error,omitempty"`
+}
+
+// speechTestView — ответ «Проверить синтез».
+type speechTestView struct {
+	OK    bool        `json:"ok"`
+	Rows  []speechRow `json:"rows,omitempty"`
+	Audio string      `json:"audio,omitempty"` // data URI audio/wav
+	Error string      `json:"error,omitempty"`
+}
+
+// fmtFloat печатает дробное без лишних нулей (1.5 → "1.5", 2 → "2").
+func fmtFloat(v float64) string {
+	return strconv.FormatFloat(v, 'f', -1, 64)
+}
+
+// speechResourceRows описывает ресурсы контейнера (архитектура, ядра, память,
+// диск, cgroup) — первая часть отчёта «Проверить ресурсы».
+func (s *Server) speechResourceRows(r *http.Request, snap resources.Snapshot) []speechRow {
+	tr := s.i18n.Translator(resolveLang(r))
+	rows := []speechRow{{Label: tr("speech.row_arch"), Value: snap.Arch}}
+
+	cpuNote := ""
+	if snap.CPULimit > 0 {
+		cpuNote = tr("speech.row_cpu_quota") + " " + fmtFloat(snap.CPULimit)
+	}
+	rows = append(rows, speechRow{
+		Label: tr("speech.row_cpus"), Value: strconv.Itoa(snap.CPUs), Note: cpuNote,
+	})
+
+	if snap.MemTotalBytes > 0 {
+		val := humanBytes(snap.MemTotalBytes) + ", " + tr("speech.row_mem_free") + " " + humanBytes(snap.MemAvailableBytes)
+		// Источник каждого показателя: хост — /proc/meminfo, контейнер —
+		// лимит и занятая память из cgroup.
+		note := tr("speech.src_meminfo")
+		if snap.MemLimitBytes > 0 {
+			note += "; " + tr("speech.src_container") + " " + tr("speech.row_mem_limit") + " " +
+				humanBytes(snap.MemLimitBytes) + ", " + tr("speech.row_mem_used") + " " + humanBytes(snap.MemUsedBytes)
+		}
+		rows = append(rows, speechRow{Label: tr("speech.row_mem"), Value: val, Note: note})
+	}
+
+	if snap.DiskTotalBytes > 0 {
+		rows = append(rows, speechRow{
+			Label: tr("speech.row_disk"),
+			Value: humanBytes(snap.DiskFreeBytes) + " " + tr("speech.row_disk_of") + " " + humanBytes(snap.DiskTotalBytes),
+			Note:  snap.DiskPath + " (statfs)",
+		})
+	}
+
+	cg := tr("speech.row_cgroup_none")
+	switch snap.CgroupVersion {
+	case 2:
+		cg = "cgroup v2"
+	case 1:
+		cg = "cgroup v1"
+	}
+	rows = append(rows, speechRow{Label: tr("speech.row_cgroup"), Value: cg})
+	return rows
+}
+
+// speechPiperRows описывает доступность Piper, голос по умолчанию и
+// установленные голоса — вторая часть отчёта «Проверить ресурсы».
+func (s *Server) speechPiperRows(r *http.Request, target string, check piperCheckView) []speechRow {
+	tr := s.i18n.Translator(resolveLang(r))
+	rows := []speechRow{{Label: tr("speech.row_url"), Value: target}}
+	if !check.Reachable {
+		rows = append(rows, speechRow{Label: tr("speech.row_state"), Value: tr("speech.row_unreachable"), Note: check.Error})
+		return rows
+	}
+	rows = append(rows, speechRow{Label: tr("speech.row_state"), Value: tr("speech.row_reachable")})
+	if check.Info != nil && check.Info.Name != "" {
+		note := ""
+		if check.Info.Language != "" {
+			note = check.Info.Language
+		}
+		rows = append(rows, speechRow{Label: tr("speech.row_voice_default"), Value: check.Info.Name, Note: note})
+	}
+	ids := make([]string, 0, len(check.Voices))
+	for _, v := range check.Voices {
+		ids = append(ids, v.ID)
+	}
+	voices := strings.Join(ids, ", ")
+	if voices == "" {
+		voices = tr("speech.voices_none")
+	}
+	rows = append(rows, speechRow{Label: tr("speech.row_voices"), Value: voices})
+	return rows
+}
+
+// handleSpeechCheck проверяет ресурсы контейнера и доступность Piper
+// (POST /settings/speech/check). Адрес берётся из формы, чтобы можно было
+// проверить и до сохранения настроек.
+func (s *Server) handleSpeechCheck(w http.ResponseWriter, r *http.Request) {
+	_ = r.ParseForm()
+	st := s.getStore()
+	saved := SpeechSettings{}
+	if st != nil {
+		saved = loadSpeechSettings(r.Context(), st)
+	}
+	target, code := s.speechPiperURL(r, saved)
+
+	snap := resources.Collect(s.cfg.ConfigDir)
+	rows := s.speechResourceRows(r, snap)
+
+	check := piperCheckView{URL: target}
+	if code != "" {
+		check.Error = s.i18n.Translator(resolveLang(r))("speech.err_bad_url")
+	} else {
+		client := piper.New(target)
+		// Недоступный сервер — не 500, а честный ответ «не отвечает»
+		// с текстом причины.
+		if err := client.Health(r.Context()); err != nil {
+			check.Error = s.speechErrorText(r, err)
+		} else {
+			check.Reachable = true
+			if voices, err := client.Voices(r.Context()); err == nil {
+				check.Voices = voices
+			}
+			if info, err := client.Info(r.Context()); err == nil {
+				check.Info = &info
+			}
+		}
+	}
+	rows = append(rows, s.speechPiperRows(r, target, check)...)
+	writeJSON(w, http.StatusOK, speechCheckView{
+		OK:     true,
+		Rows:   rows,
+		Voices: check.Voices,
+	})
+}
+
+// handleSpeechTest синтезирует короткую фразу и возвращает WAV для
+// прослушивания вместе с замерами (POST /settings/speech/test).
+func (s *Server) handleSpeechTest(w http.ResponseWriter, r *http.Request) {
+	_ = r.ParseForm()
+	tr := s.i18n.Translator(resolveLang(r))
+	st := s.getStore()
+	saved := SpeechSettings{}
+	if st != nil {
+		saved = loadSpeechSettings(r.Context(), st)
+	}
+	target, code := s.speechPiperURL(r, saved)
+	if code != "" {
+		writeJSON(w, http.StatusOK, speechTestView{Error: tr("speech.err_bad_url")})
+		return
+	}
+
+	voice := strings.TrimSpace(r.PostFormValue("voice"))
+	if voice == "" {
+		voice = saved.Voice
+	}
+	scale := saved.LengthScale
+	if raw := strings.TrimSpace(r.PostFormValue("length_scale")); raw != "" {
+		v, err := strconv.ParseFloat(raw, 64)
+		if err != nil || v < speechMinScale || v > speechMaxScale {
+			writeJSON(w, http.StatusOK, speechTestView{Error: tr("speech.err_scale")})
+			return
+		}
+		scale = v
+	}
+
+	client := piper.New(target)
+	res, err := client.Synthesize(r.Context(), piper.SynthRequest{
+		Text:        s.speechTestText(r),
+		Voice:       voice,
+		LengthScale: scale,
+	})
+	if err != nil {
+		s.log.Warn("озвучка: проверка синтеза", "url", target, "err", err)
+		writeJSON(w, http.StatusOK, speechTestView{Error: s.speechErrorText(r, err)})
+		return
+	}
+
+	rows := []speechRow{
+		{Label: tr("speech.row_synth_time"), Value: strconv.FormatInt(res.Elapsed.Milliseconds(), 10) + " " + tr("speech.ms")},
+		{Label: tr("speech.row_duration"), Value: fmtFloat(res.Duration.Seconds()) + " " + tr("speech.sec")},
+	}
+	ratio := res.Ratio()
+	if ratio > 0 {
+		dir := tr("speech.ratio_slower")
+		if ratio <= 1 {
+			dir = tr("speech.ratio_faster")
+		}
+		rows = append(rows, speechRow{
+			Label: tr("speech.row_ratio"),
+			Value: fmtFloat(ratio) + "×",
+			Note:  dir,
+		})
+	}
+	if res.SampleRate > 0 {
+		rows = append(rows, speechRow{Label: tr("speech.row_rate"), Value: strconv.Itoa(res.SampleRate) + " " + tr("speech.hz")})
+	}
+	writeJSON(w, http.StatusOK, speechTestView{
+		OK:    true,
+		Rows:  rows,
+		Audio: "data:audio/wav;base64," + base64.StdEncoding.EncodeToString(res.Audio),
+	})
+}
+
+// piperCheckView — результат проверки доступности Piper (внутренний).
+type piperCheckView struct {
+	URL       string
+	Reachable bool
+	Error     string
+	Info      *piper.Info
+	Voices    []piper.Voice
+}

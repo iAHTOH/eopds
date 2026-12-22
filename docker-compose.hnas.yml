@@ -23,3 +23,29 @@ services:
     ports:
       - "8088:8080"
     restart: unless-stopped
+
+  # Необязательный сервер синтеза речи Piper (профиль speech).
+  # Включается отдельно: docker compose --profile speech up -d --build
+  # Адрес для настроек EOPDS: http://piper:5000
+  piper:
+    profiles: ["speech"]
+    build:
+      context: ./deploy/piper
+    container_name: eopds-piper
+    environment:
+      PIPER_VOICE: ${PIPER_VOICE:-ru_RU-irina-medium}
+      PIPER_EXTRA_VOICES: ${PIPER_EXTRA_VOICES:-}
+      TZ: ${TZ:-UTC}
+    volumes:
+      - piper_voices:/voices
+    # Medium-голосу хватает двух ядер и 1 ГБ; если синтез упирается в CPU,
+    # поднимите cpus, если не хватает памяти — memory.
+    deploy:
+      resources:
+        limits:
+          cpus: "2"
+          memory: 1g
+    restart: unless-stopped
+
+volumes:
+  piper_voices:
