@@ -105,3 +105,46 @@ func TestAnchorsLatin(t *testing.T) {
 		}
 	}
 }
+
+// Явные якоря из документов: одиночный <a id="..."></a> остаётся в теле
+// главы без обёртки <p>, иначе он становится аннотацией и даёт пустой отступ.
+func TestExplicitAnchors(t *testing.T) {
+	book, err := Load(docs.FS, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string][]string{
+		"admin/i18n-themes":      {"settings-general"},
+		"admin/scanner":          {"settings-scan"},
+		"admin/self-update":      {"settings-updates"},
+		"admin/logging":          {"settings-log"},
+		"admin/users":            {"settings-users"},
+		"guide/library":          {"settings-genres"},
+		"guide/mail":             {"settings-mail"},
+		"guide/telegram":         {"settings-telegram"},
+		"guide/whatsapp":         {"settings-whatsapp"},
+		"guide/speech":           {"settings-speech"},
+		"guide/profile-settings": {"settings-profile"},
+	}
+	for slug, anchors := range want {
+		page, ok := book.Pages[slug]
+		if !ok {
+			t.Errorf("нет главы %s", slug)
+			continue
+		}
+		for _, a := range anchors {
+			if !strings.Contains(string(page.Body), `<a id="`+a+`"></a>`) {
+				t.Errorf("%s: нет якоря %s", slug, a)
+			}
+		}
+	}
+	for _, p := range book.Order {
+		body := string(p.Body)
+		if strings.Contains(body, `<p><a id=`) {
+			t.Errorf("%s: якорь завёрнут в абзац", p.Slug)
+		}
+		if strings.HasPrefix(body, "<a id=") && p.Summary == "" {
+			t.Errorf("%s: аннотация потеряна", p.Slug)
+		}
+	}
+}

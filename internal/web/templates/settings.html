@@ -35,6 +35,7 @@
 <header class="card-head">
   <h1>{{T "settings.nav_users"}}</h1>
   <p class="muted">{{T "settings.users_subtitle"}}</p>
+  <p class="help-more"><a href="/help/admin/users#settings-users">{{T "help.more"}}</a></p>
 </header>
 
 {{if .GeneratedPassword}}
@@ -229,6 +230,7 @@
 <header class="card-head">
   <h1>{{T "settings.nav_scan"}}</h1>
   <p class="muted">{{T "settings.scan_subtitle"}}</p>
+  <p class="help-more"><a href="/help/admin/scanner#settings-scan">{{T "help.more"}}</a></p>
 </header>
 
 <!-- Строка каталога сканирования: минус (удалить) и плюс (добавить) стоят
@@ -632,6 +634,7 @@
 <header class="card-head">
   <h1>{{T "settings.nav_general"}}</h1>
   <p class="muted">{{T "brand.subtitle"}}</p>
+  <p class="help-more"><a href="/help/admin/i18n-themes#settings-general">{{T "help.more"}}</a></p>
 </header>
 
 {{if .BrandFlash}}
@@ -730,6 +733,7 @@
 <header class="card-head">
   <h1>{{T "settings.nav_mail"}}</h1>
   <p class="muted">{{T "settings.mail_subtitle"}}</p>
+  <p class="help-more"><a href="/help/guide/mail#settings-mail">{{T "help.more"}}</a></p>
 </header>
 
 <div class="mail-status">
@@ -845,6 +849,7 @@
 <header class="card-head">
   <h1>{{T "settings.nav_telegram"}}</h1>
   <p class="muted">{{T "telegram.admin.subtitle"}}</p>
+  <p class="help-more"><a href="/help/guide/telegram#settings-telegram">{{T "help.more"}}</a></p>
 </header>
 
 {{if .TelegramNotice}}<div class="alert alert-ok" role="status">{{T .TelegramNotice}}</div>{{end}}
@@ -898,6 +903,7 @@
 <header class="card-head">
   <h1>WhatsApp</h1>
   <p class="muted">{{T "whatsapp.admin.subtitle"}}</p>
+  <p class="help-more"><a href="/help/guide/whatsapp#settings-whatsapp">{{T "help.more"}}</a></p>
 </header>
 
 {{if .WhatsAppError}}<div class="alert" role="alert">{{T .WhatsAppError}}</div>{{end}}
@@ -940,6 +946,7 @@
 <header class="card-head">
   <h1>{{T "settings.nav_speech"}}</h1>
   <p class="muted">{{T "speech.subtitle"}}</p>
+  <p class="help-more"><a href="/help/guide/speech#settings-speech">{{T "help.more"}}</a></p>
 </header>
 
 {{if .SpeechFlash}}<div class="alert alert-ok" role="status">{{T "speech.saved"}}</div>{{end}}
@@ -1012,6 +1019,7 @@
 <header class="card-head">
   <h1>{{T "settings.nav_updates"}}</h1>
   <p class="muted">{{T "upd.subtitle"}}</p>
+  <p class="help-more"><a href="/help/admin/self-update#settings-updates">{{T "help.more"}}</a></p>
 </header>
 
 {{$flash := .UpdFlash}}
@@ -1145,6 +1153,7 @@
 <header class="card-head">
   <h1>{{T "settings.nav_log"}}</h1>
   <p class="muted">{{T "settings.log_subtitle"}}</p>
+  <p class="help-more"><a href="/help/admin/logging#settings-log">{{T "help.more"}}</a></p>
 </header>
 
 {{if .LogSaved}}

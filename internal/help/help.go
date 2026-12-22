@@ -85,6 +85,10 @@ var (
 	linkRe  = regexp.MustCompile(`(<a\s[^>]*?href=")([^"]+)(")`)
 	imgRe   = regexp.MustCompile(`(<img\s[^>]*?src=")([^"]+)(")`)
 	tagRe   = regexp.MustCompile(`(?s)<[^>]*>`)
+
+	// anchorParaRe находит одиночный якорь <a id="..."></a>, который goldmark
+	// заворачивает в абзац.
+	anchorParaRe = regexp.MustCompile(`(?s)<p>\s*(<a id="[^"]+"></a>)\s*</p>`)
 )
 
 // Load читает оглавление и все главы руководства из fsys (корень — docs).
@@ -223,6 +227,10 @@ func renderChapter(src string) (body string, sections []Section, anchors map[str
 	}
 	out := buf.String()
 	anchors = make(map[string]string)
+
+	// Явные якоря <a id="..."></a> из документа снимаем с абзаца: иначе
+	// пустой абзац становится аннотацией главы и добавляет отступ.
+	out = anchorParaRe.ReplaceAllString(out, "$1")
 
 	// Титул главы показываем шаблоном, из тела его убираем.
 	if m := headRe.FindStringSubmatch(out); m != nil && m[1] == "1" {

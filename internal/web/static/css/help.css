@@ -60,6 +60,9 @@
 .help-body h2 { margin: 26px 0 8px; font-size: 1.2rem; scroll-margin-top: 12px; }
 .help-body h3 { margin: 20px 0 6px; font-size: 1.05rem; scroll-margin-top: 12px; }
 .help-body h4 { margin: 16px 0 4px; font-size: 1rem; scroll-margin-top: 12px; }
+/* Явные якоря из документов: при переходе по ссылке из настроек
+   заголовок под якорем не уезжает под закреплённую шапку. */
+.help-body a[id] { scroll-margin-top: 12px; }
 .help-body p { margin: 10px 0; }
 .help-body ul, .help-body ol { margin: 10px 0; padding-left: 22px; }
 .help-body li { margin: 4px 0; }

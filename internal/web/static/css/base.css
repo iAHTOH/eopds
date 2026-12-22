@@ -219,6 +219,16 @@ a:hover {
   font-weight: 600;
 }
 
+/* Ссылка «Подробнее в руководстве» под заголовком настроек. */
+.help-more {
+  margin: 8px 0 0;
+  font-size: 13px;
+}
+
+.help-more a::after {
+  content: " \2192";
+}
+
 .muted {
   color: var(--muted);
   margin: 0;

@@ -68,7 +68,8 @@
 {{end}}
 
 {{define "settings_genres"}}
-<header class="card-head"><h1>{{T "cat.genres"}}</h1></header>
+<header class="card-head"><h1>{{T "cat.genres"}}</h1>
+<p class="help-more"><a href="/help/guide/library#settings-genres">{{T "help.more"}}</a></p></header>
 {{if .GenreNotice}}<div class="alert alert-ok" role="status">{{T .GenreNotice}}</div>{{end}}
 {{if .GenreError}}<div class="alert" role="alert">{{T .GenreError}}</div>{{end}}
 
