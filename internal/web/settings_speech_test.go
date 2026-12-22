@@ -45,7 +45,7 @@ func fakePiperServer(t *testing.T) *httptest.Server {
 			_, _ = w.Write([]byte(`{"status":"healthy"}`))
 		case "/voices":
 			_, _ = w.Write([]byte(`{
-				"ru_RU-irina-medium": {"audio": {"sample_rate": 22050}, "num_speakers": 1, "language": {"code": "ru_RU"}}
+				"ru_RU-irina-medium": {"audio": {"sample_rate": 22050, "quality": "medium"}, "num_speakers": 1, "language": {"code": "ru_RU"}}
 			}`))
 		case "/info":
 			_, _ = w.Write([]byte(`{"voice":{"name":"ru_RU-irina-medium","language":"ru","num_speakers":1,"defaults":{"length_scale":1.0}},"last":null}`))
@@ -283,5 +283,79 @@ func TestSpeechAdminOnly(t *testing.T) {
 		map[string]string{csrfHeaderName: modCSRF}, modCookie, modCSRFCookie)
 	if w.Code != http.StatusForbidden {
 		t.Errorf("модератор сохранил настройки озвучки: код %d", w.Code)
+	}
+}
+
+// При доступном Piper голос выбирается из списка установленных голосов,
+// а не вводится руками; выбранный голос сохраняется.
+func TestSpeechSettingsVoiceList(t *testing.T) {
+	srv, st := newTestServer(t)
+	fake := fakePiperServer(t)
+	defer fake.Close()
+	csrf, session, csrfCookie := adminSession(t, srv)
+	const page, action = "/settings?sec=speech", "/settings/speech"
+	headers := map[string]string{csrfHeaderName: csrf}
+
+	post := func(form url.Values) {
+		t.Helper()
+		w := doWithCookies(t, srv, http.MethodPost, action, form, headers, session, csrfCookie)
+		if w.Code != http.StatusSeeOther {
+			t.Fatalf("POST настроек: код %d", w.Code)
+		}
+		if loc := w.Header().Get("Location"); !strings.Contains(loc, "speech_flash=saved") {
+			t.Fatalf("настройки не сохранены: %s", loc)
+		}
+	}
+
+	post(url.Values{"url": {fake.URL}, "enabled": {"1"}})
+
+	w := doWithCookies(t, srv, http.MethodGet, page, nil, nil, session)
+	body := w.Body.String()
+	for _, want := range []string{
+		`<select name="voice" id="speech-voice">`,
+		`<option value="" selected>Server default voice</option>`,
+		`ru_RU-irina-medium (medium, ru_RU)`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("в списке голосов нет %q", want)
+		}
+	}
+	if strings.Contains(body, `<input name="voice"`) {
+		t.Error("при доступном Piper голос должен выбираться из списка")
+	}
+
+	// Голос из списка сохраняется и остаётся выбранным.
+	post(url.Values{"url": {fake.URL}, "enabled": {"1"}, "voice": {"ru_RU-irina-medium"}})
+	if set := loadSpeechSettings(t.Context(), st); set.Voice != "ru_RU-irina-medium" {
+		t.Errorf("сохранённый голос: %+v", set)
+	}
+	w = doWithCookies(t, srv, http.MethodGet, page, nil, nil, session)
+	if !strings.Contains(w.Body.String(), `<option value="ru_RU-irina-medium" selected>`) {
+		t.Error("сохранённый голос не отмечен в списке")
+	}
+
+	// Piper не отвечает: список недоступен, остаётся поле ручного ввода
+	// с сохранённым значением.
+	post(url.Values{"url": {"http://127.0.0.1:1"}, "enabled": {"1"}, "voice": {"ru_RU-irina-medium"}})
+	w = doWithCookies(t, srv, http.MethodGet, page, nil, nil, session)
+	body = w.Body.String()
+	if !strings.Contains(body, `<input name="voice" id="speech-voice"`) || !strings.Contains(body, `value="ru_RU-irina-medium"`) {
+		t.Error("при недоступном Piper нужно текстовое поле с сохранённым голосом")
+	}
+}
+
+// Сохранённый голос, которого нет в списке Piper, остаётся вариантом
+// в списке: сохранение настроек его не теряет.
+func TestSpeechVoiceOptionsKeepsUnknown(t *testing.T) {
+	opts := speechVoiceOptions([]piper.Voice{{ID: "ru_RU-irina-medium", Quality: "medium"}}, "ru_RU-natasha-medium", "по умолчанию")
+	if len(opts) != 3 {
+		t.Fatalf("вариантов %d, ожидалось 3: %+v", len(opts), opts)
+	}
+	last := opts[len(opts)-1]
+	if last.ID != "ru_RU-natasha-medium" || !last.Selected {
+		t.Errorf("неизвестный голос должен остаться выбранным: %+v", last)
+	}
+	if opts[0].ID != "" || opts[0].Selected {
+		t.Errorf("первым должен быть голос по умолчанию: %+v", opts[0])
 	}
 }

@@ -969,8 +969,15 @@
   <p class="hint">{{T "speech.url_hint"}}</p>
 
   <label class="row"><span>{{T "speech.voice"}}</span>
+    {{if $sp.Voices}}
+    <select name="voice" id="speech-voice">
+      {{range $sp.Voices}}<option value="{{.ID}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>
+      {{end}}
+    </select>
+    {{else}}
     <input name="voice" id="speech-voice" value="{{$sp.Voice}}" list="speech-voices"
-           spellcheck="false" maxlength="128"></label>
+           spellcheck="false" maxlength="128">
+    {{end}}</label>
   <datalist id="speech-voices"></datalist>
   <p class="hint">{{T "speech.voice_hint"}}</p>
 

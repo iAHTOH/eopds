@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/iAHTOH/eopds/internal/media/piper"
 	"github.com/iAHTOH/eopds/internal/platform/resources"
@@ -25,6 +26,8 @@ const (
 	speechMinScale  = 0.5   // самая быстрая речь (length_scale)
 	speechMaxScale  = 2     // самая медленная речь
 	speechTailLimit = 24000 // символов тела запроса (страховка от мусора)
+	// speechVoicesTimeout — сколько ждём список голосов при открытии формы.
+	speechVoicesTimeout = 2 * time.Second
 )
 
 // SpeechSettings — настройки серверного синтеза речи (Piper).
@@ -73,6 +76,13 @@ func (v SpeechSettings) valid() string {
 	return ""
 }
 
+// speechVoiceOption — вариант списка выбора голоса в форме.
+type speechVoiceOption struct {
+	ID       string
+	Label    string
+	Selected bool
+}
+
 // speechView — данные формы раздела «Озвучка».
 type speechView struct {
 	Enabled      bool
@@ -83,6 +93,44 @@ type speechView struct {
 	ScaleMin     string
 	ScaleMax     string
 	TestTextHint string
+	// Voices — установленные в Piper голоса. Пусто, если сервер не ответил:
+	// тогда в форме остаётся поле для ручного ввода идентификатора.
+	Voices []speechVoiceOption
+}
+
+// voiceLabel — подпись голоса в списке: идентификатор и, если известны,
+// качество и язык: "ru_RU-irina-medium (medium, ru_RU)".
+func voiceLabel(v piper.Voice) string {
+	parts := make([]string, 0, 2)
+	if v.Quality != "" {
+		parts = append(parts, v.Quality)
+	}
+	if v.Language != "" {
+		parts = append(parts, v.Language)
+	}
+	if len(parts) == 0 {
+		return v.ID
+	}
+	return v.ID + " (" + strings.Join(parts, ", ") + ")"
+}
+
+// speechVoiceOptions собирает список выбора голоса: первым — «по умолчанию»
+// (пустое значение), затем установленные голоса. Сохранённый голос, которого
+// нет в списке (не скачан или сервер другой), остаётся вариантом, чтобы
+// сохранение настроек его не потеряло.
+func speechVoiceOptions(voices []piper.Voice, current, defaultLabel string) []speechVoiceOption {
+	opts := []speechVoiceOption{{ID: "", Label: defaultLabel, Selected: current == ""}}
+	found := false
+	for _, v := range voices {
+		opts = append(opts, speechVoiceOption{ID: v.ID, Label: voiceLabel(v), Selected: v.ID == current})
+		if v.ID == current {
+			found = true
+		}
+	}
+	if current != "" && !found {
+		opts = append(opts, speechVoiceOption{ID: current, Label: current, Selected: true})
+	}
+	return opts
 }
 
 // speechData готовит данные раздела «Озвучка» для шаблона.
@@ -98,6 +146,17 @@ func (s *Server) speechData(r *http.Request, data map[string]any, st store.Store
 	}
 	if set.LengthScale > 0 {
 		v.LengthScale = strconv.FormatFloat(set.LengthScale, 'f', -1, 64)
+	}
+	// Голоса берём из Piper, чтобы администратор выбирал из списка, а не
+	// вводил идентификатор руками. Недоступный сервер не должен задерживать
+	// страницу: короткий таймаут, а при неудаче остаётся текстовое поле.
+	if set.URL != "" {
+		ctx, cancel := context.WithTimeout(r.Context(), speechVoicesTimeout)
+		if voices, err := piper.New(set.URL).Voices(ctx); err == nil && len(voices) > 0 {
+			tr := s.i18n.Translator(resolveLang(r))
+			v.Voices = speechVoiceOptions(voices, set.Voice, tr("speech.voice_default_option"))
+		}
+		cancel()
 	}
 	data["Speech"] = v
 	if f := r.URL.Query().Get("speech_flash"); f != "" {

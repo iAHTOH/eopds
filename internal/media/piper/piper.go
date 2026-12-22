@@ -130,6 +130,7 @@ func (c *Client) Health(ctx context.Context) error {
 type Voice struct {
 	ID          string `json:"id"`
 	Language    string `json:"language"`    // код языка, если известен (ru-RU, ru)
+	Quality     string `json:"quality"`     // low, medium, high (если указано)
 	SampleRate  int    `json:"sample_rate"` // Гц
 	NumSpeakers int    `json:"num_speakers"`
 }
@@ -154,6 +155,7 @@ func (c *Client) Voices(ctx context.Context) ([]Voice, error) {
 	for id, cfg := range raw {
 		v := Voice{ID: id}
 		v.SampleRate = intField(cfg, "audio", "sample_rate")
+		v.Quality = stringField(cfg, "audio", "quality")
 		v.NumSpeakers = intField(cfg, "num_speakers")
 		v.Language = languageOf(cfg)
 		voices = append(voices, v)
@@ -435,6 +437,23 @@ func intField(cfg map[string]any, path ...string) int {
 		return v
 	}
 	return 0
+}
+
+// stringField читает строку по пути в конфиге голоса (пусто — нет значения).
+func stringField(cfg map[string]any, path ...string) string {
+	var cur any = cfg
+	for _, key := range path {
+		m, ok := cur.(map[string]any)
+		if !ok {
+			return ""
+		}
+		cur, ok = m[key]
+		if !ok {
+			return ""
+		}
+	}
+	text, _ := cur.(string)
+	return strings.TrimSpace(text)
 }
 
 // languageOf пытается достать код языка голоса из его конфига: piper кладёт

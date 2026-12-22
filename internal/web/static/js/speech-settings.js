@@ -75,15 +75,44 @@
     rowsBox.append(tr);
   }
 
+  // Подпись голоса в списке: идентификатор и, если известны, качество и язык.
+  function voiceLabel(voice) {
+    const parts = [];
+    if (voice.quality) parts.push(voice.quality);
+    if (voice.language) parts.push(voice.language);
+    return parts.length ? voice.id + ' (' + parts.join(', ') + ')' : voice.id;
+  }
+
   function fillVoices(voices) {
-    if (!voicesList) return;
-    voicesList.replaceChildren();
-    (voices || []).forEach(function (voice) {
-      const option = document.createElement('option');
-      option.value = voice.id;
-      option.label = voice.language ? voice.id + ' (' + voice.language + ')' : voice.id;
-      voicesList.append(option);
-    });
+    const list = voices || [];
+    if (voicesList) {
+      voicesList.replaceChildren();
+      list.forEach(function (voice) {
+        const option = document.createElement('option');
+        option.value = voice.id;
+        option.label = voiceLabel(voice);
+        voicesList.append(option);
+      });
+    }
+    // Если голос выбирается списком, после успешной проверки обновляем и его:
+    // адрес Piper могли ввести только что, до сохранения.
+    if (voiceInput && voiceInput.tagName === 'SELECT' && list.length) {
+      const current = voiceInput.value;
+      const first = voiceInput.options[0];
+      const defaultLabel = first ? first.textContent : '';
+      const def = document.createElement('option');
+      def.value = '';
+      def.textContent = defaultLabel;
+      voiceInput.replaceChildren(def);
+      list.forEach(function (voice) {
+        const option = document.createElement('option');
+        option.value = voice.id;
+        option.textContent = voiceLabel(voice);
+        voiceInput.append(option);
+      });
+      voiceInput.value = current;
+      if (voiceInput.value !== current) voiceInput.value = '';
+    }
   }
 
   // Пока идёт запрос, кнопка заблокирована, а подпись меняется на «Проверяю…».

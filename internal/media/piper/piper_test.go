@@ -106,7 +106,7 @@ func TestVoices(t *testing.T) {
 			return
 		}
 		_, _ = w.Write([]byte(`{
-			"ru_RU-irina-medium": {"audio": {"sample_rate": 22050}, "num_speakers": 1, "language": {"code": "ru_RU"}},
+			"ru_RU-irina-medium": {"audio": {"sample_rate": 22050, "quality": "medium"}, "num_speakers": 1, "language": {"code": "ru_RU"}},
 			"ru_RU-dmitri-medium": {"audio": {"sample_rate": 22050}, "num_speakers": 1, "language": {"code": "ru_RU"}},
 			"en_US-lessac-medium": {"audio": {"sample_rate": 22050}, "num_speakers": 1}
 		}`))
@@ -130,7 +130,7 @@ func TestVoices(t *testing.T) {
 			irina = v
 		}
 	}
-	if irina.SampleRate != 22050 || irina.Language != "ru_RU" || irina.NumSpeakers != 1 {
+	if irina.SampleRate != 22050 || irina.Language != "ru_RU" || irina.NumSpeakers != 1 || irina.Quality != "medium" {
 		t.Errorf("разбор конфига голоса: %+v", irina)
 	}
 }

@@ -183,16 +183,26 @@ docker compose --profile speech up -d --build piper
 
 При первом запуске контейнер скачивает голос (по умолчанию
 `ru_RU-irina-medium`) в том `piper_voices`, поэтому нужен доступ в интернет
-к huggingface.co. Другой голос задаётся переменной `PIPER_VOICE`,
-дополнительные — `PIPER_EXTRA_VOICES`:
+к huggingface.co. Другой основной голос задаётся переменной `PIPER_VOICE`,
+дополнительные — `PIPER_EXTRA_VOICES` (список через пробел):
 
 ```sh
-PIPER_VOICE=ru_RU-dmitri-medium docker compose --profile speech up -d piper
+PIPER_VOICE=ru_RU-irina-medium \
+PIPER_EXTRA_VOICES="ru_RU-natasha-medium ru_RU-dmitri-medium ru_RU-denis-medium ru_RU-ruslan-medium" \
+docker compose --profile speech up -d piper
 ```
 
-Идентификаторы голосов и их качество — в каталоге
+После этого голоса видны в админке в списке выбора и подключаются без
+перезапуска EOPDS. Идентификаторы голосов и их качество — в каталоге
 [piper-voices](https://huggingface.co/rhasspy/piper-voices): имя папки
 голоса совпадает с идентификатором, например `ru_RU-irina-medium`.
+
+Для русского языка в каталоге пять голосов, все качества `medium`
+(22.05 кГц): `ru_RU-irina-medium`, `ru_RU-natasha-medium` (женские),
+`ru_RU-dmitri-medium`, `ru_RU-denis-medium`, `ru_RU-ruslan-medium`
+(мужские). Голосов `high` для русского в каталоге нет, поэтому выбор
+голоса — это выбор тембра, а не качества модели; объём каждого голоса
+около 60 МБ.
 Лимиты контейнера — 2 ядра и 1 ГБ памяти (`deploy.resources.limits`);
 medium-голосу этого хватает, при нехватке ресурсов лимиты поднимаются в
 `docker-compose.yml`.
@@ -203,7 +213,9 @@ medium-голосу этого хватает, при нехватке ресу�
 
 - адрес Piper: `http://piper:5000`, если контейнеры в одной сети Compose;
   для сервиса на другом хосте — его адрес;
-- голос: идентификатор из списка, пусто — голос сервера по умолчанию;
+- голос: выбирается из списка голосов, установленных в Piper; первый
+  пункт — «Голос сервера по умолчанию». Если Piper не отвечает, поле
+  остаётся текстовым и идентификатор вводится вручную;
 - темп речи (length scale): 1 — значение голоса, меньше 1 — быстрее,
   больше 1 — медленнее (от 0.5 до 2);
 - переключатель «Предлагать серверный голос читателям».
