@@ -16,6 +16,8 @@ type ProfileUpdate struct {
 	PrefTheme    string
 	ReadFont     string
 	ReadFontSize int
+	// ReadVoice — голос серверного синтеза речи ('' — как в настройках сервера).
+	ReadVoice string
 }
 
 // UpdateProfile обновляет имя, email и предпочтения пользователя.
@@ -33,10 +35,10 @@ func (s *DBStore) UpdateProfile(ctx context.Context, p ProfileUpdate) error {
 	if p.Email == nil {
 		q := fmt.Sprintf(
 			"UPDATE users SET display_name = %s, pref_lang = %s, pref_theme = %s, "+
-				"read_font = %s, read_font_size = %s WHERE id = %s",
-			s.ph(1), s.ph(2), s.ph(3), s.ph(4), s.ph(5), s.ph(6))
+				"read_font = %s, read_font_size = %s, read_voice = %s WHERE id = %s",
+			s.ph(1), s.ph(2), s.ph(3), s.ph(4), s.ph(5), s.ph(6), s.ph(7))
 		_, err := s.db.ExecContext(ctx, q,
-			displayName, p.PrefLang, p.PrefTheme, p.ReadFont, p.ReadFontSize, p.UserID)
+			displayName, p.PrefLang, p.PrefTheme, p.ReadFont, p.ReadFontSize, p.ReadVoice, p.UserID)
 		if err != nil {
 			return fmt.Errorf("store: update profile: %w", err)
 		}
@@ -52,13 +54,13 @@ func (s *DBStore) UpdateProfile(ctx context.Context, p ProfileUpdate) error {
 	// Сравнение без учёта регистра: адрес почты регистронезависим.
 	q := fmt.Sprintf(
 		"UPDATE users SET display_name = %s, email = %s, pref_lang = %s, pref_theme = %s, "+
-			"read_font = %s, read_font_size = %s, "+
+			"read_font = %s, read_font_size = %s, read_voice = %s, "+
 			"email_verified_at = CASE WHEN LOWER(COALESCE(email, '')) = LOWER(COALESCE(%s, '')) "+
 			"THEN email_verified_at ELSE NULL END "+
 			"WHERE id = %s",
-		s.ph(1), s.ph(2), s.ph(3), s.ph(4), s.ph(5), s.ph(6), s.ph(7), s.ph(8))
+		s.ph(1), s.ph(2), s.ph(3), s.ph(4), s.ph(5), s.ph(6), s.ph(7), s.ph(8), s.ph(9))
 	_, err := s.db.ExecContext(ctx, q,
-		displayName, emailArg, p.PrefLang, p.PrefTheme, p.ReadFont, p.ReadFontSize,
+		displayName, emailArg, p.PrefLang, p.PrefTheme, p.ReadFont, p.ReadFontSize, p.ReadVoice,
 		emailArg, p.UserID)
 	if err != nil {
 		return fmt.Errorf("store: update profile: %w", err)

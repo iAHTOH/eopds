@@ -90,9 +90,17 @@ func (s *Server) ttsClient(r *http.Request) (*silero.Client, SpeechSettings, str
 	if !set.Enabled || set.URL == "" {
 		return nil, set, "disabled", ""
 	}
-	// Сохранённый голос мог остаться от прежнего движка: сверяем со списком
-	// сервера, иначе вместо звука читатель получил бы ошибку синтеза.
-	set.Voice = s.speechResolveVoice(r.Context(), set.URL, set.Voice)
+	// Голос из профиля читателя важнее общего: если он задан и знаком
+	// серверу, синтез идёт им. Иначе остаётся голос из настроек сервера.
+	// Сохранённый голос мог остаться от прежнего движка, поэтому оба голоса
+	// сверяются со списком сервера: иначе вместо звука была бы ошибка синтеза.
+	voice := set.Voice
+	if u := currentUser(r); u != nil && u.ReadVoice != "" {
+		if own := s.speechResolveVoice(r.Context(), set.URL, u.ReadVoice); own != "" {
+			voice = own
+		}
+	}
+	set.Voice = s.speechResolveVoice(r.Context(), set.URL, voice)
 	return silero.New(set.URL), set, "", set.URL
 }
 

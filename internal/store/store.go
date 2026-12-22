@@ -393,6 +393,9 @@ type User struct {
 	OPDSFormat   string // preferred acquisition format for OPDS
 	ReadFont     string // шрифт читалки
 	ReadFontSize int    // размер, % (0 — по умолчанию)
+	// ReadVoice — голос серверного синтеза речи, выбранный читателем в
+	// профиле ('' — голос из настроек сервера, см. «Озвучка»).
+	ReadVoice string
 	// CreatedAt — строка в формате RFC3339 (одинаково для PG/SQLite).
 	CreatedAt string
 }

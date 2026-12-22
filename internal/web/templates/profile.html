@@ -112,6 +112,16 @@
       </label>
       <label class="row pref-row"><span>{{T "profile.read_font_size"}}</span>
         <input type="number" name="read_font_size" min="50" max="300" step="10" value="{{.ReadFontSize}}" placeholder="100"></label>
+      {{if .ReadVoices}}
+      <label class="row pref-row"><span>{{T "profile.read_voice"}}</span>
+        <select name="read_voice">
+          {{range .ReadVoices}}
+          <option value="{{.ID}}" {{if .Selected}}selected{{end}}>{{.Label}}</option>
+          {{end}}
+        </select>
+      </label>
+      <p class="muted small">{{T "profile.read_voice_hint"}}</p>
+      {{end}}
       {{end}}
       {{if not .DemoMode}}
       <h2 class="section-title" id="notify">{{T "profile.section_notify"}}</h2>

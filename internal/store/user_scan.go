@@ -20,6 +20,7 @@ func (s *DBStore) userSelectCols(prefix ...string) string {
 		col("allow_adult") + ", " + col("must_change_password") + ", " +
 		col("pref_lang") + ", " + col("pref_theme") + ", " +
 		col("opds_format") + ", " + col("read_font") + ", " + col("read_font_size") + ", " +
+		col("read_voice") + ", " +
 		"COALESCE(" + col("email_verified_at") + ", 0), " + s.createdAtExpr(p+"created_at")
 }
 
@@ -32,6 +33,7 @@ func scanUser(r rowScanner) (*User, error) {
 		&u.ID, &u.Username, &u.DisplayName, &email, &u.PasswordHash, &u.Role,
 		&isRoot, &isActive, &avatar, &allowAdult, &mustChange,
 		&u.PrefLang, &u.PrefTheme, &u.OPDSFormat, &u.ReadFont, &u.ReadFontSize,
+		&u.ReadVoice,
 		&u.EmailVerifiedAt, &u.CreatedAt,
 	)
 	if err != nil {

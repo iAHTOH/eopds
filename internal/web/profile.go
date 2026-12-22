@@ -162,6 +162,21 @@ func (s *Server) profileData(r *http.Request, data map[string]any) {
 	data["PrefLang"] = u.PrefLang
 	data["PrefTheme"] = u.PrefTheme
 	data["ReadFont"] = u.ReadFont
+
+	// Голос серверного синтеза: список берём у сервера (из кеша), чтобы
+	// читатель выбирал тембр из готовых вариантов. Пока серверный голос
+	// выключен администратором, поле не показывается.
+	if st := s.getStore(); st != nil {
+		set := loadSpeechSettings(r.Context(), st)
+		if set.Enabled && set.URL != "" {
+			if voices := s.speechVoicesCached(r.Context(), set.URL); len(voices) > 0 {
+				tr := s.i18n.Translator(resolveLang(r))
+				data["ReadVoice"] = s.speechResolveVoice(r.Context(), set.URL, u.ReadVoice)
+				data["ReadVoices"] = speechVoiceOptions(voices, data["ReadVoice"].(string),
+					tr("profile.read_voice_default"))
+			}
+		}
+	}
 	fontSize := u.ReadFontSize
 	if fontSize == 0 {
 		fontSize = defaultFontSize
@@ -247,7 +262,13 @@ func (s *Server) handleProfileSave(w http.ResponseWriter, r *http.Request) {
 	if size > fontSizeMax {
 		size = fontSizeMax
 	}
+	// Голос серверного синтеза: пусто — голос из настроек сервера.
+	voice := strings.TrimSpace(r.PostFormValue("read_voice"))
+	if len([]rune(voice)) > speechVoiceMax {
+		voice = ""
+	}
 	upd.PrefLang, upd.PrefTheme, upd.ReadFont, upd.ReadFontSize = lang, theme, font, size
+	upd.ReadVoice = voice
 
 	if err := st.UpdateProfile(r.Context(), upd); err != nil {
 		s.log.Warn("profile: update", "err", err)

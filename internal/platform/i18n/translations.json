@@ -892,7 +892,10 @@
     "lib.tts_engine_browser": "Browser voice",
     "lib.tts_engine_server": "Server voice",
     "lib.tts_server_fallback": "Server voice is unavailable, switched to the browser voice.",
-    "speech.voice_default_option": "First server voice"
+    "speech.voice_default_option": "First server voice",
+    "profile.read_voice": "Server voice for reading aloud",
+    "profile.read_voice_default": "Server default",
+    "profile.read_voice_hint": "Used when the reader speaks with the server voice. Each reader chooses their own."
   },
   "ru": {
     "demo.banner": "Демо-режим. Данные сбрасываются каждые 30 минут. Логин и пароль администратора — admin / admin.",
@@ -1787,6 +1790,9 @@
     "lib.tts_engine_browser": "Голос браузера",
     "lib.tts_engine_server": "Серверный голос",
     "lib.tts_server_fallback": "Серверный голос недоступен, переключились на голос браузера.",
-    "speech.voice_default_option": "Первый голос сервера"
+    "speech.voice_default_option": "Первый голос сервера",
+    "profile.read_voice": "Голос для озвучки книг",
+    "profile.read_voice_default": "Как на сервере",
+    "profile.read_voice_hint": "Используется, когда читалка озвучивает книгу серверным голосом. У каждого читателя свой выбор."
   }
 }

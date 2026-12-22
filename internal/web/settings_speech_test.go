@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/iAHTOH/eopds/internal/media/silero"
+	"github.com/iAHTOH/eopds/internal/store"
 )
 
 // speechWAV собирает корректный PCM WAV 16 бит моно длительностью seconds.
@@ -397,5 +398,94 @@ func TestReaderTTSStaleVoiceFallsBack(t *testing.T) {
 	}
 	if gotVoice != "aidar" {
 		t.Errorf("голос запроса %q, ожидался первый голос сервера aidar", gotVoice)
+	}
+}
+
+// Читатель выбирает голос серверного синтеза в профиле; читалка озвучивает
+// книгу именно им, а без выбора берёт голос из настроек сервера.
+func TestProfileReadVoice(t *testing.T) {
+	srv, st := newTestServer(t)
+	wav := speechWAV(48000, 1)
+	var gotVoice string
+	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/voices":
+			_, _ = w.Write([]byte("aidar\nbaya\neugene\n"))
+		case "/process":
+			_ = r.ParseForm()
+			gotVoice = r.PostFormValue("voice")
+			if gotVoice == "" {
+				http.Error(w, "Parameters VOICE and INPUT_TEXT are required", http.StatusBadRequest)
+				return
+			}
+			w.Header().Set("Content-Type", "audio/wav")
+			_, _ = w.Write(wav)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer fake.Close()
+	enableServerVoice(t, srv, fake.URL)
+	bookID := ttsBook(t, st, false)
+	csrf, session, csrfCookie := adminSession(t, srv)
+
+	// Страница профиля показывает список голосов сервера.
+	w := doWithCookies(t, srv, http.MethodGet, "/settings/profile", nil, nil, session, csrfCookie)
+	if w.Code != http.StatusOK {
+		t.Fatalf("страница профиля: код %d", w.Code)
+	}
+	body := w.Body.String()
+	for _, want := range []string{`name="read_voice"`, `value="baya"`, `value="eugene"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("в профиле нет %q", want)
+		}
+	}
+
+	// Без выбора в профиле звучит голос из настроек сервера (aidar).
+	synth := func() {
+		t.Helper()
+		gotVoice = ""
+		resp := doWithCookies(t, srv, http.MethodPost, "/reader/tts",
+			url.Values{"book_id": {itoa64(bookID)}, "text": {"Текст"}},
+			map[string]string{csrfHeaderName: csrf}, session, csrfCookie)
+		if resp.Code != http.StatusOK {
+			t.Fatalf("синтез: код %d %s", resp.Code, resp.Body.String())
+		}
+	}
+	synth()
+	if gotVoice != "aidar" {
+		t.Fatalf("голос по умолчанию %q, ожидался aidar", gotVoice)
+	}
+
+	// Выбор в профиле сохраняется формой профиля.
+	w = doWithCookies(t, srv, http.MethodPost, "/settings/profile", url.Values{
+		"display_name": {"Читатель"},
+		"read_voice":   {"eugene"},
+	}, map[string]string{csrfHeaderName: csrf}, session, csrfCookie)
+	if w.Code != http.StatusSeeOther {
+		t.Fatalf("сохранение профиля: код %d", w.Code)
+	}
+	u, err := st.GetUserByUsername(t.Context(), "root")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if u.ReadVoice != "eugene" {
+		t.Fatalf("сохранённый голос %q, ожидался eugene", u.ReadVoice)
+	}
+	synth()
+	if gotVoice != "eugene" {
+		t.Errorf("голос из профиля %q, ожидался eugene", gotVoice)
+	}
+
+	// Голос из профиля, которого сервер не знает, не ломает синтез:
+	// остаётся голос из настроек сервера.
+	if err := st.UpdateProfile(t.Context(), store.ProfileUpdate{
+		UserID: u.ID, DisplayName: u.DisplayName, ReadVoice: "ru_RU-dmitri-medium",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	synth()
+	if gotVoice != "aidar" {
+		t.Errorf("при неизвестном голосе %q, ожидался голос сервера aidar", gotVoice)
 	}
 }
