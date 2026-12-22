@@ -256,6 +256,65 @@ func TestSynthesizeDefaultVoice(t *testing.T) {
 	}
 }
 
+// Сервер не знает голос (например, он остался от прежнего движка): клиент
+// повторяет запрос с первым голосом сервера вместо ошибки «Invalid speaker».
+func TestSynthesizeUnknownVoiceFallsBack(t *testing.T) {
+	wav := makeWAV(48000, 1)
+	var voices []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/voices":
+			_, _ = w.Write([]byte("aidar\nbaya\n"))
+		case "/process":
+			_ = r.ParseForm()
+			voice := r.PostFormValue("voice")
+			voices = append(voices, voice)
+			if voice != "aidar" && voice != "baya" {
+				http.Error(w, "Invalid speaker: speaker "+voice+" not supported by this language", http.StatusBadRequest)
+				return
+			}
+			w.Header().Set("Content-Type", "audio/wav")
+			_, _ = w.Write(wav)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	res, err := New(srv.URL).Synthesize(context.Background(), SynthRequest{Text: "тест", Voice: "ru_RU-dmitri-medium"})
+	if err != nil {
+		t.Fatalf("Synthesize: %v", err)
+	}
+	if len(res.Audio) == 0 {
+		t.Fatal("пустой звук")
+	}
+	if len(voices) != 2 || voices[0] != "ru_RU-dmitri-medium" || voices[1] != "aidar" {
+		t.Errorf("голоса запросов: %v, ожидались неизвестный и затем aidar", voices)
+	}
+}
+
+// Ошибка 400 по другой причине не приводит ко второй попытке.
+func TestSynthesizeBadRequestNoRetry(t *testing.T) {
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/voices" {
+			_, _ = w.Write([]byte("aidar\n"))
+			return
+		}
+		calls++
+		http.Error(w, "Parameters VOICE and INPUT_TEXT are required", http.StatusBadRequest)
+	}))
+	defer srv.Close()
+
+	_, err := New(srv.URL).Synthesize(context.Background(), SynthRequest{Text: "тест", Voice: "aidar"})
+	if err == nil || !strings.Contains(err.Error(), "HTTP 400") {
+		t.Fatalf("ожидалась ошибка HTTP 400, получено %v", err)
+	}
+	if calls != 1 {
+		t.Errorf("запросов к /process %d, ожидался один", calls)
+	}
+}
+
 func TestSynthesizeEmptyAndLong(t *testing.T) {
 	client := New("http://silero:5000")
 	if _, err := client.Synthesize(context.Background(), SynthRequest{Text: "   "}); !errors.Is(err, ErrEmptyText) {

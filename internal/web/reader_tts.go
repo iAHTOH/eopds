@@ -90,6 +90,9 @@ func (s *Server) ttsClient(r *http.Request) (*silero.Client, SpeechSettings, str
 	if !set.Enabled || set.URL == "" {
 		return nil, set, "disabled", ""
 	}
+	// Сохранённый голос мог остаться от прежнего движка: сверяем со списком
+	// сервера, иначе вместо звука читатель получил бы ошибку синтеза.
+	set.Voice = s.speechResolveVoice(r.Context(), set.URL, set.Voice)
 	return silero.New(set.URL), set, "", set.URL
 }
 

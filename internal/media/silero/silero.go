@@ -257,6 +257,11 @@ func (r SynthResult) Ratio() float64 {
 }
 
 // Synthesize просит сервер озвучить текст и возвращает WAV (POST /process).
+//
+// Голос обязателен для сервиса Silero: с пустым значением берётся первый
+// голос сервера. Если сервер не знает заданный голос (ответ 400 «Invalid
+// speaker»), запрос повторяется с первым голосом сервера — так читатель
+// получает звук, а не ошибку.
 func (c *Client) Synthesize(ctx context.Context, in SynthRequest) (SynthResult, error) {
 	base, err := c.base()
 	if err != nil {
@@ -273,18 +278,41 @@ func (c *Client) Synthesize(ctx context.Context, in SynthRequest) (SynthResult, 
 	if len([]rune(text)) > maxText {
 		return SynthResult{}, ErrTooLong
 	}
-	// Сервис Silero требует голос в каждом запросе: без него ответ 400.
-	// Пустое значение означает «первый голос сервера».
 	voice := strings.TrimSpace(in.Voice)
+	res, err := c.process(ctx, base, text, voice)
+	if err != nil && errors.Is(err, errInvalidSpeaker) {
+		// Голос незнаком серверу: берём первый из списка и пробуем снова.
+		if first, verr := c.defaultVoice(ctx); verr == nil && first != "" && first != voice {
+			return c.process(ctx, base, text, first)
+		}
+	}
+	return res, err
+}
+
+// errInvalidSpeaker — сервер не знает такой голос (HTTP 400).
+var errInvalidSpeaker = errors.New("silero: голос не поддерживается сервером")
+
+// defaultVoice — первый голос сервера (пусто, если список пуст).
+func (c *Client) defaultVoice(ctx context.Context) (string, error) {
+	voices, err := c.Voices(ctx)
+	if err != nil {
+		return "", err
+	}
+	if len(voices) == 0 {
+		return "", ErrNoVoice
+	}
+	return voices[0].ID, nil
+}
+
+// process отправляет один запрос синтеза (POST /process). Пустой voice
+// означает «первый голос сервера».
+func (c *Client) process(ctx context.Context, base, text, voice string) (SynthResult, error) {
 	if voice == "" {
-		voices, err := c.Voices(ctx)
+		first, err := c.defaultVoice(ctx)
 		if err != nil {
 			return SynthResult{}, err
 		}
-		if len(voices) == 0 {
-			return SynthResult{}, ErrNoVoice
-		}
-		voice = voices[0].ID
+		voice = first
 	}
 
 	form := url.Values{"voice": {voice}, "text": {text}}
@@ -311,7 +339,11 @@ func (c *Client) Synthesize(ctx context.Context, in SynthRequest) (SynthResult, 
 	}
 	elapsed := time.Since(start)
 	if resp.StatusCode != http.StatusOK {
-		return SynthResult{}, statusError(resp.StatusCode, audio)
+		err := statusError(resp.StatusCode, audio)
+		if resp.StatusCode == http.StatusBadRequest && strings.Contains(err.Error(), "Invalid speaker") {
+			return SynthResult{}, fmt.Errorf("%w: %v", errInvalidSpeaker, err)
+		}
+		return SynthResult{}, err
 	}
 	if int64(len(audio)) > limit {
 		return SynthResult{}, ErrTooLarge

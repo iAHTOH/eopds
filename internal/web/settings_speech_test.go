@@ -341,18 +341,61 @@ func TestSpeechSettingsVoiceList(t *testing.T) {
 	}
 }
 
-// Сохранённый голос, которого нет в списке Silero, остаётся вариантом
-// в списке: сохранение настроек его не теряет.
-func TestSpeechVoiceOptionsKeepsUnknown(t *testing.T) {
-	opts := speechVoiceOptions([]silero.Voice{{ID: "baya", Language: "ru-RU"}}, "aidar", "по умолчанию")
-	if len(opts) != 3 {
-		t.Fatalf("вариантов %d, ожидалось 3: %+v", len(opts), opts)
+// Голос, которого нет на сервере (остался от прежнего движка), не попадает
+// в список и не выбирается: выбранным становится «Первый голос сервера».
+func TestSpeechVoiceOptionsDropsUnknown(t *testing.T) {
+	opts := speechVoiceOptions([]silero.Voice{{ID: "baya", Language: "ru-RU"}}, "ru_RU-dmitri-medium", "Первый голос сервера")
+	if len(opts) != 2 {
+		t.Fatalf("вариантов %d, ожидалось 2: %+v", len(opts), opts)
 	}
-	last := opts[len(opts)-1]
-	if last.ID != "aidar" || !last.Selected {
-		t.Errorf("неизвестный голос должен остаться выбранным: %+v", last)
+	if opts[0].ID != "" || !opts[0].Selected {
+		t.Errorf("выбранным должен быть первый голос сервера: %+v", opts[0])
 	}
-	if opts[0].ID != "" || opts[0].Selected {
-		t.Errorf("первым должен быть голос по умолчанию: %+v", opts[0])
+	if opts[1].ID != "baya" || opts[1].Selected {
+		t.Errorf("голос сервера не должен быть выбран: %+v", opts[1])
+	}
+}
+
+// Устаревший сохранённый голос не ломает синтез в читалке: бэкенд сам берёт
+// голос, который знает сервер.
+func TestReaderTTSStaleVoiceFallsBack(t *testing.T) {
+	srv, st := newTestServer(t)
+	wav := speechWAV(48000, 1)
+	var gotVoice string
+	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/voices":
+			_, _ = w.Write([]byte("aidar\nbaya\n"))
+		case "/process":
+			_ = r.ParseForm()
+			gotVoice = r.PostFormValue("voice")
+			if gotVoice != "aidar" && gotVoice != "baya" {
+				http.Error(w, "Invalid speaker: speaker "+gotVoice+" not supported by this language", http.StatusBadRequest)
+				return
+			}
+			w.Header().Set("Content-Type", "audio/wav")
+			_, _ = w.Write(wav)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer fake.Close()
+	// В БД остался голос от прежнего движка.
+	enableServerVoice(t, srv, fake.URL)
+	if err := st.SetSetting(t.Context(), speechSettingsKey,
+		`{"enabled":true,"url":"`+fake.URL+`","voice":"ru_RU-dmitri-medium"}`, 1); err != nil {
+		t.Fatal(err)
+	}
+	bookID := ttsBook(t, st, false)
+	csrf, session, csrfCookie := adminSession(t, srv)
+
+	w := doWithCookies(t, srv, http.MethodPost, "/reader/tts",
+		url.Values{"book_id": {itoa64(bookID)}, "text": {"Текст"}},
+		map[string]string{csrfHeaderName: csrf}, session, csrfCookie)
+	if w.Code != http.StatusOK {
+		t.Fatalf("синтез с устаревшим голосом: код %d %s", w.Code, w.Body.String())
+	}
+	if gotVoice != "aidar" {
+		t.Errorf("голос запроса %q, ожидался первый голос сервера aidar", gotVoice)
 	}
 }

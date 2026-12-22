@@ -102,6 +102,9 @@ type Server struct {
 	ttsSemOnce     sync.Once
 	ttsSem         chan struct{}
 	ttsMaxParallel int
+
+	// Кеш списка голосов сервера синтеза: адрес -> голоса и время чтения.
+	speechVoices speechVoiceCache
 }
 
 // New создаёт сервер и строит наборы шаблонов.

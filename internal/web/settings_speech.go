@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/iAHTOH/eopds/internal/media/silero"
@@ -73,6 +74,71 @@ func (v SpeechSettings) valid() string {
 	return ""
 }
 
+// speechVoiceCache — короткий кеш списка голосов сервера синтеза: форма
+// настроек, читалка и проверка синтеза не должны каждый раз ходить в /voices.
+type speechVoiceCache struct {
+	mu    sync.Mutex
+	items map[string]speechVoiceItem
+}
+
+type speechVoiceItem struct {
+	voices []silero.Voice
+	at     time.Time
+}
+
+// speechVoiceCacheTTL — сколько держим список голосов сервера синтеза.
+const speechVoiceCacheTTL = 60 * time.Second
+
+// speechVoicesCached возвращает голоса сервера синтеза, беря их из кеша, если
+// список моложе speechVoiceCacheTTL. Недоступный сервер — пустой список.
+func (s *Server) speechVoicesCached(ctx context.Context, target string) []silero.Voice {
+	if target == "" {
+		return nil
+	}
+	s.speechVoices.mu.Lock()
+	item, ok := s.speechVoices.items[target]
+	s.speechVoices.mu.Unlock()
+	if ok && time.Since(item.at) < speechVoiceCacheTTL {
+		return item.voices
+	}
+	// Короткий таймаут: недоступный сервер не должен задерживать страницу.
+	ctx, cancel := context.WithTimeout(ctx, speechVoicesTimeout)
+	defer cancel()
+	voices, err := silero.New(target).Voices(ctx)
+	if err != nil {
+		voices = nil
+	}
+	s.speechVoices.mu.Lock()
+	if s.speechVoices.items == nil {
+		s.speechVoices.items = map[string]speechVoiceItem{}
+	}
+	s.speechVoices.items[target] = speechVoiceItem{voices: voices, at: time.Now()}
+	s.speechVoices.mu.Unlock()
+	return voices
+}
+
+// speechResolveVoice проверяет сохранённый голос по списку сервера. Голос,
+// которого сервер не знает (например, оставшийся от прежнего Piper), даёт
+// пустую строку — «первый голос сервера»: вместо ошибки «Invalid speaker»
+// читатель получает звук. Если список получить не удалось, голос остаётся
+// как есть: причину покажет сам синтез.
+func (s *Server) speechResolveVoice(ctx context.Context, target, voice string) string {
+	voice = strings.TrimSpace(voice)
+	if voice == "" {
+		return ""
+	}
+	voices := s.speechVoicesCached(ctx, target)
+	if len(voices) == 0 {
+		return voice
+	}
+	for _, v := range voices {
+		if v.ID == voice {
+			return voice
+		}
+	}
+	return ""
+}
+
 // speechVoiceOption — вариант списка выбора голоса в форме.
 type speechVoiceOption struct {
 	ID       string
@@ -108,21 +174,25 @@ func voiceLabel(v silero.Voice) string {
 	return v.ID + " (" + strings.Join(parts, ", ") + ")"
 }
 
-// speechVoiceOptions собирает список выбора голоса: первым — «по умолчанию»
-// (пустое значение), затем установленные голоса. Сохранённый голос, которого
-// нет в списке (не скачан или сервер другой), остаётся вариантом, чтобы
-// сохранение настроек его не потеряло.
+// speechVoiceOptions собирает список выбора голоса: первым — «первый голос
+// сервера» (пустое значение), затем голоса сервера. Голос, которого на
+// сервере нет, в список не попадает: выбрать его нельзя, а сохранённый
+// неизвестный голос даёт ошибку синтеза. Если не выбран ни один из списка,
+// выбранным становится первый пункт.
 func speechVoiceOptions(voices []silero.Voice, current, defaultLabel string) []speechVoiceOption {
-	opts := []speechVoiceOption{{ID: "", Label: defaultLabel, Selected: current == ""}}
-	found := false
+	known := current == ""
 	for _, v := range voices {
-		opts = append(opts, speechVoiceOption{ID: v.ID, Label: voiceLabel(v), Selected: v.ID == current})
 		if v.ID == current {
-			found = true
+			known = true
+			break
 		}
 	}
-	if current != "" && !found {
-		opts = append(opts, speechVoiceOption{ID: current, Label: current, Selected: true})
+	if !known {
+		current = ""
+	}
+	opts := []speechVoiceOption{{ID: "", Label: defaultLabel, Selected: current == ""}}
+	for _, v := range voices {
+		opts = append(opts, speechVoiceOption{ID: v.ID, Label: voiceLabel(v), Selected: v.ID == current})
 	}
 	return opts
 }
@@ -140,12 +210,16 @@ func (s *Server) speechData(r *http.Request, data map[string]any, st store.Store
 	// вводил идентификатор руками. Недоступный сервер не должен задерживать
 	// страницу: короткий таймаут, а при неудаче остаётся текстовое поле.
 	if set.URL != "" {
-		ctx, cancel := context.WithTimeout(r.Context(), speechVoicesTimeout)
-		if voices, err := silero.New(set.URL).Voices(ctx); err == nil && len(voices) > 0 {
+		// Список голосов из кеша: страница настроек не должна каждый раз
+		// ждать ответа сервера синтеза.
+		if voices := s.speechVoicesCached(r.Context(), set.URL); len(voices) > 0 {
 			tr := s.i18n.Translator(resolveLang(r))
-			v.Voices = speechVoiceOptions(voices, set.Voice, tr("speech.voice_default_option"))
+			// Сохранённый голос, которого сервер не знает (остался от
+			// прежнего движка), не показываем выбранным: он даёт ошибку
+			// синтеза. Выбранным будет «первый голос сервера».
+			v.Voice = s.speechResolveVoice(r.Context(), set.URL, set.Voice)
+			v.Voices = speechVoiceOptions(voices, v.Voice, tr("speech.voice_default_option"))
 		}
-		cancel()
 	}
 	data["Speech"] = v
 	if f := r.URL.Query().Get("speech_flash"); f != "" {
@@ -187,6 +261,11 @@ func (s *Server) handleSaveSpeech(w http.ResponseWriter, r *http.Request) {
 	if code := set.valid(); code != "" {
 		s.speechErrRedirect(w, r, code)
 		return
+	}
+	// Голос, которого сервер не знает, не сохраняем: вместо ошибки синтеза
+	// в настройках останется «первый голос сервера».
+	if set.Voice != "" {
+		set.Voice = s.speechResolveVoice(r.Context(), set.URL, set.Voice)
 	}
 
 	st := s.getStore()
@@ -438,6 +517,9 @@ func (s *Server) handleSpeechTest(w http.ResponseWriter, r *http.Request) {
 	if voice == "" {
 		voice = saved.Voice
 	}
+	// Голос из формы или сохранённый мог устареть (остался от прежнего
+	// движка): подбираем знакомый серверу, иначе будет ошибка синтеза.
+	voice = s.speechResolveVoice(r.Context(), target, voice)
 
 	client := silero.New(target)
 	res, err := client.Synthesize(r.Context(), silero.SynthRequest{
