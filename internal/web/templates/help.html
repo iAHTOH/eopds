@@ -6,7 +6,7 @@
   <div class="help-hero-body">
     <h1>{{T "help.title"}}</h1>
     <p class="muted">{{.Book.Summary}}</p>
-    <p class="muted small">{{T "help.build"}} {{.Book.Version}} &middot; {{len .Book.Order}} {{T "help.chapters_n"}}</p>
+    <p class="muted small">{{T "help.build"}} {{.Book.Version}} &middot; {{plural (len .Book.Order) "help.chapters"}}</p>
     {{if .First}}
     <p class="help-hero-actions">
       <a class="btn btn-accent" href="/help/{{.First.Slug}}">{{T "help.read_from_start"}}</a>
@@ -26,7 +26,7 @@
       </a>
       <div class="book-card-content">
         <p class="book-main"><a class="book-title" href="/help/{{.Slug}}"><b>{{.Title}}</b></a></p>
-        <p class="muted small">{{if .Sections}}{{len .Sections}} {{T "help.sections_n"}} &middot; {{end}}~{{.Minutes}} {{T "help.minutes"}}</p>
+        <p class="muted small">{{if .Sections}}{{plural (len .Sections) "help.sections"}}{{else}}{{T "help.no_sections"}}{{end}} &middot; ~{{.Minutes}} {{T "help.minutes"}}</p>
         {{if .Summary}}<div class="annotation small">{{.Summary}}</div>{{end}}
       </div>
     </div>

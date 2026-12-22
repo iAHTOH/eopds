@@ -32,6 +32,34 @@ func seq(n int) []int {
 
 func mul2(n int) int { return n * 2 }
 
+// plural возвращает число с формой слова по правилам языка: ключи
+// <base>_one, <base>_few, <base>_many (в английском формы _few нет).
+// Русский: 1 раздел, 2 раздела, 5 разделов.
+func plural(tr func(string) string, lang string) func(int, string) string {
+	return func(n int, base string) string {
+		form := "_many"
+		switch lang {
+		case "ru":
+			switch {
+			case n%10 == 1 && n%100 != 11:
+				form = "_one"
+			case n%10 >= 2 && n%10 <= 4 && (n%100 < 10 || n%100 >= 20):
+				form = "_few"
+			}
+		default:
+			if n == 1 {
+				form = "_one"
+			}
+		}
+		word := tr(base + form)
+		if word == base+form {
+			// Формы нет в переводах — берём общую.
+			word = tr(base + "_many")
+		}
+		return strconv.Itoa(n) + " " + word
+	}
+}
+
 func itoa64(n int64) string { return strconv.FormatInt(n, 10) }
 
 func atoi(s string, def int) int {

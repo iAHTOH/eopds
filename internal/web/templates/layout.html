@@ -7,7 +7,7 @@
   <style>html { background: var(--input-bg, Canvas); }</style>
   <link rel="icon" href="/static/img/favicon.ico?v={{assetVersion}}" sizes="any">
   <link rel="shortcut icon" href="/static/img/favicon.ico?v={{assetVersion}}">
-  <title>{{if .Branding}}{{.Branding.Title}}{{else}}{{T "app.name"}}{{end}}</title>
+  <title>{{if .PageTitle}}{{.PageTitle}} &middot; {{end}}{{if .Branding}}{{.Branding.Title}}{{else}}{{T "app.name"}}{{end}}</title>
   <link rel="stylesheet" href="/static/css/base.css?v={{assetVersion}}">
   <link rel="stylesheet" href="/static/css/theme-{{.Theme}}.css?v={{assetVersion}}">
   <link rel="stylesheet" href="/static/css/library.css?v={{assetVersion}}">

@@ -168,7 +168,7 @@ func New(cfg config.Config, log *slog.Logger) (*Server, error) {
 				"roleName": roleName, "kb": kb, "trim": trimText, "initial": greetingInitial,
 				"div2": div2, "seq": seq, "mul2": mul2, "splitParas": splitParas,
 				"printfMsg": printfMsgAny, "csrfField": templateCSRFField, "csrfToken": templateCSRFToken,
-				"assetVersion": assetVersion,
+				"assetVersion": assetVersion, "plural": plural(bundle.Translator(lang), lang),
 			})
 			if _, err := base.ParseFS(templatesFS, "templates/layout.html", "templates/chrome.html", "templates/lib_parts.html", "templates/library_entities.html", "templates/settings_parts.html", file); err != nil {
 				return nil, err

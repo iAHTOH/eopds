@@ -40,6 +40,7 @@ func (s *Server) handleHelpIndex(w http.ResponseWriter, r *http.Request) {
 	data["Nav"] = "library"
 	data["Book"] = book
 	data["Groups"] = book.Groups
+	data["PageTitle"] = s.i18n.Translator(resolveLangFor(r, currentUser(r)))("help.menu")
 	if len(book.Order) > 0 {
 		data["First"] = book.Order[0]
 	}
@@ -58,11 +59,14 @@ func (s *Server) handleHelpPage(w http.ResponseWriter, r *http.Request) {
 	data := s.libData(r, "catalogs")
 	data["Nav"] = "library"
 	data["Book"] = book
+	tr := s.i18n.Translator(resolveLangFor(r, currentUser(r)))
 	if page, ok := book.Pages[slug]; ok {
 		data["Page"] = page
 		data["SourceURL"] = "https://github.com/iAHTOH/eopds/blob/dev/docs/" + page.File
+		data["PageTitle"] = page.Title
 	} else {
 		data["NotFound"] = true
+		data["PageTitle"] = tr("help.not_found")
 		w.WriteHeader(http.StatusNotFound)
 	}
 	s.render(w, r, "help_page", data)
