@@ -11,30 +11,30 @@ import (
 	"strings"
 	"time"
 
-	"github.com/iAHTOH/eopds/internal/media/piper"
+	"github.com/iAHTOH/eopds/internal/media/silero"
 	"github.com/iAHTOH/eopds/internal/platform/resources"
 	"github.com/iAHTOH/eopds/internal/store"
 )
 
-// Ключ настройки серверного синтеза речи (JSON).
-const speechPiperKey = "speech.piper"
+// Ключ настройки серверного синтеза речи (JSON). Значение прежнее,
+// speech.piper: настройки, сохранённые до перехода на Silero, читаются как есть.
+const speechSettingsKey = "speech.piper"
 
 // Пределы полей настроек озвучки.
 const (
 	speechURLLimit  = 512   // символов в адресе сервера
 	speechVoiceMax  = 128   // символов в имени голоса
-	speechMinScale  = 0.5   // самая быстрая речь (length_scale)
-	speechMaxScale  = 2     // самая медленная речь
 	speechTailLimit = 24000 // символов тела запроса (страховка от мусора)
 	// speechVoicesTimeout — сколько ждём список голосов при открытии формы.
 	speechVoicesTimeout = 2 * time.Second
 )
 
-// SpeechSettings — настройки серверного синтеза речи (Piper).
+// SpeechSettings — настройки серверного синтеза речи (Silero).
 //
 // Enabled — серверный голос предлагается читателям как вариант озвучки;
-// URL — адрес HTTP API Piper; Voice — голос по умолчанию (пусто — голос
-// сервера); LengthScale — темп речи (0 — значение голоса, больше 1 — медленнее).
+// URL — адрес HTTP API Silero; Voice — голос (пусто — первый голос сервера).
+// LengthScale остался от Piper и не используется: Silero темп речи не меняет,
+// скорость чтения задаётся в плеере (playbackRate).
 type SpeechSettings struct {
 	Enabled     bool    `json:"enabled"`
 	URL         string  `json:"url"`
@@ -45,7 +45,7 @@ type SpeechSettings struct {
 // loadSpeechSettings читает настройки озвучки из БД. При отсутствии или
 // повреждении значения возвращает пустые настройки (озвучка выключена).
 func loadSpeechSettings(ctx context.Context, st store.Store) SpeechSettings {
-	raw, err := st.GetSetting(ctx, speechPiperKey)
+	raw, err := st.GetSetting(ctx, speechSettingsKey)
 	if err != nil || raw == "" {
 		return SpeechSettings{}
 	}
@@ -53,22 +53,19 @@ func loadSpeechSettings(ctx context.Context, st store.Store) SpeechSettings {
 	if err := json.Unmarshal([]byte(raw), &v); err != nil {
 		return SpeechSettings{}
 	}
-	v.URL, _ = piper.NormalizeURL(v.URL)
+	v.URL, _ = silero.NormalizeURL(v.URL)
 	v.Voice = strings.TrimSpace(v.Voice)
 	return v
 }
 
 // valid проверяет поля настроек и возвращает код ошибки ("" — всё верно).
 func (v SpeechSettings) valid() string {
-	norm, err := piper.NormalizeURL(v.URL)
+	norm, err := silero.NormalizeURL(v.URL)
 	if err != nil {
 		return "url"
 	}
 	if len(norm) > speechURLLimit || len(v.Voice) > speechVoiceMax {
 		return "too_long"
-	}
-	if v.LengthScale != 0 && (v.LengthScale < speechMinScale || v.LengthScale > speechMaxScale) {
-		return "scale"
 	}
 	if v.Enabled && norm == "" {
 		return "no_url"
@@ -88,19 +85,16 @@ type speechView struct {
 	Enabled      bool
 	URL          string
 	Voice        string
-	LengthScale  string // текстом: пусто — не задано
 	DefaultURL   string // подсказка поля адреса
-	ScaleMin     string
-	ScaleMax     string
 	TestTextHint string
-	// Voices — установленные в Piper голоса. Пусто, если сервер не ответил:
+	// Voices — установленные в Silero голоса. Пусто, если сервер не ответил:
 	// тогда в форме остаётся поле для ручного ввода идентификатора.
 	Voices []speechVoiceOption
 }
 
 // voiceLabel — подпись голоса в списке: идентификатор и, если известны,
 // качество и язык: "ru_RU-irina-medium (medium, ru_RU)".
-func voiceLabel(v piper.Voice) string {
+func voiceLabel(v silero.Voice) string {
 	parts := make([]string, 0, 2)
 	if v.Quality != "" {
 		parts = append(parts, v.Quality)
@@ -118,7 +112,7 @@ func voiceLabel(v piper.Voice) string {
 // (пустое значение), затем установленные голоса. Сохранённый голос, которого
 // нет в списке (не скачан или сервер другой), остаётся вариантом, чтобы
 // сохранение настроек его не потеряло.
-func speechVoiceOptions(voices []piper.Voice, current, defaultLabel string) []speechVoiceOption {
+func speechVoiceOptions(voices []silero.Voice, current, defaultLabel string) []speechVoiceOption {
 	opts := []speechVoiceOption{{ID: "", Label: defaultLabel, Selected: current == ""}}
 	found := false
 	for _, v := range voices {
@@ -140,19 +134,14 @@ func (s *Server) speechData(r *http.Request, data map[string]any, st store.Store
 		Enabled:    set.Enabled,
 		URL:        set.URL,
 		Voice:      set.Voice,
-		DefaultURL: "http://piper:5000",
-		ScaleMin:   strconv.FormatFloat(speechMinScale, 'f', -1, 64),
-		ScaleMax:   strconv.FormatFloat(speechMaxScale, 'f', -1, 64),
+		DefaultURL: "http://silero:9898",
 	}
-	if set.LengthScale > 0 {
-		v.LengthScale = strconv.FormatFloat(set.LengthScale, 'f', -1, 64)
-	}
-	// Голоса берём из Piper, чтобы администратор выбирал из списка, а не
+	// Голоса берём из Silero, чтобы администратор выбирал из списка, а не
 	// вводил идентификатор руками. Недоступный сервер не должен задерживать
 	// страницу: короткий таймаут, а при неудаче остаётся текстовое поле.
 	if set.URL != "" {
 		ctx, cancel := context.WithTimeout(r.Context(), speechVoicesTimeout)
-		if voices, err := piper.New(set.URL).Voices(ctx); err == nil && len(voices) > 0 {
+		if voices, err := silero.New(set.URL).Voices(ctx); err == nil && len(voices) > 0 {
 			tr := s.i18n.Translator(resolveLang(r))
 			v.Voices = speechVoiceOptions(voices, set.Voice, tr("speech.voice_default_option"))
 		}
@@ -189,15 +178,7 @@ func (s *Server) handleSaveSpeech(w http.ResponseWriter, r *http.Request) {
 		URL:     strings.TrimSpace(r.PostFormValue("url")),
 		Voice:   strings.TrimSpace(r.PostFormValue("voice")),
 	}
-	if raw := strings.TrimSpace(r.PostFormValue("length_scale")); raw != "" {
-		scale, err := strconv.ParseFloat(raw, 64)
-		if err != nil || scale < speechMinScale || scale > speechMaxScale {
-			s.speechErrRedirect(w, r, "scale")
-			return
-		}
-		set.LengthScale = scale
-	}
-	norm, err := piper.NormalizeURL(set.URL)
+	norm, err := silero.NormalizeURL(set.URL)
 	if err != nil {
 		s.speechErrRedirect(w, r, "url")
 		return
@@ -223,7 +204,7 @@ func (s *Server) handleSaveSpeech(w http.ResponseWriter, r *http.Request) {
 	if u := currentUser(r); u != nil {
 		uid = u.ID
 	}
-	if err := st.SetSetting(r.Context(), speechPiperKey, string(enc), uid); err != nil {
+	if err := st.SetSetting(r.Context(), speechSettingsKey, string(enc), uid); err != nil {
 		s.log.Error("speech: save settings", "err", err)
 		http.Error(w, "save failed", http.StatusInternalServerError)
 		return
@@ -232,10 +213,10 @@ func (s *Server) handleSaveSpeech(w http.ResponseWriter, r *http.Request) {
 	s.speechErrRedirect(w, r, "")
 }
 
-// speechPiperURL выбирает адрес Piper для проверок: значение из формы (если
+// speechServerURL выбирает адрес Silero для проверок: значение из формы (если
 // передано и корректно), иначе сохранённое. Второе значение — код ошибки
 // адреса.
-func (s *Server) speechPiperURL(r *http.Request, saved SpeechSettings) (string, string) {
+func (s *Server) speechServerURL(r *http.Request, saved SpeechSettings) (string, string) {
 	raw := strings.TrimSpace(r.PostFormValue("url"))
 	if raw == "" {
 		raw = saved.URL
@@ -243,7 +224,7 @@ func (s *Server) speechPiperURL(r *http.Request, saved SpeechSettings) (string, 
 	if raw == "" {
 		return "", "no_url"
 	}
-	norm, err := piper.NormalizeURL(raw)
+	norm, err := silero.NormalizeURL(raw)
 	if err != nil {
 		return "", "url"
 	}
@@ -255,19 +236,19 @@ func (s *Server) speechTestText(r *http.Request) string {
 	return s.i18n.Translator(resolveLang(r))("speech.test_text")
 }
 
-// speechErrorText переводит ошибку клиента Piper в текст на языке запроса.
+// speechErrorText переводит ошибку клиента Silero в текст на языке запроса.
 func (s *Server) speechErrorText(r *http.Request, err error) string {
 	tr := s.i18n.Translator(resolveLang(r))
 	switch {
-	case errors.Is(err, piper.ErrBadURL):
+	case errors.Is(err, silero.ErrBadURL):
 		return tr("speech.err_bad_url")
-	case errors.Is(err, piper.ErrEmptyText):
+	case errors.Is(err, silero.ErrEmptyText):
 		return tr("speech.err_empty_text")
-	case errors.Is(err, piper.ErrTooLong):
+	case errors.Is(err, silero.ErrTooLong):
 		return tr("speech.err_too_long")
-	case errors.Is(err, piper.ErrTooLarge):
+	case errors.Is(err, silero.ErrTooLarge):
 		return tr("speech.err_too_large")
-	case errors.Is(err, piper.ErrBadAudio):
+	case errors.Is(err, silero.ErrBadAudio):
 		return tr("speech.err_bad_audio")
 	case errors.Is(err, context.DeadlineExceeded):
 		return tr("speech.err_timeout")
@@ -302,10 +283,10 @@ type speechRow struct {
 
 // speechCheckView — ответ «Проверить ресурсы».
 type speechCheckView struct {
-	OK     bool          `json:"ok"`
-	Rows   []speechRow   `json:"rows"`
-	Voices []piper.Voice `json:"voices,omitempty"`
-	Error  string        `json:"error,omitempty"`
+	OK     bool           `json:"ok"`
+	Rows   []speechRow    `json:"rows"`
+	Voices []silero.Voice `json:"voices,omitempty"`
+	Error  string         `json:"error,omitempty"`
 }
 
 // speechTestView — ответ «Проверить синтез».
@@ -366,9 +347,9 @@ func (s *Server) speechResourceRows(r *http.Request, snap resources.Snapshot) []
 	return rows
 }
 
-// speechPiperRows описывает доступность Piper, голос по умолчанию и
+// speechServerRows описывает доступность Silero, голос по умолчанию и
 // установленные голоса — вторая часть отчёта «Проверить ресурсы».
-func (s *Server) speechPiperRows(r *http.Request, target string, check piperCheckView) []speechRow {
+func (s *Server) speechServerRows(r *http.Request, target string, check sileroCheckView) []speechRow {
 	tr := s.i18n.Translator(resolveLang(r))
 	rows := []speechRow{{Label: tr("speech.row_url"), Value: target}}
 	if !check.Reachable {
@@ -395,7 +376,7 @@ func (s *Server) speechPiperRows(r *http.Request, target string, check piperChec
 	return rows
 }
 
-// handleSpeechCheck проверяет ресурсы контейнера и доступность Piper
+// handleSpeechCheck проверяет ресурсы контейнера и доступность Silero
 // (POST /settings/speech/check). Адрес берётся из формы, чтобы можно было
 // проверить и до сохранения настроек.
 func (s *Server) handleSpeechCheck(w http.ResponseWriter, r *http.Request) {
@@ -405,16 +386,16 @@ func (s *Server) handleSpeechCheck(w http.ResponseWriter, r *http.Request) {
 	if st != nil {
 		saved = loadSpeechSettings(r.Context(), st)
 	}
-	target, code := s.speechPiperURL(r, saved)
+	target, code := s.speechServerURL(r, saved)
 
 	snap := resources.Collect(s.cfg.ConfigDir)
 	rows := s.speechResourceRows(r, snap)
 
-	check := piperCheckView{URL: target}
+	check := sileroCheckView{URL: target}
 	if code != "" {
 		check.Error = s.i18n.Translator(resolveLang(r))("speech.err_bad_url")
 	} else {
-		client := piper.New(target)
+		client := silero.New(target)
 		// Недоступный сервер — не 500, а честный ответ «не отвечает»
 		// с текстом причины.
 		if err := client.Health(r.Context()); err != nil {
@@ -429,7 +410,7 @@ func (s *Server) handleSpeechCheck(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	rows = append(rows, s.speechPiperRows(r, target, check)...)
+	rows = append(rows, s.speechServerRows(r, target, check)...)
 	writeJSON(w, http.StatusOK, speechCheckView{
 		OK:     true,
 		Rows:   rows,
@@ -447,7 +428,7 @@ func (s *Server) handleSpeechTest(w http.ResponseWriter, r *http.Request) {
 	if st != nil {
 		saved = loadSpeechSettings(r.Context(), st)
 	}
-	target, code := s.speechPiperURL(r, saved)
+	target, code := s.speechServerURL(r, saved)
 	if code != "" {
 		writeJSON(w, http.StatusOK, speechTestView{Error: tr("speech.err_bad_url")})
 		return
@@ -457,21 +438,11 @@ func (s *Server) handleSpeechTest(w http.ResponseWriter, r *http.Request) {
 	if voice == "" {
 		voice = saved.Voice
 	}
-	scale := saved.LengthScale
-	if raw := strings.TrimSpace(r.PostFormValue("length_scale")); raw != "" {
-		v, err := strconv.ParseFloat(raw, 64)
-		if err != nil || v < speechMinScale || v > speechMaxScale {
-			writeJSON(w, http.StatusOK, speechTestView{Error: tr("speech.err_scale")})
-			return
-		}
-		scale = v
-	}
 
-	client := piper.New(target)
-	res, err := client.Synthesize(r.Context(), piper.SynthRequest{
-		Text:        s.speechTestText(r),
-		Voice:       voice,
-		LengthScale: scale,
+	client := silero.New(target)
+	res, err := client.Synthesize(r.Context(), silero.SynthRequest{
+		Text:  s.speechTestText(r),
+		Voice: voice,
 	})
 	if err != nil {
 		s.log.Warn("озвучка: проверка синтеза", "url", target, "err", err)
@@ -505,11 +476,11 @@ func (s *Server) handleSpeechTest(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// piperCheckView — результат проверки доступности Piper (внутренний).
-type piperCheckView struct {
+// sileroCheckView — результат проверки доступности Silero (внутренний).
+type sileroCheckView struct {
 	URL       string
 	Reachable bool
 	Error     string
-	Info      *piper.Info
-	Voices    []piper.Voice
+	Info      *silero.Info
+	Voices    []silero.Voice
 }

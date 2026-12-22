@@ -4,7 +4,7 @@
 // устройстве. Очередь строится по абзацам: длинные абзацы режутся на
 // предложения, каждое предложение — отдельная utterance, поэтому текущий
 // абзац можно подсветить и подкрутить за ним читалку.
-// Второй движок — серверный синтез (Piper): порядок чтения по абзацам тот
+// Второй движок — серверный синтез (Silero): порядок чтения по абзацам тот
 // же, но звук приходит с бэкенда (POST /reader/tts). Следующий фрагмент
 // синтезируется заранее, пока звучит текущий; при отказе сервера плеер
 // возвращается к голосу браузера с того же места.
@@ -69,7 +69,7 @@ function init() {
   let state = 'idle'; // idle | speaking | paused
   let programmaticUntil = 0;
 
-  // Движок: 'browser' (Web Speech API) или 'server' (Piper через бэкенд).
+  // Движок: 'browser' (Web Speech API) или 'server' (Silero через бэкенд).
   let engine = 'browser';
   let serverVoices = null;   // ответ /reader/tts/voices
   let serverChecked = null;  // обещание проверки серверного голоса
@@ -377,7 +377,7 @@ function init() {
       audioUrl = url;
       if (!audio) audio = new Audio();
       audio.src = url;
-      audio.playbackRate = 1; // темп уже учтён при синтезе (rate → length_scale)
+      audio.playbackRate = rate; // темп задаёт плеер: Silero скорость синтеза не меняет
       audio.onended = () => {
         if (token !== speakToken || state !== 'speaking') return;
         advance();
@@ -620,6 +620,11 @@ function init() {
   rateSelect.addEventListener('change', () => {
     rate = clampRate(Number(rateSelect.value) || 1);
     saveSetting(rateKey, rate);
+    // Серверный голос уже звучит: темп меняется на лету, перезапуск не нужен.
+    if (audio && state === 'speaking') {
+      audio.playbackRate = rate;
+      return;
+    }
     restartChunk();
   });
 

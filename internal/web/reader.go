@@ -80,7 +80,7 @@ func (s *Server) handleBookRead(w http.ResponseWriter, r *http.Request) {
 	data["StartPercent"] = parsePercent(pos)
 	data["StartPosition"] = pos
 	// Серверный голос доступен плееру, только если администратор его включил
-	// и задал адрес Piper (см. «Настройки → Озвучка»).
+	// и задал адрес сервера синтеза (см. «Настройки → Озвучка»).
 	data["ServerVoice"] = serverVoiceEnabled(r, st)
 
 	s.render(w, r, "reader", data)

@@ -98,7 +98,7 @@ type Server struct {
 	otaMu sync.Mutex
 
 	// Серверный синтез речи в читалке: семафор одновременных запросов
-	// к Piper и его предел (0 — по умолчанию, см. reader_tts.go).
+	// к серверу синтеза и его предел (0 — по умолчанию, см. reader_tts.go).
 	ttsSemOnce     sync.Once
 	ttsSem         chan struct{}
 	ttsMaxParallel int

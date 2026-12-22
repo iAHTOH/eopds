@@ -48,21 +48,21 @@ docker run -d --name eopds -p 8080:8080 \
 передайте переменную с помощью `--env EOPDS_TELEGRAM_BOT_TOKEN`.
 [Настройка и проверка бота](../go/telegram.md)
 
-## Серверный синтез речи (Piper)
+## Серверный синтез речи (Silero)
 
 Озвучка книг серверным голосом необязательна и вынесена в отдельный сервис
-`piper` под профилем `speech`: сам EOPDS остаётся лёгким. Сервис не
+`silero` под профилем `speech`: сам EOPDS остаётся лёгким. Сервис не
 запускается обычным `docker compose up -d`, его включают отдельно:
 
 ```bash
-docker compose --profile speech up -d --build piper
+docker compose --profile speech up -d silero
 ```
 
-Голоса хранятся в томе `piper_voices` и скачиваются при первом запуске
-(нужен доступ к huggingface.co). Адрес для настроек — `http://piper:5000`,
+Модель хранится в томе `silero_models` и скачивается при первом запуске
+(нужен доступ к models.silero.ai). Адрес для настроек — `http://silero:9898`,
 если контейнеры в одной сети Compose. Проверка ресурсов и синтеза —
 в меню «Настройки → Озвучка».
-[Серверный голос Piper](../go/speech.md#серверный-голос-piper)
+[Серверный голос Silero](../go/speech.md#серверный-голос-silero)
 
 ## Доступ и обновление
 

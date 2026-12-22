@@ -1,11 +1,18 @@
-// Package piper — клиент HTTP API сервера синтеза речи Piper (piper1-gpl).
+// Package silero — клиент HTTP API сервера синтеза речи Silero
+// (navatusein/silero-tts-service, модель Silero TTS v5).
 //
-// Сервер синтеза живёт отдельно (контейнер piper в Compose или свой), EOPDS
-// обращается к нему по HTTP: /health, /voices, /info, /synthesize. Клиент
-// ничего не знает о внутренностях сервера, ограничивает время ожидания и
-// размер ответа, а из WAV достаёт длительность — она нужна для замера
-// «время синтеза / длительность речи».
-package piper
+// Сервер синтеза живёт отдельно (контейнер silero в Compose или свой), EOPDS
+// обращается к нему по HTTP:
+//
+//	GET  /          — состояние сервиса ({"status":"work"})
+//	GET  /voices    — список голосов, по одному идентификатору в строке
+//	GET  /settings  — настройки сервиса (язык, частота дискретизации)
+//	POST /process   — синтез: form-urlencoded text и voice, ответ audio/wav
+//
+// Клиент ничего не знает о внутренностях сервера, ограничивает время
+// ожидания и размер ответа, а из WAV достаёт длительность — она нужна для
+// замера «время синтеза / длительность речи».
+package silero
 
 import (
 	"bytes"
@@ -17,42 +24,43 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"sort"
 	"strings"
 	"time"
 )
 
 // Ограничения по умолчанию: короткий запрос не должен вешать сервер.
 const (
-	defaultTimeout    = 30 * time.Second
-	defaultMaxAudio   = 16 << 20 // 16 МиБ — с запасом на минуту речи
-	defaultMaxText    = 4000     // символов в одном запросе синтеза
-	defaultMaxJSON    = 1 << 20  // 1 МиБ на ответы /voices и /info
-	healthTimeout     = 5 * time.Second
-	errorBodyReadMax  = 512
-	healthExpectValue = "healthy"
+	defaultTimeout   = 60 * time.Second
+	defaultMaxAudio  = 32 << 20 // 32 МиБ — с запасом на минуту речи 48 кГц
+	defaultMaxText   = 4000     // символов в одном запросе синтеза
+	defaultMaxJSON   = 1 << 20  // 1 МиБ на ответы /voices и /settings
+	healthTimeout    = 5 * time.Second
+	errorBodyReadMax = 512
 )
 
 // ErrBadURL — адрес сервера не задан или не http/https.
-var ErrBadURL = errors.New("piper: недопустимый адрес сервера")
+var ErrBadURL = errors.New("silero: недопустимый адрес сервера")
 
 // ErrTooLarge — ответ сервера больше допустимого.
-var ErrTooLarge = errors.New("piper: ответ сервера слишком большой")
+var ErrTooLarge = errors.New("silero: ответ сервера слишком большой")
 
 // ErrBadAudio — ответ не похож на WAV-файл.
-var ErrBadAudio = errors.New("piper: ответ не является WAV-файлом")
+var ErrBadAudio = errors.New("silero: ответ не является WAV-файлом")
 
 // ErrEmptyText — пустой текст для синтеза.
-var ErrEmptyText = errors.New("piper: пустой текст")
+var ErrEmptyText = errors.New("silero: пустой текст")
 
 // ErrTooLong — текст длиннее допустимого.
-var ErrTooLong = errors.New("piper: слишком длинный текст")
+var ErrTooLong = errors.New("silero: слишком длинный текст")
 
-// Client — клиент сервера Piper.
+// ErrNoVoice — на сервере нет ни одного голоса, а голос не задан.
+var ErrNoVoice = errors.New("silero: на сервере нет голосов")
+
+// Client — клиент сервера Silero.
 type Client struct {
-	// BaseURL — адрес сервера, например http://piper:5000 (без косой в конце).
+	// BaseURL — адрес сервера, например http://10.16.88.3:5000.
 	BaseURL string
-	// HTTP — клиент для синтеза (таймаут по умолчанию 30 с).
+	// HTTP — клиент для синтеза (таймаут по умолчанию 60 с).
 	HTTP *http.Client
 	// MaxAudio — предельный размер WAV-ответа.
 	MaxAudio int64
@@ -93,7 +101,7 @@ func NormalizeURL(raw string) (string, error) {
 	return u.String(), nil
 }
 
-// Health проверяет доступность сервера (GET /health).
+// Health проверяет доступность сервера (GET /).
 func (c *Client) Health(ctx context.Context) error {
 	base, err := c.base()
 	if err != nil {
@@ -101,70 +109,102 @@ func (c *Client) Health(ctx context.Context) error {
 	}
 	hctx, cancel := context.WithTimeout(ctx, healthTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(hctx, http.MethodGet, base+"/health", nil)
+	body, err := c.get(hctx, base+"/")
 	if err != nil {
 		return err
-	}
-	resp, err := c.client().Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, defaultMaxJSON))
-	if err != nil {
-		return err
-	}
-	if resp.StatusCode != http.StatusOK {
-		return statusError(resp.StatusCode, body)
 	}
 	var out struct {
 		Status string `json:"status"`
 	}
-	if err := json.Unmarshal(body, &out); err == nil && out.Status != "" && out.Status != healthExpectValue {
-		return fmt.Errorf("piper: сервер сообщает состояние %q", out.Status)
+	if err := json.Unmarshal(body, &out); err == nil && out.Status != "" && out.Status != "work" {
+		return fmt.Errorf("silero: сервер сообщает состояние %q", out.Status)
 	}
 	return nil
 }
 
-// Voice — голос, установленный на сервере Piper.
+// Voice — голос, доступный на сервере Silero.
 type Voice struct {
 	ID          string `json:"id"`
-	Language    string `json:"language"`    // код языка, если известен (ru-RU, ru)
-	Quality     string `json:"quality"`     // low, medium, high (если указано)
+	Language    string `json:"language"`    // код языка (ru-RU), если известен
+	Quality     string `json:"quality"`     // не используется Silero, оставлено для единого вида
 	SampleRate  int    `json:"sample_rate"` // Гц
 	NumSpeakers int    `json:"num_speakers"`
 }
 
-// Voices возвращает установленные голоса (GET /voices), отсортированные по id.
+// Voices возвращает доступные голоса: список идентификаторов из GET /voices
+// плюс язык и частоту дискретизации из GET /settings.
 func (c *Client) Voices(ctx context.Context) ([]Voice, error) {
 	base, err := c.base()
 	if err != nil {
 		return nil, err
 	}
-	body, err := c.getJSON(ctx, base+"/voices")
+	body, err := c.get(ctx, base+"/voices")
 	if err != nil {
 		return nil, err
 	}
-	// Ответ: {"<id>": {конфиг голоса}}. Поля конфига читаем мягко: сервер
-	// разных версий кладёт language/audio в разных местах.
-	var raw map[string]map[string]any
-	if err := json.Unmarshal(body, &raw); err != nil {
-		return nil, fmt.Errorf("piper: /voices: %w", err)
+	// Ответ — простой список: по идентификатору в строке. На всякий случай
+	// принимаем и JSON-массив строк (другая версия сервиса).
+	ids := []string{}
+	trimmed := bytes.TrimSpace(body)
+	if len(trimmed) > 0 && trimmed[0] == '[' {
+		var list []string
+		if err := json.Unmarshal(trimmed, &list); err != nil {
+			return nil, fmt.Errorf("silero: /voices: %w", err)
+		}
+		ids = list
+	} else {
+		for _, line := range strings.Split(string(body), "\n") {
+			if id := strings.TrimSpace(line); id != "" {
+				ids = append(ids, id)
+			}
+		}
 	}
-	voices := make([]Voice, 0, len(raw))
-	for id, cfg := range raw {
-		v := Voice{ID: id}
-		v.SampleRate = intField(cfg, "audio", "sample_rate")
-		v.Quality = stringField(cfg, "audio", "quality")
-		v.NumSpeakers = intField(cfg, "num_speakers")
-		v.Language = languageOf(cfg)
-		voices = append(voices, v)
+	if len(ids) == 0 {
+		return nil, nil
 	}
-	sort.Slice(voices, func(i, j int) bool { return voices[i].ID < voices[j].ID })
+
+	// Язык и частоту берём из настроек сервиса; недоступность /settings не
+	// должна скрывать голоса — тогда просто не заполняем эти поля.
+	lang, rate := "", 0
+	if raw, err := c.get(ctx, base+"/settings"); err == nil {
+		var set struct {
+			Language   string `json:"language"`
+			SampleRate int    `json:"sample_rate"`
+		}
+		if json.Unmarshal(raw, &set) == nil {
+			lang = languageTag(set.Language)
+			rate = set.SampleRate
+		}
+	}
+
+	voices := make([]Voice, 0, len(ids))
+	for _, id := range ids {
+		voices = append(voices, Voice{
+			ID:          id,
+			Language:    lang,
+			SampleRate:  rate,
+			NumSpeakers: 1,
+		})
+	}
 	return voices, nil
 }
 
-// Info — сведения о текущем (загруженном по умолчанию) голосе сервера.
+// languageTag превращает код языка сервиса (ru, uk) в тег вида ru-RU.
+func languageTag(code string) string {
+	code = strings.TrimSpace(code)
+	switch strings.ToLower(code) {
+	case "":
+		return ""
+	case "ru":
+		return "ru-RU"
+	case "uk":
+		return "uk-UA"
+	}
+	return code
+}
+
+// Info — сведения о голосе по умолчанию (у сервиса Silero его нет, поэтому
+// это первый голос списка) и языке сервиса.
 type Info struct {
 	Name        string  `json:"name"`
 	Language    string  `json:"language"`
@@ -173,42 +213,28 @@ type Info struct {
 	SampleRate  int     `json:"sample_rate"`
 }
 
-// Info запрашивает /info: имя голоса по умолчанию и его настройки.
+// Info запрашивает список голосов и настройки сервиса.
 func (c *Client) Info(ctx context.Context) (Info, error) {
-	base, err := c.base()
+	voices, err := c.Voices(ctx)
 	if err != nil {
 		return Info{}, err
 	}
-	body, err := c.getJSON(ctx, base+"/info")
-	if err != nil {
-		return Info{}, err
+	if len(voices) == 0 {
+		return Info{}, nil
 	}
-	var raw struct {
-		Voice struct {
-			Name        string `json:"name"`
-			Language    string `json:"language"`
-			NumSpeakers int    `json:"num_speakers"`
-			Defaults    struct {
-				LengthScale float64 `json:"length_scale"`
-			} `json:"defaults"`
-		} `json:"voice"`
-	}
-	if err := json.Unmarshal(body, &raw); err != nil {
-		return Info{}, fmt.Errorf("piper: /info: %w", err)
-	}
+	first := voices[0]
 	return Info{
-		Name:        raw.Voice.Name,
-		Language:    raw.Voice.Language,
-		NumSpeakers: raw.Voice.NumSpeakers,
-		LengthScale: raw.Voice.Defaults.LengthScale,
+		Name:        first.ID,
+		Language:    first.Language,
+		NumSpeakers: first.NumSpeakers,
+		SampleRate:  first.SampleRate,
 	}, nil
 }
 
 // SynthRequest — запрос на синтез.
 type SynthRequest struct {
-	Text        string
-	Voice       string  // пусто — голос сервера по умолчанию
-	LengthScale float64 // 0 — значение голоса; больше 1 — медленнее
+	Text  string
+	Voice string // пусто — первый голос сервера
 }
 
 // SynthResult — готовый WAV и замеры.
@@ -230,7 +256,7 @@ func (r SynthResult) Ratio() float64 {
 	return float64(r.Elapsed) / float64(r.Duration)
 }
 
-// Synthesize просит сервер озвучить текст и возвращает WAV (POST /synthesize).
+// Synthesize просит сервер озвучить текст и возвращает WAV (POST /process).
 func (c *Client) Synthesize(ctx context.Context, in SynthRequest) (SynthResult, error) {
 	base, err := c.base()
 	if err != nil {
@@ -247,22 +273,26 @@ func (c *Client) Synthesize(ctx context.Context, in SynthRequest) (SynthResult, 
 	if len([]rune(text)) > maxText {
 		return SynthResult{}, ErrTooLong
 	}
-	payload := map[string]any{"text": text}
-	if v := strings.TrimSpace(in.Voice); v != "" {
-		payload["voice"] = v
+	// Сервис Silero требует голос в каждом запросе: без него ответ 400.
+	// Пустое значение означает «первый голос сервера».
+	voice := strings.TrimSpace(in.Voice)
+	if voice == "" {
+		voices, err := c.Voices(ctx)
+		if err != nil {
+			return SynthResult{}, err
+		}
+		if len(voices) == 0 {
+			return SynthResult{}, ErrNoVoice
+		}
+		voice = voices[0].ID
 	}
-	if in.LengthScale > 0 {
-		payload["length_scale"] = in.LengthScale
-	}
-	body, err := json.Marshal(payload)
+
+	form := url.Values{"voice": {voice}, "text": {text}}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/process", strings.NewReader(form.Encode()))
 	if err != nil {
 		return SynthResult{}, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/synthesize", bytes.NewReader(body))
-	if err != nil {
-		return SynthResult{}, err
-	}
-	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "audio/wav")
 
 	start := time.Now()
@@ -380,7 +410,8 @@ func (c *Client) client() *http.Client {
 	return &http.Client{Timeout: defaultTimeout}
 }
 
-func (c *Client) getJSON(ctx context.Context, target string) ([]byte, error) {
+// get читает ответ GET-запроса целиком с ограничением размера.
+func (c *Client) get(ctx context.Context, target string) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
 		return nil, err
@@ -403,70 +434,15 @@ func (c *Client) getJSON(ctx context.Context, target string) ([]byte, error) {
 	return body, nil
 }
 
-// statusError — ошибка с кодом ответа и коротким куском тела (в HTML-страницу
-// Piper не отдаёт, поэтому тело безопасно показать в журнале и подсказке).
+// statusError — ошибка с кодом ответа и коротким куском тела: сервис Silero
+// отвечает текстом ошибки, его безопасно показать в журнале и подсказке.
 func statusError(code int, body []byte) error {
 	snippet := strings.TrimSpace(string(body))
 	if len(snippet) > errorBodyReadMax {
 		snippet = snippet[:errorBodyReadMax]
 	}
 	if snippet == "" {
-		return fmt.Errorf("piper: HTTP %d", code)
+		return fmt.Errorf("silero: HTTP %d", code)
 	}
-	return fmt.Errorf("piper: HTTP %d: %s", code, snippet)
-}
-
-// intField достаёт целое по цепочке ключей из конфига голоса
-// (например, "audio", "sample_rate"). Нет ключа или не число — ноль.
-func intField(cfg map[string]any, path ...string) int {
-	var cur any = cfg
-	for _, key := range path {
-		m, ok := cur.(map[string]any)
-		if !ok {
-			return 0
-		}
-		cur, ok = m[key]
-		if !ok {
-			return 0
-		}
-	}
-	switch v := cur.(type) {
-	case float64:
-		return int(v)
-	case int:
-		return v
-	}
-	return 0
-}
-
-// stringField читает строку по пути в конфиге голоса (пусто — нет значения).
-func stringField(cfg map[string]any, path ...string) string {
-	var cur any = cfg
-	for _, key := range path {
-		m, ok := cur.(map[string]any)
-		if !ok {
-			return ""
-		}
-		cur, ok = m[key]
-		if !ok {
-			return ""
-		}
-	}
-	text, _ := cur.(string)
-	return strings.TrimSpace(text)
-}
-
-// languageOf пытается достать код языка голоса из его конфига: piper кладёт
-// {"language": {"code": "ru_RU"}} (piper-voices), но в старых конфигах языка
-// нет вовсе — тогда пусто, и язык считаем неизвестным.
-func languageOf(cfg map[string]any) string {
-	lang, ok := cfg["language"].(map[string]any)
-	if !ok {
-		return ""
-	}
-	code, _ := lang["code"].(string)
-	if code == "" {
-		code, _ = lang["name"].(string)
-	}
-	return code
+	return fmt.Errorf("silero: HTTP %d: %s", code, snippet)
 }

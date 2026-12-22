@@ -2,7 +2,7 @@ package web
 
 // Серверный синтез речи для читалки (этап 2, пункт 2.2 плана).
 //
-// Браузер не обращается к Piper напрямую: аудио фрагмента выдаёт Go-бэкенд.
+// Браузер не обращается к Silero напрямую: аудио фрагмента выдаёт Go-бэкенд.
 // Так адрес движка задаёт только администратор, каждый запрос проверяется
 // по правам на книгу, а длина фрагмента, время синтеза, размер ответа и
 // число одновременных запросов ограничены на сервере.
@@ -13,7 +13,6 @@ package web
 import (
 	"context"
 	"errors"
-	"math"
 	"net"
 	"net/http"
 	"net/url"
@@ -21,7 +20,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/iAHTOH/eopds/internal/media/piper"
+	"github.com/iAHTOH/eopds/internal/media/silero"
 	"github.com/iAHTOH/eopds/internal/store"
 )
 
@@ -29,10 +28,10 @@ const (
 	// ttsMaxTextRunes — предел длины фрагмента: плеер режет текст на куски
 	// по 240 символов, запас нужен для длинных слов и знаков препинания.
 	ttsMaxTextRunes = 600
-	// ttsTimeout — предел ожидания ответа Piper на один фрагмент.
+	// ttsTimeout — предел ожидания ответа Silero на один фрагмент.
 	ttsTimeout = 20 * time.Second
 	// ttsMaxParallel — сколько фрагментов можно синтезировать одновременно.
-	// Piper считает на CPU: два потока не мешают друг другу, третий уже
+	// Silero считает на CPU: два потока не мешают друг другу, третий уже
 	// заметно тормозит воспроизведение.
 	ttsMaxParallel = 2
 )
@@ -74,15 +73,15 @@ func (s *Server) ttsFail(w http.ResponseWriter, r *http.Request, status int, cod
 }
 
 // serverVoiceEnabled сообщает, включён ли серверный голос и задан ли адрес
-// Piper. Нужно шаблону читалки, чтобы показать выбор движка в меню.
+// Silero. Нужно шаблону читалки, чтобы показать выбор движка в меню.
 func serverVoiceEnabled(r *http.Request, st store.Store) bool {
 	set := loadSpeechSettings(r.Context(), st)
 	return set.Enabled && set.URL != ""
 }
 
-// ttsClient создаёт клиент Piper по сохранённым настройкам.
+// ttsClient создаёт клиент Silero по сохранённым настройкам.
 // Второе значение — код ошибки для ответа (пусто, если сервер готов).
-func (s *Server) ttsClient(r *http.Request) (*piper.Client, SpeechSettings, string, string) {
+func (s *Server) ttsClient(r *http.Request) (*silero.Client, SpeechSettings, string, string) {
 	st := s.getStore()
 	if st == nil {
 		return nil, SpeechSettings{}, "disabled", ""
@@ -91,7 +90,7 @@ func (s *Server) ttsClient(r *http.Request) (*piper.Client, SpeechSettings, stri
 	if !set.Enabled || set.URL == "" {
 		return nil, set, "disabled", ""
 	}
-	return piper.New(set.URL), set, "", set.URL
+	return silero.New(set.URL), set, "", set.URL
 }
 
 // handleReaderTTS синтезирует фрагмент книги (POST /reader/tts).
@@ -130,18 +129,8 @@ func (s *Server) handleReaderTTS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Темп речи из меню читалки: 1 — как задано администратором, 2 — вдвое
-	// быстрее. В Piper темп обратен length_scale, поэтому делим на темп.
-	lengthScale := set.LengthScale
-	if raw := strings.TrimSpace(r.PostFormValue("rate")); raw != "" {
-		if rate, err := strconv.ParseFloat(raw, 64); err == nil {
-			rate = math.Min(2, math.Max(0.5, rate))
-			if lengthScale == 0 {
-				lengthScale = 1
-			}
-			lengthScale /= rate
-		}
-	}
+	// Темп речи из меню читалки сервер не применяет: Silero не меняет
+	// скорость синтеза, плеер задаёт её сам (playbackRate).
 
 	// Один запрос — один слот; при переполнении сразу отказываем, чтобы
 	// плеер успел переключиться на голос браузера, а не ждал в очереди.
@@ -155,14 +144,13 @@ func (s *Server) handleReaderTTS(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Контекст запроса отменяется при уходе клиента (остановка озвучки,
-	// смена позиции) — синтез в Piper прерывается вместе с ним.
+	// смена позиции) — синтез в Silero прерывается вместе с ним.
 	ctx, cancel := context.WithTimeout(r.Context(), ttsTimeout)
 	defer cancel()
 
-	res, err := client.Synthesize(ctx, piper.SynthRequest{
-		Text:        text,
-		Voice:       set.Voice,
-		LengthScale: lengthScale,
+	res, err := client.Synthesize(ctx, silero.SynthRequest{
+		Text:  text,
+		Voice: set.Voice,
 	})
 	if err != nil {
 		s.ttsFailByError(w, r, ctx, err)
@@ -182,7 +170,7 @@ func (s *Server) handleReaderTTS(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(res.Audio)
 }
 
-// ttsFailByError переводит ошибку клиента Piper в код и HTTP-статус.
+// ttsFailByError переводит ошибку клиента Silero в код и HTTP-статус.
 // Текст ошибки движка в браузер не уходит: он пишется в журнал.
 func (s *Server) ttsFailByError(w http.ResponseWriter, r *http.Request, ctx context.Context, err error) {
 	s.log.Warn("озвучка: синтез не удался", "path", r.URL.Path, "err", err)
@@ -191,11 +179,11 @@ func (s *Server) ttsFailByError(w http.ResponseWriter, r *http.Request, ctx cont
 	var netErr net.Error
 	var urlErr *url.Error
 	switch {
-	case errors.Is(err, piper.ErrEmptyText), errors.Is(err, piper.ErrTooLong):
+	case errors.Is(err, silero.ErrEmptyText), errors.Is(err, silero.ErrTooLong):
 		code, status = "bad_text", http.StatusBadRequest
-	case errors.Is(err, piper.ErrTooLarge), errors.Is(err, piper.ErrBadAudio):
+	case errors.Is(err, silero.ErrTooLarge), errors.Is(err, silero.ErrBadAudio):
 		code = "audio"
-	case errors.Is(err, piper.ErrBadURL):
+	case errors.Is(err, silero.ErrBadURL):
 		code = "unreachable"
 	case errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded):
 		code, status = "timeout", http.StatusGatewayTimeout
@@ -207,13 +195,13 @@ func (s *Server) ttsFailByError(w http.ResponseWriter, r *http.Request, ctx cont
 
 // ttsVoicesView — ответ /reader/tts/voices.
 type ttsVoicesView struct {
-	Enabled     bool          `json:"enabled"`
-	Voice       string        `json:"voice,omitempty"`
-	LengthScale float64       `json:"length_scale,omitempty"`
-	Default     string        `json:"default,omitempty"`
-	Voices      []piper.Voice `json:"voices,omitempty"`
-	Error       string        `json:"error,omitempty"`
-	Message     string        `json:"message,omitempty"`
+	Enabled     bool           `json:"enabled"`
+	Voice       string         `json:"voice,omitempty"`
+	LengthScale float64        `json:"length_scale,omitempty"`
+	Default     string         `json:"default,omitempty"`
+	Voices      []silero.Voice `json:"voices,omitempty"`
+	Error       string         `json:"error,omitempty"`
+	Message     string         `json:"message,omitempty"`
 }
 
 // handleReaderTTSVoices сообщает плееру, включён ли серверный голос, какие

@@ -323,7 +323,7 @@ func (s *Server) settingsData(r *http.Request, data map[string]any) {
 		s.logData(r, data)
 
 	case "speech":
-		// Озвучка: серверный синтез речи (Piper) и проверка ресурсов.
+		// Озвучка: серверный синтез речи (Silero) и проверка ресурсов.
 		s.speechData(r, data, st)
 
 	case "updates":

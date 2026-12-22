@@ -981,11 +981,6 @@
   <datalist id="speech-voices"></datalist>
   <p class="hint">{{T "speech.voice_hint"}}</p>
 
-  <label class="row"><span>{{T "speech.scale"}}</span>
-    <input name="length_scale" id="speech-scale" type="number"
-           min="{{$sp.ScaleMin}}" max="{{$sp.ScaleMax}}" step="0.05" value="{{$sp.LengthScale}}"></label>
-  <p class="hint">{{T "speech.scale_hint"}}</p>
-
   <div class="form-actions">
     <button type="submit" class="btn btn-accent">{{T "settings.save"}}</button>
     <button type="button" class="btn" id="speech-check"
@@ -1007,7 +1002,7 @@
 </div>
 
 <p class="muted small">{{T "speech.compose_hint"}}</p>
-<pre class="upd-cmd"><code>docker compose --profile speech up -d piper</code></pre>
+<pre class="upd-cmd"><code>docker compose --profile speech up -d silero</code></pre>
 
 <script src="/static/js/speech-settings.js?v={{assetVersion}}" defer></script>
 {{end}}

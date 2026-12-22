@@ -10,18 +10,18 @@ import (
 	"testing"
 	"time"
 
-	"github.com/iAHTOH/eopds/internal/media/piper"
+	"github.com/iAHTOH/eopds/internal/media/silero"
 	"github.com/iAHTOH/eopds/internal/store"
 )
 
 // enableServerVoice включает серверный голос через админский POST настроек.
-func enableServerVoice(t *testing.T, srv *Server, piperURL string) {
+func enableServerVoice(t *testing.T, srv *Server, serverURL string) {
 	t.Helper()
 	csrf, session, csrfCookie := adminSession(t, srv)
 	w := doWithCookies(t, srv, http.MethodPost, "/settings/speech", url.Values{
 		"enabled": {"1"},
-		"url":     {piperURL},
-		"voice":   {"ru_RU-irina-medium"},
+		"url":     {serverURL},
+		"voice":   {"aidar"},
 	}, map[string]string{csrfHeaderName: csrf}, session, csrfCookie)
 	if w.Code != http.StatusSeeOther || !strings.Contains(w.Header().Get("Location"), "speech_flash=saved") {
 		t.Fatalf("настройки озвучки не сохранились: %d %q", w.Code, w.Header().Get("Location"))
@@ -100,7 +100,7 @@ func TestReaderTTSDisabledByDefault(t *testing.T) {
 
 func TestReaderTTSSynthesize(t *testing.T) {
 	srv, st := newTestServer(t)
-	fake := fakePiperServer(t)
+	fake := fakeSileroServer(t)
 	defer fake.Close()
 	enableServerVoice(t, srv, fake.URL)
 	bookID := ttsBook(t, st, false)
@@ -127,7 +127,7 @@ func TestReaderTTSSynthesize(t *testing.T) {
 		t.Errorf("заголовки замеров: elapsed=%q duration=%q",
 			w.Header().Get("X-TTS-Elapsed-Ms"), w.Header().Get("X-TTS-Duration-Ms"))
 	}
-	if _, err := piper.ParseWAV(w.Body.Bytes()); err != nil {
+	if _, err := silero.ParseWAV(w.Body.Bytes()); err != nil {
 		t.Errorf("ответ не WAV: %v", err)
 	}
 
@@ -161,14 +161,14 @@ func TestReaderTTSSynthesize(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &view); err != nil {
 		t.Fatalf("ответ голосов: %v", err)
 	}
-	if !view.Enabled || view.Voice != "ru_RU-irina-medium" || len(view.Voices) != 1 || view.Voices[0].ID != "ru_RU-irina-medium" {
+	if !view.Enabled || view.Voice != "aidar" || len(view.Voices) != 3 || view.Voices[0].ID != "aidar" {
 		t.Errorf("список голосов: %+v", view)
 	}
 }
 
 func TestReaderTTSPermissions(t *testing.T) {
 	srv, st := newTestServer(t)
-	fake := fakePiperServer(t)
+	fake := fakeSileroServer(t)
 	defer fake.Close()
 	enableServerVoice(t, srv, fake.URL)
 	public := ttsBook(t, st, false)
@@ -225,25 +225,29 @@ func TestReaderTTSUnreachable(t *testing.T) {
 		"text":    {"Проверка"},
 	}, map[string]string{csrfHeaderName: csrf}, session, csrfCookie)
 	if w.Code != http.StatusBadGateway || !strings.Contains(w.Body.String(), `"unreachable"`) {
-		t.Fatalf("недоступный Piper: код %d %s", w.Code, w.Body.String())
+		t.Fatalf("недоступный Silero: код %d %s", w.Code, w.Body.String())
 	}
 }
 
-// Темп речи из меню читалки превращается в length_scale для Piper.
+// Темп речи из меню читалки сервер синтеза не применяет: Silero скорость
+// не меняет, её задаёт плеер (playbackRate). Запрос при любом rate уходит
+// один и тот же: текст и голос.
 func TestReaderTTSTempo(t *testing.T) {
 	srv, st := newTestServer(t)
-	var got []map[string]any
-	wav := speechWAV(22050, 1)
+	var got []url.Values
+	wav := speechWAV(48000, 1)
 	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/synthesize" {
+		switch r.URL.Path {
+		case "/voices":
+			_, _ = w.Write([]byte("aidar\n"))
+		case "/process":
+			_ = r.ParseForm()
+			got = append(got, url.Values{"text": {r.PostFormValue("text")}, "voice": {r.PostFormValue("voice")}})
+			w.Header().Set("Content-Type", "audio/wav")
+			_, _ = w.Write(wav)
+		default:
 			http.NotFound(w, r)
-			return
 		}
-		var body map[string]any
-		_ = json.NewDecoder(r.Body).Decode(&body)
-		got = append(got, body)
-		w.Header().Set("Content-Type", "audio/wav")
-		_, _ = w.Write(wav)
 	}))
 	defer fake.Close()
 	enableServerVoice(t, srv, fake.URL)
@@ -251,7 +255,7 @@ func TestReaderTTSTempo(t *testing.T) {
 	csrf, session, csrfCookie := adminSession(t, srv)
 
 	for _, rate := range []string{"", "1", "2"} {
-		form := url.Values{"book_id": {itoa64(bookID)}, "text": {"Текст"}}
+		form := url.Values{"book_id": {itoa64(bookID)}, "text": {"Текст " + rate}}
 		if rate != "" {
 			form.Set("rate", rate)
 		}
@@ -261,16 +265,15 @@ func TestReaderTTSTempo(t *testing.T) {
 			t.Fatalf("rate=%q: код %d %s", rate, w.Code, w.Body.String())
 		}
 	}
-	for i, want := range []float64{0, 1, 0.5} {
-		v, ok := got[i]["length_scale"]
-		if want == 0 {
-			if ok {
-				t.Errorf("без темпа length_scale не должен передаваться: %v", v)
-			}
-			continue
+	if len(got) != 3 {
+		t.Fatalf("запросов к серверу синтеза %d, ожидалось 3", len(got))
+	}
+	for i, rate := range []string{"", "1", "2"} {
+		if got[i].Get("voice") != "aidar" {
+			t.Errorf("запрос %d: голос %q, ожидался aidar", i, got[i].Get("voice"))
 		}
-		if f, _ := v.(float64); f != want {
-			t.Errorf("запрос %d: length_scale = %v, ожидалось %v", i, v, want)
+		if got[i].Get("text") != strings.TrimSpace("Текст "+rate) {
+			t.Errorf("запрос %d: текст %q", i, got[i].Get("text"))
 		}
 	}
 }
@@ -279,7 +282,7 @@ func TestReaderTTSTempo(t *testing.T) {
 // включён; плеер получает и CSRF-токен для запросов синтеза.
 func TestReaderPageServerVoice(t *testing.T) {
 	srv, st := newTestServer(t)
-	fake := fakePiperServer(t)
+	fake := fakeSileroServer(t)
 	defer fake.Close()
 	bookID := ttsBook(t, st, false)
 	_, session, csrfCookie := adminSession(t, srv)

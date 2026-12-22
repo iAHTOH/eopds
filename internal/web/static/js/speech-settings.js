@@ -1,6 +1,6 @@
 // Кнопки «Проверить ресурсы» и «Проверить синтез» в разделе «Озвучка».
 //
-// Оба запроса идут на сервер: он сам опрашивает Piper и возвращает готовые
+// Оба запроса идут на сервер: он сам опрашивает сервер синтеза и возвращает готовые
 // строки отчёта (подписи уже переведены), а здесь остаётся только вывести
 // их в таблицу, заполнить подсказку голосов и включить прослушивание.
 (function () {
@@ -8,7 +8,6 @@
   if (!form) return;
   const urlInput = document.getElementById('speech-url');
   const voiceInput = document.getElementById('speech-voice');
-  const scaleInput = document.getElementById('speech-scale');
   const voicesList = document.getElementById('speech-voices');
   const result = document.getElementById('speech-result');
   const rowsBox = document.getElementById('speech-rows');
@@ -95,7 +94,7 @@
       });
     }
     // Если голос выбирается списком, после успешной проверки обновляем и его:
-    // адрес Piper могли ввести только что, до сохранения.
+    // адрес сервера могли ввести только что, до сохранения.
     if (voiceInput && voiceInput.tagName === 'SELECT' && list.length) {
       const current = voiceInput.value;
       const first = voiceInput.options[0];
@@ -146,7 +145,6 @@
       reset();
       const data = await post('/settings/speech/test', body({
         voice: (voiceInput.value || '').trim(),
-        length_scale: (scaleInput.value || '').trim(),
       }));
       if (!data.ok) {
         showError(data.error || '');

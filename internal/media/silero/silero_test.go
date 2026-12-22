@@ -1,9 +1,8 @@
-package piper
+package silero
 
 import (
 	"context"
 	"encoding/binary"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -39,12 +38,12 @@ func TestNormalizeURL(t *testing.T) {
 		in, want string
 		wantErr  bool
 	}{
-		{"http://piper:5000", "http://piper:5000", false},
-		{"  http://piper:5000/  ", "http://piper:5000", false},
+		{"http://silero:5000", "http://silero:5000", false},
+		{"  http://silero:5000/  ", "http://silero:5000", false},
 		{"https://speech.example.com/api/", "https://speech.example.com/api", false},
 		{"", "", false},
-		{"piper:5000", "", true},
-		{"ftp://piper", "", true},
+		{"silero:5000", "", true},
+		{"ftp://silero", "", true},
 		{"http://", "", true},
 	}
 	for _, tc := range cases {
@@ -67,10 +66,10 @@ func TestNormalizeURL(t *testing.T) {
 
 func TestHealth(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/health" {
-			t.Errorf("путь /health, получен %s", r.URL.Path)
+		if r.URL.Path != "/" {
+			t.Errorf("путь /, получен %s", r.URL.Path)
 		}
-		_, _ = w.Write([]byte(`{"status":"healthy"}`))
+		_, _ = w.Write([]byte(`{"status":"work"}`))
 	}))
 	defer srv.Close()
 
@@ -94,22 +93,74 @@ func TestBadURL(t *testing.T) {
 	if err := New("").Health(context.Background()); !errors.Is(err, ErrBadURL) {
 		t.Fatalf("ожидалась ErrBadURL, получено %v", err)
 	}
-	if _, err := New("ftp://piper").Voices(context.Background()); !errors.Is(err, ErrBadURL) {
+	if _, err := New("ftp://silero").Voices(context.Background()); !errors.Is(err, ErrBadURL) {
 		t.Fatalf("ожидалась ErrBadURL, получено %v", err)
 	}
 }
 
-func TestVoices(t *testing.T) {
+// fakeSilero поднимает сервер с тем же контрактом, что у silero-tts-service:
+// / (состояние), /voices (список строками), /settings (JSON), /process (WAV).
+func fakeSilero(t *testing.T, wav []byte) *httptest.Server {
+	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/voices" {
+		switch r.URL.Path {
+		case "/":
+			_, _ = w.Write([]byte(`{"status":"work"}`))
+		case "/voices":
+			_, _ = w.Write([]byte("aidar\nbaya\nkseniya\nxenia\neugene\n"))
+		case "/settings":
+			_, _ = w.Write([]byte(`{"language":"ru","sample_rate":48000,"number_of_threads":12}`))
+		case "/process":
+			if r.Method != http.MethodPost {
+				http.NotFound(w, r)
+				return
+			}
+			if err := r.ParseForm(); err != nil {
+				http.Error(w, "bad form", http.StatusBadRequest)
+				return
+			}
+			if r.PostFormValue("voice") == "" || r.PostFormValue("text") == "" {
+				http.Error(w, "Parameters VOICE and INPUT_TEXT are required", http.StatusBadRequest)
+				return
+			}
+			w.Header().Set("Content-Type", "audio/wav")
+			_, _ = w.Write(wav)
+		default:
 			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func TestVoices(t *testing.T) {
+	srv := fakeSilero(t, makeWAV(48000, 1))
+
+	voices, err := New(srv.URL).Voices(context.Background())
+	if err != nil {
+		t.Fatalf("Voices: %v", err)
+	}
+	if len(voices) != 5 {
+		t.Fatalf("голосов %d, ожидалось 5", len(voices))
+	}
+	if voices[0].ID != "aidar" || voices[4].ID != "eugene" {
+		t.Errorf("порядок голосов: %v", voices)
+	}
+	for _, v := range voices {
+		if v.Language != "ru-RU" || v.SampleRate != 48000 {
+			t.Errorf("поля голоса %+v, ожидались язык ru-RU и 48000 Гц", v)
+		}
+	}
+}
+
+func TestVoicesTolerantToBadSettings(t *testing.T) {
+	// /settings недоступен: голоса всё равно возвращаются, поля пустые.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/voices" {
+			_, _ = w.Write([]byte("[\"aidar\",\"baya\"]"))
 			return
 		}
-		_, _ = w.Write([]byte(`{
-			"ru_RU-irina-medium": {"audio": {"sample_rate": 22050, "quality": "medium"}, "num_speakers": 1, "language": {"code": "ru_RU"}},
-			"ru_RU-dmitri-medium": {"audio": {"sample_rate": 22050}, "num_speakers": 1, "language": {"code": "ru_RU"}},
-			"en_US-lessac-medium": {"audio": {"sample_rate": 22050}, "num_speakers": 1}
-		}`))
+		http.Error(w, "nope", http.StatusInternalServerError)
 	}))
 	defer srv.Close()
 
@@ -117,70 +168,54 @@ func TestVoices(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Voices: %v", err)
 	}
-	if len(voices) != 3 {
-		t.Fatalf("голосов %d, ожидалось 3", len(voices))
+	if len(voices) != 2 || voices[0].ID != "aidar" {
+		t.Fatalf("голоса: %+v", voices)
 	}
-	// Сортировка по id: en_US первым.
-	if voices[0].ID != "en_US-lessac-medium" {
-		t.Errorf("первый голос %q, ожидался en_US-lessac-medium", voices[0].ID)
-	}
-	var irina Voice
-	for _, v := range voices {
-		if v.ID == "ru_RU-irina-medium" {
-			irina = v
-		}
-	}
-	if irina.SampleRate != 22050 || irina.Language != "ru_RU" || irina.NumSpeakers != 1 || irina.Quality != "medium" {
-		t.Errorf("разбор конфига голоса: %+v", irina)
+	if voices[0].Language != "" || voices[0].SampleRate != 0 {
+		t.Errorf("без /settings поля должны быть пустыми: %+v", voices[0])
 	}
 }
 
 func TestInfo(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`{"voice":{"name":"ru_RU-irina-medium","language":"ru","num_speakers":1,"speakers":[{"id":0,"name":"Irina"}],"defaults":{"speaker_id":0,"length_scale":1.0}},"last":null}`))
-	}))
-	defer srv.Close()
+	srv := fakeSilero(t, makeWAV(48000, 1))
 
 	info, err := New(srv.URL).Info(context.Background())
 	if err != nil {
 		t.Fatalf("Info: %v", err)
 	}
-	if info.Name != "ru_RU-irina-medium" || info.Language != "ru" || info.LengthScale != 1.0 {
+	if info.Name != "aidar" || info.Language != "ru-RU" || info.SampleRate != 48000 {
 		t.Errorf("Info: %+v", info)
 	}
 }
 
 func TestSynthesize(t *testing.T) {
-	wav := makeWAV(22050, 2)
-	var gotReq map[string]any
+	wav := makeWAV(48000, 2)
+	var gotText, gotVoice, gotType string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/synthesize" || r.Method != http.MethodPost {
+		if r.URL.Path != "/process" || r.Method != http.MethodPost {
 			http.NotFound(w, r)
 			return
 		}
-		if ct := r.Header.Get("Content-Type"); ct != "application/json" {
-			t.Errorf("Content-Type = %q", ct)
-		}
-		_ = json.NewDecoder(r.Body).Decode(&gotReq)
+		gotType = r.Header.Get("Content-Type")
+		_ = r.ParseForm()
+		gotText, gotVoice = r.PostFormValue("text"), r.PostFormValue("voice")
 		w.Header().Set("Content-Type", "audio/wav")
 		_, _ = w.Write(wav)
 	}))
 	defer srv.Close()
 
 	client := New(srv.URL)
-	res, err := client.Synthesize(context.Background(), SynthRequest{
-		Text: "Проверка озвучки", Voice: "ru_RU-irina-medium", LengthScale: 1.2,
-	})
+	res, err := client.Synthesize(context.Background(), SynthRequest{Text: "Проверка озвучки", Voice: "baya"})
 	if err != nil {
 		t.Fatalf("Synthesize: %v", err)
 	}
-	if gotReq["text"] != "Проверка озвучки" || gotReq["voice"] != "ru_RU-irina-medium" {
-		t.Errorf("запрос к серверу: %v", gotReq)
+	if gotType != "application/x-www-form-urlencoded" {
+		t.Errorf("Content-Type = %q", gotType)
 	}
-	if gotReq["length_scale"] != 1.2 {
-		t.Errorf("length_scale = %v, ожидалось 1.2", gotReq["length_scale"])
+	if gotText != "Проверка озвучки" || gotVoice != "baya" {
+		t.Errorf("запрос к серверу: text=%q voice=%q", gotText, gotVoice)
 	}
-	if res.SampleRate != 22050 || res.Channels != 1 || res.Bits != 16 {
+	if res.SampleRate != 48000 || res.Channels != 1 || res.Bits != 16 {
 		t.Errorf("параметры WAV: %+v", res)
 	}
 	if res.Duration != 2*time.Second {
@@ -194,8 +229,35 @@ func TestSynthesize(t *testing.T) {
 	}
 }
 
+// Пустой голос означает «первый голос сервера»: сервис Silero без голоса
+// отвечает 400, поэтому клиент подставляет первый из списка.
+func TestSynthesizeDefaultVoice(t *testing.T) {
+	var gotVoice string
+	wav := makeWAV(48000, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/voices":
+			_, _ = w.Write([]byte("aidar\nbaya\n"))
+		case "/process":
+			_ = r.ParseForm()
+			gotVoice = r.PostFormValue("voice")
+			_, _ = w.Write(wav)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	if _, err := New(srv.URL).Synthesize(context.Background(), SynthRequest{Text: "тест"}); err != nil {
+		t.Fatalf("Synthesize: %v", err)
+	}
+	if gotVoice != "aidar" {
+		t.Errorf("голос = %q, ожидался первый из списка aidar", gotVoice)
+	}
+}
+
 func TestSynthesizeEmptyAndLong(t *testing.T) {
-	client := New("http://piper:5000")
+	client := New("http://silero:5000")
 	if _, err := client.Synthesize(context.Background(), SynthRequest{Text: "   "}); !errors.Is(err, ErrEmptyText) {
 		t.Errorf("пустой текст: %v", err)
 	}
@@ -275,16 +337,16 @@ func TestParseWAVBad(t *testing.T) {
 	}
 }
 
-// TestPiperLive проверяет клиент против настоящего сервера Piper.
+// TestSileroLive проверяет клиент против настоящего сервера Silero.
 // Запуск вручную:
 //
-//	EOPDS_PIPER_LIVE_URL=http://127.0.0.1:5000 go test -run TestPiperLive ./internal/media/piper -v
+//	EOPDS_SILERO_LIVE_URL=http://10.16.88.3:5000 go test -run TestSileroLive ./internal/media/silero -v
 //
 // Без переменной тест пропускается: в обычном прогоне внешний сервис не нужен.
-func TestPiperLive(t *testing.T) {
-	base := strings.TrimSpace(os.Getenv("EOPDS_PIPER_LIVE_URL"))
+func TestSileroLive(t *testing.T) {
+	base := strings.TrimSpace(os.Getenv("EOPDS_SILERO_LIVE_URL"))
 	if base == "" {
-		t.Skip("EOPDS_PIPER_LIVE_URL не задан: проверка с настоящим Piper пропущена")
+		t.Skip("EOPDS_SILERO_LIVE_URL не задан: проверка с настоящим Silero пропущена")
 	}
 	c := New(base)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)

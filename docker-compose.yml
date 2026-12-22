@@ -39,29 +39,26 @@ services:
       - "8080:8080"
     restart: unless-stopped
 
-  # Необязательный сервер синтеза речи Piper (профиль speech).
-  # Включается отдельно: docker compose --profile speech up -d --build
-  # Адрес для настроек EOPDS: http://piper:5000
-  piper:
+  # Необязательный сервер синтеза речи Silero (профиль speech).
+  # Включается отдельно: docker compose --profile speech up -d silero
+  # Адрес для настроек EOPDS: http://silero:9898
+  # Модель v5_1_ru (48 кГц) скачивается при первом запуске в том silero_models.
+  # Лимитов CPU и памяти нет: синтез берёт столько, сколько нужно.
+  silero:
     profiles: ["speech"]
-    build:
-      context: ./deploy/piper
-    container_name: eopds-piper
+    image: navatusein/silero-tts-service:latest
+    container_name: eopds-silero
     environment:
-      PIPER_VOICE: ${PIPER_VOICE:-ru_RU-irina-medium}
-      PIPER_EXTRA_VOICES: ${PIPER_EXTRA_VOICES:-}
+      LANGUAGE: ${SILERO_LANGUAGE:-ru}
+      SAMPLE_RATE: "48000"
+      NUMBER_OF_THREADS: ${SILERO_THREADS:-4}
       TZ: ${TZ:-UTC}
     volumes:
-      - piper_voices:/voices
-    # Medium-голосу хватает двух ядер и 1 ГБ; если синтез упирается в CPU,
-    # поднимите cpus, если не хватает памяти — memory.
-    deploy:
-      resources:
-        limits:
-          cpus: "2"
-          memory: 1g
+      - silero_models:/usr/app/models
+      - silero_audios:/usr/app/audios
     restart: unless-stopped
 
 volumes:
   pgdata:
-  piper_voices:
+  silero_models:
+  silero_audios:
