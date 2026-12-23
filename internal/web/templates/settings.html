@@ -332,6 +332,30 @@
   </div>
 </form>
 </section>
+
+<h2 class="section-title" id="scan-schedule">{{T "scan.schedule_title"}}</h2>
+<section class="form-section">
+{{if eq .ScanErr "schedule_bad"}}
+<div class="alert alert-warn" role="status">{{T "scan.flash.schedule_bad"}}{{if .ScanScheduleErrField}} {{T (printf "sched.err.%s" .ScanScheduleErrField)}}{{end}}</div>
+{{end}}
+{{if .ScanNotice}}
+<div class="alert alert-ok" role="status">{{T (printf "scan.flash.%s" .ScanNotice)}}</div>
+{{end}}
+<form method="post" action="/settings/scan/schedule" class="form-grid">
+  {{csrfField $}}
+  <div class="field">
+    <label class="row"><span>{{T "scan.schedule_label"}}</span>
+      <input type="text" name="schedule" value="{{.ScanSchedule}}" placeholder="0 4 * * *" spellcheck="false" autocomplete="off">
+    </label>
+    <p class="muted small">{{T "sched.hint"}}
+      <a href="/help/admin/scanner#schedule">{{T "sched.more"}}</a></p>
+    <p class="muted small">{{if .ScanNext}}{{T "sched.next"}} {{.ScanNext}}{{else}}{{T "sched.off"}}{{end}}</p>
+  </div>
+  <div class="form-actions">
+    <button type="submit" class="btn btn-primary">{{T "scan.schedule_save"}}</button>
+  </div>
+</form>
+</section>
 {{end}}
 
 <h2 class="section-title" id="cache">{{T "settings.cache"}}</h2>
@@ -1224,7 +1248,7 @@
 {{if $flash}}
 <div class="alert {{if or (eq $flash "saved") (eq $flash "started") (eq $flash "verify_started") (eq $flash "restore_started") (eq $flash "deleted")}}alert-ok{{else if or (eq $flash "busy") (eq $flash "restore_confirm") (eq $flash "restore_no_name") (eq $flash "delete_confirm") (eq $flash "delete_no_name") (eq $flash "delete_missing") (eq $flash "schedule_bad")}}alert-warn{{else if or (eq $flash "failed") (eq $flash "delete_failed")}}alert-err{{end}}" role="status">
   {{T (printf "bk.flash.%s" $flash)}}
-  {{if and (eq $flash "schedule_bad") .BackupScheduleErrField}}{{T (printf "bk.schedule.err.%s" .BackupScheduleErrField)}}{{end}}
+  {{if and (eq $flash "schedule_bad") .BackupScheduleErrField}}{{T (printf "sched.err.%s" .BackupScheduleErrField)}}{{end}}
 </div>
 {{end}}
 
@@ -1289,9 +1313,9 @@
     <label class="row"><span>{{T "bk.schedule"}}</span>
       <input type="text" name="schedule" value="{{.BackupSettings.Schedule}}" placeholder="0 3 * * *" spellcheck="false" autocomplete="off">
     </label>
-    <p class="muted small">{{T "bk.schedule_hint"}}
-      <a href="/help/admin/backup#schedule">{{T "bk.schedule_more"}}</a></p>
-    <p class="muted small">{{if .BackupNext}}{{T "bk.schedule_next"}} {{.BackupNext}}{{else}}{{T "bk.schedule_off"}}{{end}}</p>
+    <p class="muted small">{{T "sched.hint"}}
+      <a href="/help/admin/backup#schedule">{{T "sched.more"}}</a></p>
+    <p class="muted small">{{if .BackupNext}}{{T "sched.next"}} {{.BackupNext}}{{else}}{{T "sched.off"}}{{end}}</p>
   </div>
   <div class="form-actions">
     <button type="submit" class="btn btn-primary">{{T "bk.save"}}</button>
@@ -1320,7 +1344,7 @@
       <button type="submit" class="btn">{{T "bk.verify"}}</button>
     </form>
   </div>
-  <p class="muted small">{{T "bk.howto"}}</p>
+  <p class="help-more"><a href="/help/admin/backup#settings-backup">{{T "help.more"}}</a></p>
 </section>
 
 <h2 class="section-title" id="backup-copies">{{T "bk.copies_title"}}</h2>
@@ -1374,7 +1398,7 @@
 
 <h2 class="section-title" id="backup-restore">{{T "bk.restore"}}</h2>
 <section class="form-section">
-  <p class="muted small">{{T "bk.restore_hint"}}</p>
+  <p class="help-more"><a href="/help/admin/backup#restore">{{T "help.more"}}</a></p>
   {{if .BackupCopyCount}}
   <form method="post" action="/settings/backup/restore" class="form-grid">
     {{csrfField $}}

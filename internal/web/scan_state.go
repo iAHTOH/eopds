@@ -42,9 +42,24 @@ type scanState struct {
 	cancel context.CancelFunc
 	// cancelled — пользователь нажал «Остановить» (скан завершился не сам).
 	cancelled bool
+	// scheduleWarned — когда последний раз писали в журнал о неудачном
+	// плановом запуске (чтобы не повторять предупреждение каждую минуту).
+	scheduleWarned time.Time
 }
 
 func newScanState() *scanState { return &scanState{} }
+
+// scanScheduleWarned сообщает, можно ли сейчас записать в журнал
+// предупреждение о неудачном плановом запуске: не чаще раза в час.
+func (s *Server) scanScheduleWarned(now time.Time) bool {
+	s.scan.mu.Lock()
+	defer s.scan.mu.Unlock()
+	if !s.scan.scheduleWarned.IsZero() && now.Sub(s.scan.scheduleWarned) < time.Hour {
+		return false
+	}
+	s.scan.scheduleWarned = now
+	return true
+}
 
 // cancelScan прерывает текущее сканирование. false — скан не идёт.
 func (st *scanState) cancelScan() bool {

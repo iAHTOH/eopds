@@ -22,6 +22,38 @@ import (
 	"github.com/iAHTOH/eopds/internal/store"
 )
 
+// Подробные описания из раздела убраны: вместо них — ссылки на главу
+// руководства (там же расписание, формат файла и порядок восстановления).
+func TestBackupPageLinksToGuide(t *testing.T) {
+	srv, _ := newTestServer(t)
+	hdr := map[string]string{"Authorization": "Basic " + basicAuth("root", "password")}
+	w := do(t, srv, http.MethodGet, "/settings?sec=backup", nil, hdr)
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET /settings?sec=backup: %d", w.Code)
+	}
+	body := w.Body.String()
+	for _, want := range []string{
+		`href="/help/admin/backup#settings-backup"`,
+		`href="/help/admin/backup#restore"`,
+		`href="/help/admin/backup#schedule"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("на странице нет ссылки %q", want)
+		}
+	}
+	// Длинных описаний «что в копии» и «что делает восстановление» на
+	// странице больше нет — они живут в руководстве.
+	for _, gone := range []string{
+		"пользователи, полки, закладки",
+		"страховочная копия",
+		"Сессии сбрасываются",
+	} {
+		if strings.Contains(body, gone) {
+			t.Errorf("на странице остался длинный текст: %q", gone)
+		}
+	}
+}
+
 // backupDue: расписание автоматических копий по выражению cron.
 func TestBackupDue(t *testing.T) {
 	day := time.Date(2027, 3, 10, 4, 0, 0, 0, time.Local)
@@ -153,7 +185,7 @@ func TestBackupSaveSettings(t *testing.T) {
 	}
 	// Страница показывает ближайший запуск по сохранённому расписанию.
 	w = do(t, srv, http.MethodGet, "/settings?sec=backup", nil, hdr)
-	if !strings.Contains(w.Body.String(), "Next copy:") {
+	if !strings.Contains(w.Body.String(), "Next run:") {
 		t.Error("страница не показала ближайшую копию")
 	}
 

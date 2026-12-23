@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/iAHTOH/eopds/internal/platform/config"
+	"github.com/iAHTOH/eopds/internal/platform/cron"
 	"github.com/iAHTOH/eopds/internal/store"
 )
 
@@ -261,6 +262,25 @@ func (s *Server) settingsData(r *http.Request, data map[string]any) {
 		// Код ошибки действия со сканированием (?scan_err=) — для плашки.
 		if e := r.URL.Query().Get("scan_err"); e != "" {
 			data["ScanErr"] = e
+		}
+		// Поле, в котором ошибка расписания сканирования, — только из
+		// белого списка: значение из адреса не попадает в ключ перевода.
+		if f := r.URL.Query().Get("scan_field"); isBackupScheduleField(f) {
+			data["ScanScheduleErrField"] = f
+		}
+		if r.URL.Query().Get("scan_ok") == "1" {
+			data["ScanNotice"] = "schedule_saved"
+		}
+		// Расписание сканирования: само выражение и ближайший запуск по нему.
+		schedule := loadScanSchedule(ctx, st)
+		data["ScanSchedule"] = schedule
+		data["ScanNext"] = ""
+		if schedule != "" {
+			if sched, err := cron.Parse(schedule); err == nil {
+				if next := sched.Next(time.Now()); !next.IsZero() {
+					data["ScanNext"] = next.Local().Format("02.01.2006 15:04")
+				}
+			}
 		}
 		// Результат «Очистить кеш» (?cache_done=1&cb=…&cc=…).
 		if r.URL.Query().Get("cache_done") == "1" {

@@ -99,6 +99,7 @@ func TestHelpBackupChapter(t *testing.T) {
 		`id="settings-backup"`,
 		// Якорь расписания: на него ведёт ссылка из поля расписания.
 		`id="schedule"`,
+		`id="restore"`,
 		".eopds",
 		"eopds-backup.json",
 	} {

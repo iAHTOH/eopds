@@ -269,6 +269,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /scan/cancel", s.requireAuth(s.requireRole("admin", s.handleScanCancel)))
 	mux.HandleFunc("GET /settings", s.requireAuth(s.requireMinRole("moderator", s.handleSection("settings"))))
 	mux.HandleFunc("POST /settings/scan-dirs", s.requireAuth(s.requireRole("admin", s.handleSaveScanPaths)))
+	mux.HandleFunc("POST /settings/scan/schedule", s.requireAuth(s.requireRole("admin", s.handleSaveScanSchedule)))
 	mux.HandleFunc("POST /settings/clear-library", s.requireAuth(s.requireRole("admin", s.handleClearLibrary)))
 	mux.HandleFunc("POST /settings/clear-cache", s.requireAuth(s.requireRole("admin", s.handleClearCache)))
 	mux.HandleFunc("POST /settings/mail", s.requireAuth(s.requireRole("admin", s.handleSaveMail)))

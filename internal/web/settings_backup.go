@@ -866,8 +866,10 @@ func backupDue(now time.Time, sched *cron.Schedule, base time.Time) bool {
 	return !next.After(now)
 }
 
-// StartBackupSchedule запускает фоновый цикл расписания до отмены ctx.
-func (s *Server) StartBackupSchedule(ctx context.Context) {
+// StartSchedules запускает фоновый цикл расписаний до отмены ctx: раз в
+// минуту он проверяет расписание резервных копий и расписание сканирования.
+// Оба расписания задаются выражением cron в настройках своих разделов.
+func (s *Server) StartSchedules(ctx context.Context) {
 	go func() {
 		ticker := time.NewTicker(time.Minute)
 		defer ticker.Stop()
@@ -877,7 +879,9 @@ func (s *Server) StartBackupSchedule(ctx context.Context) {
 				s.backup.cancelRunning()
 				return
 			case <-ticker.C:
-				s.backupTick(ctx, time.Now())
+				now := time.Now()
+				s.backupTick(ctx, now)
+				s.scanTick(ctx, now)
 			}
 		}
 	}()

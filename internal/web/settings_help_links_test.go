@@ -76,7 +76,7 @@ func TestHelpAnchorKeepsSummary(t *testing.T) {
 		t.Fatalf("/help: статус %d", w.Code)
 	}
 	// Аннотация главы «Сканирование библиотеки» начинается с текста, а не с тега.
-	if !strings.Contains(w.Body.String(), "Администратор запускает скан") {
+	if !strings.Contains(w.Body.String(), "наполняет каталог библиотеки") {
 		t.Error("/help: пропала аннотация главы про сканирование")
 	}
 }
