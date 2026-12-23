@@ -77,6 +77,9 @@ type Record struct {
 	RestrictExistingOnly bool          `json:"restrict_existing_only,omitempty"`
 	Format               string        `json:"format,omitempty"`
 	Size                 int64         `json:"size,omitempty"`
+	// ContentKey — ключ содержимого (internal/media/contentkey): не зависит
+	// от пути, имени и метаданных. Пусто, если источник его не знает (INPX).
+	ContentKey string `json:"content_key,omitempty"`
 	// MTime — unix-время модификации файла/архива в наносекундах (инкрем. скан).
 	MTime int64 `json:"mtime,omitempty"`
 

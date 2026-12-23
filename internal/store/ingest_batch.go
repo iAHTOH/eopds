@@ -120,7 +120,7 @@ func (s *DBStore) importBooksIndividually(ctx context.Context, tx *sql.Tx, cache
 		if _, err := tx.ExecContext(ctx, "SAVEPOINT import_book"); err != nil {
 			return BatchResult{}, fmt.Errorf("store: savepoint: %w", err)
 		}
-		created, err := s.importBookCore(ctx, tx, cache, b, genreIDs)
+		_, created, err := s.importBookCore(ctx, tx, cache, b, genreIDs)
 		switch {
 		case err == errBookNotImported:
 			// A restriction-only entry has no matching book.
@@ -173,7 +173,7 @@ func (c *ingestCache) dictionary(kind string) map[string]int64 {
 
 // importBookCore — тело вставки одной книги в уже открытой транзакции.
 // Возвращает created=true, если книга добавлена (а не обновлена).
-func (s *DBStore) importBookCore(ctx context.Context, tx *sql.Tx, cache *ingestCache, b IngestBook, genreIDs map[string]int64) (bool, error) {
+func (s *DBStore) importBookCore(ctx context.Context, tx *sql.Tx, cache *ingestCache, b IngestBook, genreIDs map[string]int64) (int64, bool, error) {
 	path := b.importPath()
 	if b.RestrictExistingOnly {
 		legacy := b.LegacyFilename
@@ -184,32 +184,32 @@ func (s *DBStore) importBookCore(ctx context.Context, tx *sql.Tx, cache *ingestC
 			"WHERE path = %s AND filename IN (%s, %s) AND restricted = 0", 3)
 		res, err := tx.ExecContext(ctx, q, path, b.Filename, legacy)
 		if err != nil {
-			return false, err
+			return 0, false, err
 		}
 		if n, err := res.RowsAffected(); err != nil {
-			return false, err
+			return 0, false, err
 		} else if n == 0 {
-			return false, errBookNotImported
+			return 0, false, errBookNotImported
 		}
-		return false, nil
+		return 0, false, nil
 	}
 	title := b.importTitle()
 	searchTitle := strings.ToLower(title)
 	catalogID, err := s.ensureCatalogTreeCached(ctx, tx, cache, b.importCatalogPath(path), b.CatalogType)
 	if err != nil {
-		return false, err
+		return 0, false, err
 	}
 
-	// UPSERT книги по (path, filename).
+	// UPSERT книги по (path, filename); при переезде — по ключу содержимого.
 	bookID, created, manualGenres, err := s.upsertBook(ctx, tx, catalogID, b, path, title, searchTitle)
 	if err != nil {
-		return false, err
+		return 0, false, err
 	}
 
 	if err := s.updateBookLinks(ctx, tx, cache, bookID, b, created, manualGenres, genreIDs); err != nil {
-		return false, err
+		return 0, false, err
 	}
-	return created, nil
+	return bookID, created, nil
 }
 
 // updateBookLinks is shared by the row importer and lazy metadata enrichment.

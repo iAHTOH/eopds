@@ -468,6 +468,7 @@ func ingestFromRecord(rec meta.Record) store.IngestBook {
 		BookPath:              rec.BookPath,
 		Filename:              rec.Filename,
 		LegacyFilename:        rec.LegacyFilename,
+		ContentKey:            rec.ContentKey,
 		RestrictionKnown:      isINPX && missing&meta.MissingRestriction == 0,
 		RestrictExistingOnly:  rec.RestrictExistingOnly,
 		Format:                rec.Format,

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"os"
+	"path/filepath"
 	"testing"
 
 	meta "github.com/iAHTOH/eopds/internal/media/metadata"
@@ -143,4 +144,66 @@ func TestPostgresMissingFormatMetadataPreserved(t *testing.T) {
 
 func TestPostgresLazyDocumentMetadataEnrichesFallback(t *testing.T) {
 	checkLazyDocumentEnrichment(t, newPostgresImportTestStore(t))
+}
+
+// Ключ содержимого в групповом (PostgreSQL) импорте: записывается,
+// а переезд и дубликат разбираются построчным импортом.
+func TestPostgresGroupImportContentKey(t *testing.T) {
+	st := newPostgresImportTestStore(t)
+	ctx := t.Context()
+	root := t.TempDir()
+	st.libRoot = root
+
+	book := func(dir, name, key string) IngestBook {
+		return IngestBook{RelPath: dir, Filename: name, Format: "fb2", Title: name, ContentKey: key}
+	}
+	if res, err := st.ImportBooks(ctx, []IngestBook{
+		book("a", "one.fb2", "k1:one"), book("a", "two.fb2", "k1:two"),
+	}); err != nil || res.Created != 2 || res.Errors != 0 {
+		t.Fatalf("group import = %+v, %v", res, err)
+	}
+	var key string
+	var id int64
+	if err := st.db.QueryRowContext(ctx, "SELECT id, content_key FROM books WHERE filename = $1", "one.fb2").Scan(&id, &key); err != nil {
+		t.Fatal(err)
+	}
+	if key != "k1:one" {
+		t.Fatalf("content_key = %q, want k1:one", key)
+	}
+
+	// Файл переехал: старого файла в корне нет, значит запись переносится.
+	if res, err := st.ImportBooks(ctx, []IngestBook{
+		book("b", "moved.fb2", "k1:one"), book("b", "other.fb2", "k1:other"),
+	}); err != nil || res.Updated != 1 || res.Created != 1 {
+		t.Fatalf("move import = %+v, %v", res, err)
+	}
+	var movedID int64
+	var movedPath string
+	if err := st.db.QueryRowContext(ctx, "SELECT id, path FROM books WHERE filename = $1", "moved.fb2").Scan(&movedID, &movedPath); err != nil {
+		t.Fatal(err)
+	}
+	if movedID != id || movedPath != "b" {
+		t.Fatalf("переезд не сохранил книгу: id %d -> %d, path %q", id, movedID, movedPath)
+	}
+
+	// Дубликат: файл moved.fb2 есть в корне, второй файл с тем же ключом
+	// новую книгу не создаёт.
+	if err := os.MkdirAll(filepath.Join(root, "b"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "b", "moved.fb2"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if res, err := st.ImportBooks(ctx, []IngestBook{
+		book("copy", "dup.fb2", "k1:one"), book("copy", "another.fb2", "k1:another"),
+	}); err != nil || res.Created != 1 || res.Updated != 1 {
+		t.Fatalf("duplicate import = %+v, %v", res, err)
+	}
+	var count int64
+	if err := st.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM books WHERE content_key = $1", "k1:one").Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 {
+		t.Fatalf("ключ k1:one записан у %d книг, ожидалась 1", count)
+	}
 }

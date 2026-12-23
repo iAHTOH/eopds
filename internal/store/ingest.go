@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 
 	meta "github.com/iAHTOH/eopds/internal/media/metadata"
@@ -21,14 +23,18 @@ type IngestBook struct {
 	Filename             string
 	Format               string
 	Size                 int64
-	Title                string
-	Lang                 string
-	DocDate              string
-	Annotation           string
-	Authors              []string
-	Genres               []string
-	SeriesTitle          string
-	SeriesIndex          int
+	// ContentKey — ключ содержимого книги (internal/media/contentkey).
+	// Пусто, если источник его не знает (INPX-индекс): тогда книга
+	// опознаётся по паре path/filename, как раньше.
+	ContentKey  string
+	Title       string
+	Lang        string
+	DocDate     string
+	Annotation  string
+	Authors     []string
+	Genres      []string
+	SeriesTitle string
+	SeriesIndex int
 	// AnnotationUnavailable отмечает источник, в котором нет поля аннотации.
 	// При обновлении книги такой импорт сохраняет аннотацию из БД.
 	AnnotationUnavailable bool
@@ -75,15 +81,9 @@ func (s *DBStore) ImportBook(ctx context.Context, b IngestBook) (IngestResult, e
 	}
 
 	cache := newIngestCache()
-	created, err := s.importBookCore(ctx, tx, cache, b, genreIDs)
+	bookID, created, err := s.importBookCore(ctx, tx, cache, b, genreIDs)
 	if err != nil {
 		return IngestResult{}, err
-	}
-	path := b.importPath()
-	var bookID int64
-	selQ := fmt.Sprintf("SELECT id FROM books WHERE path = %s AND filename = %s", s.ph(1), s.ph(2))
-	if err := tx.QueryRowContext(ctx, selQ, path, b.Filename).Scan(&bookID); err != nil {
-		return IngestResult{}, fmt.Errorf("store: lookup imported book: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
 		return IngestResult{}, fmt.Errorf("store: commit book: %w", err)
@@ -155,14 +155,35 @@ func normalizeRelPath(p string) string {
 	return strings.Join(out, "/")
 }
 
-// upsertBook вставляет книгу или обновляет существующую по (path, filename).
+// upsertBook вставляет книгу или обновляет существующую.
+//
+// Порядок поиска: сначала (path, filename) — та же книга на прежнем месте
+// или книга, добавленная до появления ключей содержимого; затем content_key
+// (см. internal/media/contentkey) — книга переехала либо это её дубликат.
+// Переезд обновляет путь у существующей записи: books.id и привязанные к
+// нему полка, закладки, оценки, отзывы и прогресс чтения остаются целы.
+// Дубликат (тот же ключ, файл на прежнем месте) новую книгу не создаёт.
 func (s *DBStore) upsertBook(ctx context.Context, tx *sql.Tx, catalogID int64, b IngestBook, path, title, searchTitle string) (id int64, created, manualGenres bool, err error) {
-	// Проверяем существование.
 	var existingID int64
 	selQ := fmt.Sprintf("SELECT id FROM books WHERE path = %s AND filename = %s", s.ph(1), s.ph(2))
 	err = tx.QueryRowContext(ctx, selQ, path, b.Filename).Scan(&existingID)
 	if errors.Is(err, sql.ErrNoRows) && b.LegacyFilename != "" {
 		err = tx.QueryRowContext(ctx, selQ, path, b.LegacyFilename).Scan(&existingID)
+	}
+	if errors.Is(err, sql.ErrNoRows) && b.ContentKey != "" {
+		keyID, keyManual, moved, kerr := s.bookByContentKey(ctx, tx, b.ContentKey, path, b.Filename)
+		if kerr != nil {
+			return 0, false, false, kerr
+		}
+		switch {
+		case keyID != 0 && !moved:
+			// Дубликат: книга с тем же содержимым уже есть, файл на старом
+			// месте. Новую запись не создаём, путь не меняем.
+			return keyID, false, keyManual, nil
+		case keyID != 0:
+			// Переезд: путь уже обновлён, метаданные обновим ниже.
+			existingID, err = keyID, nil
+		}
 	}
 	switch {
 	case err == nil:
@@ -184,32 +205,103 @@ func (s *DBStore) upsertBook(ctx context.Context, tx *sql.Tx, catalogID int64, b
 		if b.Missing&meta.MissingLanguage != 0 {
 			updateLanguage = nil
 		}
+		// Ключ содержимого ставим, только если он свободен: если ключ уже
+		// занят другой книгой, оставляем как есть (уникальный индекс).
+		keyToSet := s.freeContentKey(ctx, tx, b.ContentKey, existingID)
 		updQ := fmt.Sprintf(
 			"UPDATE books SET title = COALESCE(%s, title), search_title = COALESCE(%s, search_title), format = %s, size_bytes = %s, "+
 				"annotation = COALESCE(%s, annotation), docdate = COALESCE(%s, docdate), lang = COALESCE(%s, lang), lang_code = COALESCE(%s, lang_code), restricted = COALESCE(%s, restricted), "+
-				"updated_at = CURRENT_TIMESTAMP, filename = %s, catalog_id = %s WHERE id = %s RETURNING genres_manual",
-			s.ph(1), s.ph(2), s.ph(3), s.ph(4), s.ph(5), s.ph(6), s.ph(7), s.ph(8), s.ph(9), s.ph(10), s.ph(11), s.ph(12))
+				"content_key = COALESCE(NULLIF(%s, ''), content_key), "+
+				"updated_at = CURRENT_TIMESTAMP, path = %s, filename = %s, catalog_id = %s WHERE id = %s RETURNING genres_manual",
+			s.ph(1), s.ph(2), s.ph(3), s.ph(4), s.ph(5), s.ph(6), s.ph(7), s.ph(8), s.ph(9), s.ph(10), s.ph(11), s.ph(12), s.ph(13), s.ph(14))
 		var manual int
 		if err := tx.QueryRowContext(ctx, updQ, updateTitle, updateSearchTitle, b.Format, b.Size,
-			annotation, updateDate, updateLanguage, updateLangCode, restricted, b.Filename, catalogID, existingID).Scan(&manual); err != nil {
+			annotation, updateDate, updateLanguage, updateLangCode, restricted, keyToSet, path, b.Filename, catalogID, existingID).Scan(&manual); err != nil {
 			return 0, false, false, fmt.Errorf("store: update book: %w", err)
 		}
 		return existingID, false, manual != 0, nil
 	case errors.Is(err, sql.ErrNoRows):
+		keyToSet := s.freeContentKey(ctx, tx, b.ContentKey, 0)
 		insQ := fmt.Sprintf(
 			"INSERT INTO books (catalog_id, filename, path, format, size_bytes, title, search_title, "+
-				"annotation, docdate, lang, lang_code, restricted) "+
-				"VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
-			s.ph(1), s.ph(2), s.ph(3), s.ph(4), s.ph(5), s.ph(6), s.ph(7), s.ph(8), s.ph(9), s.ph(10), s.ph(11), s.ph(12))
+				"annotation, docdate, lang, lang_code, restricted, content_key) "+
+				"VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
+			s.ph(1), s.ph(2), s.ph(3), s.ph(4), s.ph(5), s.ph(6), s.ph(7), s.ph(8), s.ph(9), s.ph(10), s.ph(11), s.ph(12), s.ph(13))
 		var id int64
 		if err := tx.QueryRowContext(ctx, insQ, catalogID, b.Filename, path, b.Format, b.Size,
 			title, searchTitle, b.Annotation, b.DocDate, b.Lang, langCodeOf(searchTitle),
-			restrictedFlag(b.Restricted)).Scan(&id); err != nil {
+			restrictedFlag(b.Restricted), keyToSet).Scan(&id); err != nil {
 			return 0, false, false, fmt.Errorf("store: insert book: %w", err)
 		}
 		return id, true, false, nil
 	default:
 		return 0, false, false, fmt.Errorf("store: lookup book: %w", err)
+	}
+}
+
+// bookByContentKey ищет книгу по ключу содержимого и решает, что это:
+// переезд (файл на прежнем месте отсутствует — запись переносится на новый
+// путь) или дубликат (файл на месте — путь остаётся прежним).
+// Возвращает id книги (0 — книги с таким ключом нет).
+func (s *DBStore) bookByContentKey(ctx context.Context, tx *sql.Tx, key, path, filename string) (id int64, manualGenres, moved bool, err error) {
+	q := fmt.Sprintf("SELECT id, path, filename, genres_manual FROM books WHERE content_key = %s", s.ph(1))
+	var oldPath, oldFilename string
+	var manual int
+	err = tx.QueryRowContext(ctx, q, key).Scan(&id, &oldPath, &oldFilename, &manual)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, false, false, nil
+	}
+	if err != nil {
+		return 0, false, false, fmt.Errorf("store: lookup book by content key: %w", err)
+	}
+	if oldPath == path && oldFilename == filename {
+		return id, manual != 0, true, nil
+	}
+	if s.bookFileExists(oldPath, oldFilename) {
+		// Файл на прежнем месте — значит, встретился дубликат.
+		return id, manual != 0, false, nil
+	}
+	upd := fmt.Sprintf("UPDATE books SET path = %s, filename = %s, updated_at = CURRENT_TIMESTAMP WHERE id = %s", s.ph(1), s.ph(2), s.ph(3))
+	if _, err := tx.ExecContext(ctx, upd, path, filename, id); err != nil {
+		return 0, false, false, fmt.Errorf("store: move book to new path: %w", err)
+	}
+	return id, manual != 0, true, nil
+}
+
+// bookFileExists проверяет, что файл книги ещё лежит на месте.
+// Нужен, чтобы отличить переезд от дубликата: у дубликата оригинал на месте.
+func (s *DBStore) bookFileExists(path, filename string) bool {
+	if s.libRoot == "" {
+		// Корень библиотеки не задан (тесты, нестандартная установка):
+		// считаем, что файл на месте, и путь не переносим.
+		return true
+	}
+	base := s.diskBookPath(path)
+	if fi, err := os.Stat(filepath.Join(base, filepath.FromSlash(filename))); err == nil && !fi.IsDir() {
+		return true
+	}
+	// Книга внутри ZIP: filename — путь записи, а на диске лежит архив.
+	if fi, err := os.Stat(base); err == nil && fi.Mode().IsRegular() {
+		return true
+	}
+	return false
+}
+
+// freeContentKey возвращает ключ, который можно записать в книгу id (0 —
+// новая книга): пустой, если ключ никому не принадлежит или принадлежит ей.
+func (s *DBStore) freeContentKey(ctx context.Context, tx *sql.Tx, key string, id int64) string {
+	if key == "" {
+		return ""
+	}
+	q := fmt.Sprintf("SELECT id FROM books WHERE content_key = %s", s.ph(1))
+	var owner int64
+	switch err := tx.QueryRowContext(ctx, q, key).Scan(&owner); {
+	case errors.Is(err, sql.ErrNoRows):
+		return key
+	case err == nil && (id == 0 || owner == id):
+		return key
+	default:
+		return ""
 	}
 }
 

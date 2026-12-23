@@ -22,6 +22,7 @@ import (
 
 	"github.com/iAHTOH/eopds/internal/events/emit"
 	"github.com/iAHTOH/eopds/internal/media/bookformat"
+	"github.com/iAHTOH/eopds/internal/media/contentkey"
 	"github.com/iAHTOH/eopds/internal/media/fb2"
 	meta "github.com/iAHTOH/eopds/internal/media/metadata"
 	"github.com/iAHTOH/eopds/internal/platform/logx"
@@ -407,6 +408,8 @@ func produce(opts Options, jobs chan<- job, em *emit.Emitter, log *logx.Logger, 
 // в архиве общая, и два одновременных чтения из одного 15-гигабайтного
 // файла давали столько же, сколько одно (замерено).
 type zipEntry struct {
+	// key — ключ содержимого записи (по заголовку ZIP, без распаковки).
+	key            string
 	archiveRel     string // путь к архиву относительно Root (идёт в БД)
 	legacyFilename string
 	name           string // имя файла внутри архива
@@ -437,7 +440,7 @@ func emitFileBook(j job, opts Options, em *emit.Emitter, log *logx.Logger, stats
 	format = strings.TrimPrefix(format, ".")
 
 	parseStart := time.Now()
-	data, err := parseBookFile(ctxOf(opts), absPath, format, size, log)
+	data, key, err := parseBookFile(ctxOf(opts), absPath, format, size, log)
 	addNS(&stats.fileParseNS, time.Since(parseStart))
 	if ctxOf(opts).Err() != nil {
 		return
@@ -464,6 +467,7 @@ func emitFileBook(j job, opts Options, em *emit.Emitter, log *logx.Logger, stats
 		Filename:    name,
 		Format:      format,
 		Size:        size,
+		ContentKey:  key,
 		MTime:       j.mtime,
 		Title:       data.Title,
 		Missing:     missing,
@@ -588,6 +592,7 @@ func processZip(j job, opts Options, em *emit.Emitter, log *logx.Logger, stats *
 
 		select {
 		case entries <- zipEntry{
+			key:            contentkey.KeyZipEntry(f),
 			archiveRel:     archiveRel,
 			name:           f.Name,
 			legacyFilename: legacyFilename,
@@ -638,7 +643,7 @@ func parseOtherZipEntry(ctx context.Context, f *zip.File, archive, legacy, forma
 	defer reader.Close()
 	data := readOtherMetadata(ctx, reader, int64(f.UncompressedSize64), format, archive+"/"+f.Name, log)
 	if ctx.Err() == nil {
-		emitArchiveBook(zipEntry{archiveRel: archive, legacyFilename: legacy, name: f.Name, format: format, size: int64(f.UncompressedSize64)}, data, em, stats)
+		emitArchiveBook(zipEntry{key: contentkey.KeyZipEntry(f), archiveRel: archive, legacyFilename: legacy, name: f.Name, format: format, size: int64(f.UncompressedSize64)}, data, em, stats)
 	}
 }
 
@@ -649,7 +654,7 @@ func emitArchiveBook(e zipEntry, data meta.BookData, em *emit.Emitter, stats *St
 	em.Write(meta.Record{
 		Kind: meta.KindBook, CatalogType: CatZip, RelPath: e.archiveRel,
 		Filename: e.name, LegacyFilename: e.legacyFilename, Format: e.format,
-		Size: e.size, BookPath: e.archiveRel, Title: data.Title, Lang: data.Lang,
+		Size: e.size, ContentKey: e.key, BookPath: e.archiveRel, Title: data.Title, Lang: data.Lang,
 		DocDate: data.DocDate, Annotation: data.Annotation, Authors: data.Authors,
 		Genres: data.Genres, Series: data.Series, Missing: missing,
 	})
@@ -676,16 +681,31 @@ func unchanged(opts Options, relPath string, info os.FileInfo) bool {
 	return unchangedKey(opts, relPath, info)
 }
 
-func parseBookFile(ctx context.Context, absPath, format string, size int64, log *logx.Logger) (meta.BookData, error) {
+// parseBookFile читает метаданные книги и считает ключ её содержимого.
+// Ключ берётся с того же открытого файла: два коротких чтения по краям,
+// без повторного открытия.
+func parseBookFile(ctx context.Context, absPath, format string, size int64, log *logx.Logger) (meta.BookData, string, error) {
 	f, err := os.Open(absPath)
 	if err != nil {
-		return meta.BookData{}, err
+		return meta.BookData{}, "", err
 	}
 	defer f.Close()
-	if format == "fb2" {
-		return fb2.Parse(f)
+	key, kerr := contentkey.KeyFile(f, size)
+	if kerr != nil {
+		// Ключ не критичен для импорта: книгу всё равно добавляем.
+		log.Debugf("walk", "content key unavailable for %s: %v", absPath, kerr)
+		key = ""
 	}
-	return readOtherMetadata(ctx, f, size, format, absPath, log), ctx.Err()
+	if key != "" {
+		if _, err := f.Seek(0, io.SeekStart); err != nil {
+			return meta.BookData{}, "", err
+		}
+	}
+	if format == "fb2" {
+		data, err := fb2.Parse(f)
+		return data, key, err
+	}
+	return readOtherMetadata(ctx, f, size, format, absPath, log), key, ctx.Err()
 }
 
 func readOtherMetadata(ctx context.Context, r io.Reader, size int64, format, source string, log *logx.Logger) meta.BookData {
