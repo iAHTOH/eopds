@@ -93,22 +93,51 @@ func tableExists(ctx context.Context, db *sql.DB, d Dialect, name string) (bool,
 	return ok, nil
 }
 
-func appliedVersions(ctx context.Context, db *sql.DB) (map[int]bool, error) {
-	rows, err := db.QueryContext(ctx, `SELECT version FROM schema_migrations`)
+// appliedMigrations читает журнал применённых миграций: версия → описание
+// (для встроенных миграций это имя файла).
+func appliedMigrations(ctx context.Context, db *sql.DB) (map[int]string, error) {
+	rows, err := db.QueryContext(ctx, `SELECT version, COALESCE(description, '') FROM schema_migrations`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 
-	applied := make(map[int]bool)
+	applied := make(map[int]string)
 	for rows.Next() {
 		var v int
-		if err := rows.Scan(&v); err != nil {
+		var name string
+		if err := rows.Scan(&v, &name); err != nil {
 			return nil, err
 		}
-		applied[v] = true
+		applied[v] = strings.TrimSpace(name)
 	}
 	return applied, rows.Err()
+}
+
+// checkAppliedNames предупреждает, когда запись журнала описывает не ту
+// миграцию, что файл с тем же номером. Так бывает после перенумерации:
+// например, версия 13 в старом журнале — 0013_read_voice.sql, а в новом
+// наборе это baseline. Считать такую версию применённой нельзя: изменения
+// файла с этим номером в БД не попали, и молчать об этом не стоит.
+func checkAppliedNames(applied map[int]string, migs []migration, log Logger) {
+	if log == nil {
+		return
+	}
+	for _, m := range migs {
+		have, ok := applied[m.version]
+		if !ok || have == "" || have == m.name || strings.Contains(have, "baseline") {
+			continue
+		}
+		msg := fmt.Sprintf("версия %d записана в журнале как %q, ожидается %s: "+
+			"миграция с этим номером в БД не применялась", m.version, have, m.name)
+		if w, ok := log.(interface {
+			Warnf(module, format string, args ...any)
+		}); ok {
+			w.Warnf("migrate", "%s", msg)
+			continue
+		}
+		log.Infof("migrate", "%s", msg)
+	}
 }
 
 // recordApplied фиксирует миграцию в schema_migrations.
@@ -145,10 +174,14 @@ func applyMigrations(ctx context.Context, db *sql.DB, d Dialect, migs []migratio
 
 	applied := make(map[int]bool)
 	if has {
-		applied, err = appliedVersions(ctx, db)
+		names, err := appliedMigrations(ctx, db)
 		if err != nil {
 			return 0, fmt.Errorf("migrate: read applied versions: %w", err)
 		}
+		for v := range names {
+			applied[v] = true
+		}
+		checkAppliedNames(names, migs, log)
 	}
 
 	// Схлопнутые миграции: если БД остановилась на промежуточной версии, а
