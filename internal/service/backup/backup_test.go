@@ -1,6 +1,8 @@
 package backup
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -53,8 +55,8 @@ func TestCreateLoadEncrypted(t *testing.T) {
 	if !res.Encrypted || res.Size == 0 {
 		t.Fatalf("итог создания: %+v", res)
 	}
-	if !strings.HasPrefix(res.Name, filePrefix) || !strings.HasSuffix(res.Name, fileSuffix) {
-		t.Errorf("имя файла копии: %q", res.Name)
+	if res.Name != "20270501-120000.eopds" {
+		t.Errorf("имя файла копии: %q, ожидалось 20270501-120000.eopds", res.Name)
 	}
 
 	// Без пароля содержимое не прочитать.
@@ -179,5 +181,177 @@ func TestVerifyFindsBrokenCopy(t *testing.T) {
 		if strings.Contains(is.File, "20200101") && is.Level != "error" {
 			t.Errorf("испорченный файл: %+v", is)
 		}
+	}
+}
+
+// Копия всегда zip-архив с расширением .eopds, а копия прежнего формата
+// (.json без архива) читается, попадает в список и проверяется наравне.
+func TestCopyIsZipAndLegacyReadable(t *testing.T) {
+	st := openTestStore(t)
+	ctx := context.Background()
+	dir := t.TempDir()
+	now := time.Date(2027, 5, 1, 12, 0, 0, 0, time.UTC)
+
+	res, err := Create(ctx, st, Options{Dir: dir, Password: "", Now: now})
+	if err != nil {
+		t.Fatalf("создание копии: %v", err)
+	}
+	if !strings.HasSuffix(res.Name, ".eopds") {
+		t.Fatalf("имя копии: %q, ожидалось расширение .eopds", res.Name)
+	}
+	arch, err := os.ReadFile(res.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zr, err := zip.NewReader(bytes.NewReader(arch), int64(len(arch)))
+	if err != nil {
+		t.Fatalf("копия не zip-архив: %v", err)
+	}
+	if len(zr.File) != 1 || zr.File[0].Name != innerName {
+		t.Fatalf("содержимое архива: %+v", zr.File)
+	}
+	// Конверт из архива — то же, что читает Load.
+	rc, err := zr.File[0].Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var envBuf bytes.Buffer
+	if _, err := envBuf.ReadFrom(rc); err != nil {
+		t.Fatal(err)
+	}
+	_ = rc.Close()
+
+	// Копия прежнего формата: тот же конверт, но обычным файлом .json.
+	legacyName := "eopds-users-20200101-000000.json"
+	if err := os.WriteFile(filepath.Join(dir, legacyName), envBuf.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	copies, err := List(dir)
+	if err != nil {
+		t.Fatalf("список копий: %v", err)
+	}
+	seen := map[string]Copy{}
+	for _, c := range copies {
+		seen[c.Name] = c
+	}
+	if len(copies) != 2 {
+		t.Fatalf("копий в списке: %d, ожидалось 2 (%+v)", len(copies), copies)
+	}
+	if seen[res.Name].Legacy {
+		t.Errorf("новый архив помечен прежним форматом: %+v", seen[res.Name])
+	}
+	if !seen[legacyName].Legacy || !seen[legacyName].Readable {
+		t.Errorf("старая копия .json: %+v", seen[legacyName])
+	}
+	if _, _, err := Load(filepath.Join(dir, legacyName), ""); err != nil {
+		t.Fatalf("чтение старой копии: %v", err)
+	}
+	// Обе копии читаются проверкой: ошибок нет (пустая тестовая база без
+	// пользователей даёт только замечание).
+	issues, err := Verify(ctx, dir, "", nil)
+	if err != nil {
+		t.Fatalf("проверка копий: %v", err)
+	}
+	for _, is := range issues {
+		if is.Level == "error" {
+			t.Errorf("замечание-ошибка на нормальной копии: %+v", is)
+		}
+	}
+	// Тома прежнего резервного копирования (books-NNNN.zip) копиями не
+	// считаются и в счётчике томов видны отдельно.
+	if err := os.WriteFile(filepath.Join(dir, "books-0001.zip"), []byte("PK"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if n := LegacyCount(dir); n != 1 {
+		t.Errorf("томов старого формата: %d, ожидался 1", n)
+	}
+	if copies, _ := List(dir); len(copies) != 2 {
+		t.Errorf("после тома старого формата копий: %d, ожидалось 2", len(copies))
+	}
+}
+
+// Битый архив и архив не от eopds: понятные ошибки чтения и замечания
+// проверки, а не молчаливый пропуск.
+func TestBrokenArchiveAndForeignZip(t *testing.T) {
+	dir := t.TempDir()
+	broken := "20210101-000000.eopds"
+	if err := os.WriteFile(filepath.Join(dir, broken), []byte("PK\x03\x04мусор"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var foreign bytes.Buffer
+	zw := zip.NewWriter(&foreign)
+	w, err := zw.Create("readme.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Write([]byte("не наша копия")); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	other := "20210102-000000.eopds"
+	if err := os.WriteFile(filepath.Join(dir, other), foreign.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, _, err := Load(filepath.Join(dir, broken), ""); err == nil {
+		t.Error("битый архив прочитан без ошибки")
+	}
+	_, _, err = Load(filepath.Join(dir, other), "")
+	if err == nil || !strings.Contains(err.Error(), innerName) {
+		t.Errorf("чужой архив: %v", err)
+	}
+
+	issues, err := Verify(context.Background(), dir, "", nil)
+	if err != nil {
+		t.Fatalf("проверка: %v", err)
+	}
+	if len(issues) != 2 {
+		t.Fatalf("замечаний: %d, ожидалось 2 (%+v)", len(issues), issues)
+	}
+	for _, is := range issues {
+		if is.Level != "error" {
+			t.Errorf("замечание не ошибка: %+v", is)
+		}
+	}
+
+	// Список показывает оба файла с пометкой, что шапка не разобрана.
+	copies, err := List(dir)
+	if err != nil || len(copies) != 2 {
+		t.Fatalf("список: %v %+v", err, copies)
+	}
+	for _, c := range copies {
+		if c.Readable || c.Err == "" {
+			t.Errorf("битая копия в списке: %+v", c)
+		}
+	}
+}
+
+// Имя копии: ГГГГММДД-ЧЧММСС.eopds (с номером при совпадении секунд) или
+// прежний формат eopds-users-*.json; посторонние файлы копиями не считаются.
+func TestIsCopyName(t *testing.T) {
+	yes := []string{
+		"20261223-135058.eopds",
+		"20261223-135058-1.eopds",
+		"eopds-users-20261223-135058.json",
+	}
+	no := []string{
+		"notes.txt", "20261223-135058.zip", "20261223-135058.json",
+		"eopds-users-20261223-135058.eopds", "копия.eopds", "eopds-backup.json",
+		"../20261223-135058.eopds",
+	}
+	for _, n := range yes {
+		if !IsCopyName(n) {
+			t.Errorf("%q не признано копией", n)
+		}
+	}
+	for _, n := range no {
+		if IsCopyName(n) {
+			t.Errorf("%q признано копией, а не должно", n)
+		}
+	}
+	if got := DisplayName("20261223-135058.eopds"); got != "20261223-135058" {
+		t.Errorf("DisplayName: %q", got)
 	}
 }

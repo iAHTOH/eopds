@@ -215,13 +215,19 @@ func TestBackupRunCreatesCopy(t *testing.T) {
 	if copies[0].Books != 1 || copies[0].Rows == 0 {
 		t.Fatalf("описание копии: %+v", copies[0])
 	}
-	// Страница показывает файл копии и форму восстановления.
+	// Страница показывает имя копии без расширения и форму восстановления;
+	// полное имя файла уходит в ссылку скачивания.
+	display := backup.DisplayName(copies[0].Name)
 	w = do(t, srv, http.MethodGet, "/settings?sec=backup", nil, hdr)
 	body := w.Body.String()
-	for _, want := range []string{copies[0].Name, "bk-progress", `name="confirm"`} {
+	for _, want := range []string{display, "bk-progress", `name="confirm"`,
+		"/settings/backup/download?name=" + copies[0].Name} {
 		if !strings.Contains(body, want) {
 			t.Errorf("на странице нет %q", want)
 		}
+	}
+	if strings.Contains(body, ">"+copies[0].Name+"<") {
+		t.Error("в таблице копий видно расширение файла")
 	}
 }
 
@@ -380,9 +386,10 @@ func TestBackupVerifyAndErrorOnPage(t *testing.T) {
 		t.Error("страница не показала итог проверки")
 	}
 
-	// Битая копия: проверка сообщает о замечании, страница его показывает.
+	// Битая копия: проверка сообщает о замечании, страница его показывает
+	// (имя копии в интерфейсе — без расширения).
 	dir := srv.cfg.BackupStorage()
-	if err := os.WriteFile(filepath.Join(dir, "eopds-users-20200101-000000.json"), []byte("{битый"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "20200101-000000.eopds"), []byte("PK\x03\x04битый"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	w = do(t, srv, http.MethodPost, "/settings/backup/verify", nil, hdr)
@@ -395,13 +402,13 @@ func TestBackupVerifyAndErrorOnPage(t *testing.T) {
 	}
 	w = do(t, srv, http.MethodGet, "/settings?sec=backup", nil, hdr)
 	body := w.Body.String()
-	if !strings.Contains(body, "Verification issues") || !strings.Contains(body, "eopds-users-20200101-000000.json") {
+	if !strings.Contains(body, "Verification issues") || !strings.Contains(body, "20200101-000000") {
 		t.Error("страница не показала замечание проверки")
 	}
 
 	// Восстановление из битой копии: ошибка видна на странице.
 	w = do(t, srv, http.MethodPost, "/settings/backup/restore", url.Values{
-		"name":    {"eopds-users-20200101-000000.json"},
+		"name":    {"20200101-000000.eopds"},
 		"confirm": {"1"},
 	}, hdr)
 	if w.Code != http.StatusSeeOther {
@@ -413,5 +420,157 @@ func TestBackupVerifyAndErrorOnPage(t *testing.T) {
 	w = do(t, srv, http.MethodGet, "/settings?sec=backup", nil, hdr)
 	if !strings.Contains(w.Body.String(), "alert-err") {
 		t.Error("страница не показала ошибку операции")
+	}
+}
+
+// Скачивание копии: отдаётся тот же файл с именем в заголовке, постороннее
+// имя отклоняется, пропавший файл — 404.
+func TestBackupDownload(t *testing.T) {
+	srv, _, _ := backupTestServer(t)
+	hdr := map[string]string{"Authorization": "Basic " + basicAuth("root", "password")}
+	if w := do(t, srv, http.MethodPost, "/settings/backup/run", nil, hdr); w.Code != http.StatusSeeOther {
+		t.Fatalf("POST /settings/backup/run: %d", w.Code)
+	}
+	if view := waitBackupOperation(t, srv, hdr); view.Error != "" {
+		t.Fatalf("копирование с ошибкой: %s", view.Error)
+	}
+	dir := srv.cfg.BackupStorage()
+	copies, err := backup.List(dir)
+	if err != nil || len(copies) != 1 {
+		t.Fatalf("копии: %v %v", copies, err)
+	}
+	name := copies[0].Name
+	if !strings.HasSuffix(name, ".eopds") {
+		t.Fatalf("имя копии: %q, ожидался архив .eopds", name)
+	}
+	want, err := os.ReadFile(filepath.Join(dir, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	w := do(t, srv, http.MethodGet, "/settings/backup/download?name="+url.QueryEscape(name), nil, hdr)
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET download: %d %s", w.Code, w.Body.String())
+	}
+	if got := w.Body.Bytes(); string(got) != string(want) {
+		t.Errorf("скачан другой файл: %d байт вместо %d", len(got), len(want))
+	}
+	if cd := w.Header().Get("Content-Disposition"); !strings.Contains(cd, "attachment") || !strings.Contains(cd, name) {
+		t.Errorf("Content-Disposition: %q", cd)
+	}
+	if ct := w.Header().Get("Content-Type"); ct != "application/octet-stream" {
+		t.Errorf("Content-Type: %q", ct)
+	}
+	if cc := w.Header().Get("Cache-Control"); cc != "no-store" {
+		t.Errorf("Cache-Control: %q", cc)
+	}
+
+	// Копия прежнего формата (.json) скачивается так же.
+	legacy := "eopds-users-20200101-000000.json"
+	if err := os.WriteFile(filepath.Join(dir, legacy), want, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	w = do(t, srv, http.MethodGet, "/settings/backup/download?name="+url.QueryEscape(legacy), nil, hdr)
+	if w.Code != http.StatusOK || w.Body.Len() == 0 {
+		t.Errorf("скачивание копии прежнего формата: %d", w.Code)
+	}
+
+	// Чужое имя: не файл копии, выход из каталога, пропавший файл.
+	for _, bad := range []string{"passwd", "../config.json", "eopds-users-20200101-000000.txt", ""} {
+		w = do(t, srv, http.MethodGet, "/settings/backup/download?name="+url.QueryEscape(bad), nil, hdr)
+		if w.Code != http.StatusBadRequest {
+			t.Errorf("имя %q: код %d, ожидался 400", bad, w.Code)
+		}
+	}
+	w = do(t, srv, http.MethodGet, "/settings/backup/download?name=20200102-000000.eopds", nil, hdr)
+	if w.Code != http.StatusNotFound {
+		t.Errorf("пропавший файл: код %d, ожидался 404", w.Code)
+	}
+}
+
+// Удаление копии из интерфейса: без подтверждения файл остаётся, с
+// подтверждением — исчезает; посторонние файлы каталога не трогаются.
+func TestBackupDelete(t *testing.T) {
+	srv, _, _ := backupTestServer(t)
+	hdr := map[string]string{"Authorization": "Basic " + basicAuth("root", "password")}
+	if w := do(t, srv, http.MethodPost, "/settings/backup/run", nil, hdr); w.Code != http.StatusSeeOther {
+		t.Fatalf("POST /settings/backup/run: %d", w.Code)
+	}
+	if view := waitBackupOperation(t, srv, hdr); view.Error != "" {
+		t.Fatalf("копирование с ошибкой: %s", view.Error)
+	}
+	dir := srv.cfg.BackupStorage()
+	copies, err := backup.List(dir)
+	if err != nil || len(copies) != 1 {
+		t.Fatalf("копии: %v %v", copies, err)
+	}
+	name := copies[0].Name
+	// Посторонний файл в каталоге хранения удалить нельзя.
+	foreign := filepath.Join(dir, "notes.txt")
+	if err := os.WriteFile(foreign, []byte("не копия"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Кнопка «Удалить» есть в строке копии на странице.
+	w := do(t, srv, http.MethodGet, "/settings?sec=backup", nil, hdr)
+	body := w.Body.String()
+	for _, want := range []string{`action="/settings/backup/delete"`, "/settings/backup/download?name=" + name} {
+		if !strings.Contains(body, want) {
+			t.Errorf("на странице нет %q", want)
+		}
+	}
+
+	// Без подтверждения файл остаётся.
+	w = do(t, srv, http.MethodPost, "/settings/backup/delete", url.Values{"name": {name}}, hdr)
+	if w.Code != http.StatusSeeOther {
+		t.Fatalf("POST delete без подтверждения: %d", w.Code)
+	}
+	if loc := w.Header().Get("Location"); !strings.Contains(loc, "bk=delete_confirm") {
+		t.Errorf("ожидался отказ без подтверждения, получено %q", loc)
+	}
+	if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
+		t.Fatalf("копия исчезла без подтверждения: %v", err)
+	}
+
+	// Посторонний файл не удаляется даже с подтверждением.
+	w = do(t, srv, http.MethodPost, "/settings/backup/delete", url.Values{
+		"name": {"notes.txt"}, "confirm": {"1"},
+	}, hdr)
+	if loc := w.Header().Get("Location"); !strings.Contains(loc, "bk=delete_no_name") {
+		t.Errorf("посторонний файл: %q", loc)
+	}
+	if _, err := os.Stat(foreign); err != nil {
+		t.Errorf("посторонний файл удалён: %v", err)
+	}
+
+	// С подтверждением копия удаляется, страница сообщает об этом и её
+	// больше нет в списке.
+	w = do(t, srv, http.MethodPost, "/settings/backup/delete", url.Values{
+		"name": {name}, "confirm": {"1"},
+	}, hdr)
+	if w.Code != http.StatusSeeOther {
+		t.Fatalf("POST delete: %d", w.Code)
+	}
+	if loc := w.Header().Get("Location"); !strings.Contains(loc, "bk=deleted") {
+		t.Errorf("редирект после удаления: %q", loc)
+	}
+	if _, err := os.Stat(filepath.Join(dir, name)); !os.IsNotExist(err) {
+		t.Fatalf("файл копии остался: %v", err)
+	}
+	w = do(t, srv, http.MethodGet, "/settings?sec=backup&bk=deleted", nil, hdr)
+	body = w.Body.String()
+	if !strings.Contains(body, "Copy deleted.") {
+		t.Error("страница не показала, что копия удалена")
+	}
+	if strings.Contains(body, name) {
+		t.Error("удалённая копия осталась в списке")
+	}
+
+	// Пропавший файл: понятная плашка, а не молчание.
+	w = do(t, srv, http.MethodPost, "/settings/backup/delete", url.Values{
+		"name": {name}, "confirm": {"1"},
+	}, hdr)
+	if loc := w.Header().Get("Location"); !strings.Contains(loc, "bk=delete_missing") {
+		t.Errorf("повторное удаление: %q", loc)
 	}
 }

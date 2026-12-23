@@ -29,6 +29,7 @@ EOPDS (Easy OPDS) — личная библиотека электронных �
 - [Журнал приложения](admin/logging.md)
 - [События системы](admin/system-events.md)
 - [Обновление из интерфейса](admin/self-update.md)
+- [Резервное копирование](admin/backup.md)
 - [HTTP API](admin/api.md)
 - [Локализация и темы](admin/i18n-themes.md)
 

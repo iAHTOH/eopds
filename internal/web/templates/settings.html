@@ -1217,11 +1217,12 @@
 <header class="card-head">
   <h1>{{T "settings.nav_backup"}}</h1>
   <p class="muted">{{T "bk.subtitle"}}</p>
+  <p class="help-more"><a href="/help/admin/backup#settings-backup">{{T "help.more"}}</a></p>
 </header>
 
 {{$flash := .BackupFlash}}
 {{if $flash}}
-<div class="alert {{if or (eq $flash "saved") (eq $flash "started") (eq $flash "verify_started") (eq $flash "restore_started")}}alert-ok{{else if or (eq $flash "busy") (eq $flash "restore_confirm") (eq $flash "restore_no_name")}}alert-warn{{else if eq $flash "failed"}}alert-err{{end}}" role="status">
+<div class="alert {{if or (eq $flash "saved") (eq $flash "started") (eq $flash "verify_started") (eq $flash "restore_started") (eq $flash "deleted")}}alert-ok{{else if or (eq $flash "busy") (eq $flash "restore_confirm") (eq $flash "restore_no_name") (eq $flash "delete_confirm") (eq $flash "delete_no_name") (eq $flash "delete_missing")}}alert-warn{{else if or (eq $flash "failed") (eq $flash "delete_failed")}}alert-err{{end}}" role="status">
   {{T (printf "bk.flash.%s" $flash)}}
 </div>
 {{end}}
@@ -1325,7 +1326,7 @@
   <p class="muted small">{{T "bk.howto"}}</p>
 </section>
 
-<h2 class="section-title">{{T "bk.copies_title"}}</h2>
+<h2 class="section-title" id="backup-copies">{{T "bk.copies_title"}}</h2>
 {{if .BackupListErr}}
 <div class="alert alert-err" role="alert">{{.BackupListErr}}</div>
 {{end}}
@@ -1347,17 +1348,30 @@
       <th>{{T "bk.col_books"}}</th>
       <th>{{T "bk.col_size"}}</th>
       <th>{{T "bk.col_enc"}}</th>
+      <th>{{T "bk.col_actions"}}</th>
     </tr>
   </thead>
   <tbody>
     {{range .BackupCopies}}
     <tr>
-      <td><code>{{.Name}}</code>{{if .Err}} <span class="muted small">({{.Err}})</span>{{end}}</td>
+      <td><code>{{.Display}}</code>
+        {{if .Legacy}}<span class="badge badge-moderator" title="{{T "bk.legacy_format_hint"}}">{{T "bk.legacy_format"}}</span>{{end}}
+        {{if .Err}} <span class="muted small">({{.Err}})</span>{{end}}</td>
       <td>{{if .Created}}{{.Created}}{{else}}—{{end}}</td>
       <td>{{.Users}}</td>
       <td>{{.Books}}</td>
       <td>{{.Size}}</td>
       <td>{{if .Encrypted}}{{T "bk.yes"}}{{else}}{{T "bk.no"}}{{end}}</td>
+      <td class="bk-actions">
+        <a class="btn btn-sm" href="/settings/backup/download?name={{.Name}}">{{T "bk.download"}}</a>
+        <form method="post" action="/settings/backup/delete" class="inline-form"
+              onsubmit="return confirm('{{T "bk.delete_confirm"}}');">
+          {{csrfField $}}
+          <input type="hidden" name="name" value="{{.Name}}">
+          <input type="hidden" name="confirm" value="1">
+          <button type="submit" class="btn btn-sm btn-dark-danger">{{T "bk.delete"}}</button>
+        </form>
+      </td>
     </tr>
     {{end}}
   </tbody>
@@ -1375,7 +1389,7 @@
     <div class="field">
       <label class="row"><span>{{T "bk.col_name"}}</span>
         <select name="name">
-          {{range .BackupCopies}}<option value="{{.Name}}">{{.Name}} — {{.Created}}</option>{{end}}
+          {{range .BackupCopies}}<option value="{{.Name}}">{{.Display}} — {{.Created}}{{if .Legacy}} ({{T "bk.legacy_format"}}){{end}}</option>{{end}}
         </select>
       </label>
     </div>

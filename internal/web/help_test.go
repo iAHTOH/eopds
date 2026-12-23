@@ -81,6 +81,31 @@ func TestHelpGuide(t *testing.T) {
 	}
 }
 
+// Глава о резервном копировании есть в руководстве, её якорь ведёт со
+// страницы раздела настроек, а текст показывает формат .eopds.
+func TestHelpBackupChapter(t *testing.T) {
+	srv, _ := newTestServer(t)
+	w := do(t, srv, http.MethodGet, "/help", nil, nil)
+	if !strings.Contains(w.Body.String(), "/help/admin/backup") {
+		t.Error("/help: нет главы о резервном копировании")
+	}
+	w = do(t, srv, http.MethodGet, "/help/admin/backup", nil, nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("/help/admin/backup: статус %d", w.Code)
+	}
+	body := w.Body.String()
+	for _, want := range []string{
+		"Резервное копирование пользовательских данных",
+		`id="settings-backup"`,
+		".eopds",
+		"eopds-backup.json",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("/help/admin/backup: нет %q", want)
+		}
+	}
+}
+
 // Руководство доступно без входа и не зависит от состояния библиотеки.
 func TestHelpPublicWithoutStore(t *testing.T) {
 	srv, _ := newTestServer(t)

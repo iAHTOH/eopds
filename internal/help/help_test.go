@@ -114,6 +114,7 @@ func TestExplicitAnchors(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string][]string{
+		"admin/backup":           {"settings-backup"},
 		"admin/i18n-themes":      {"settings-general"},
 		"admin/scanner":          {"settings-scan"},
 		"admin/self-update":      {"settings-updates"},
