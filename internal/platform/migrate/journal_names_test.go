@@ -30,7 +30,7 @@ func TestApplyRestoresBrandingAfterRenumbering(t *testing.T) {
 	// Имитируем установку со старым журналом: 13 — read_voice, 14 — content_key,
 	// миграции 15 нет, таблицы branding нет (в старом baseline её не было).
 	if _, err := db.ExecContext(ctx, `UPDATE schema_migrations SET description = '0013_read_voice.sql' WHERE version = 13;
-		DELETE FROM schema_migrations WHERE version = 15;
+		DELETE FROM schema_migrations WHERE version >= 15;
 		DROP TABLE branding;`); err != nil {
 		t.Fatalf("подготовка старого журнала: %v", err)
 	}
@@ -40,8 +40,8 @@ func TestApplyRestoresBrandingAfterRenumbering(t *testing.T) {
 	if err != nil {
 		t.Fatalf("apply: %v", err)
 	}
-	if n != 1 {
-		t.Errorf("применено миграций %d, ожидалась 1 (0015)", n)
+	if n != 2 {
+		t.Errorf("применено миграций %d, ожидались 2 (0015 и 0016)", n)
 	}
 	var warns int
 	for _, w := range log.warns {
@@ -59,8 +59,25 @@ func TestApplyRestoresBrandingAfterRenumbering(t *testing.T) {
 	if rows != 1 {
 		t.Errorf("строка брендирования не создана: %d", rows)
 	}
-	if v, err := CurrentVersion(ctx, db, DialectSQLite); err != nil || v != 15 {
-		t.Errorf("schema_version = %d (%v), ожидалось 15", v, err)
+	if v, err := CurrentVersion(ctx, db, DialectSQLite); err != nil || v != 16 {
+		t.Errorf("schema_version = %d (%v), ожидалось 16", v, err)
+	}
+
+	// Миграция 16 приводит запись журнала к baseline: следующий запуск
+	// обходится без предупреждений о чужой записи версии 13.
+	quiet := &warnLogger{}
+	if _, err := Apply(ctx, db, DialectSQLite, quiet); err != nil {
+		t.Fatalf("повторный apply: %v", err)
+	}
+	var description string
+	if err := db.QueryRowContext(ctx, `SELECT description FROM schema_migrations WHERE version = 13`).Scan(&description); err != nil {
+		t.Fatalf("чтение журнала: %v", err)
+	}
+	if !strings.Contains(description, "baseline") {
+		t.Errorf("запись версии 13 не выровнена: %q", description)
+	}
+	if len(quiet.warns) != 0 {
+		t.Errorf("после выравнивания журнала предупреждения: %v", quiet.warns)
 	}
 }
 
