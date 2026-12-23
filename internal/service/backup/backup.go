@@ -1,444 +1,491 @@
-// Package backup делает резервные копии книг библиотеки.
+// Package backup делает резервные копии пользовательских данных eopds.
 //
-// Копия — это набор томов: архивы books-NNNN.zip с файлами книг и
-// паспортом (passport.json) внутри, а рядом — books-NNNN.json с кратким
-// описанием тома (без пароля, чтобы состав копии был виден и без него).
+// В копию попадает только то, что внесли люди и что нельзя получить
+// повторным сканированием библиотеки: пользователи и их профили, полки,
+// закладки, оценки, отзывы, прогресс чтения, история скачиваний, личные
+// сообщения, привязки мессенджеров, приглашения и заявки, настройки,
+// брендинг, ручные жанры. Книги и результаты сканирования (авторы, жанры
+// справочника, серии, обложки, каталоги) в копию не входят.
 //
-// Тома неизменяемы: содержимое тома определяется набором книг в нём
-// (ключ книги — её содержимое, см. internal/media/contentkey), поэтому
-// новый прогон дописывает только новые книги, а не переписывает старые
-// тома. Удалить устаревшие тома можно как обычные файлы.
+// Ссылки на книги хранятся по ключу содержимого (content_key): после
+// переустановки и сканирования идентификаторы книг будут другими, а ключ
+// останется прежним. Книги едут скелетами (ключ, путь, имя файла), поэтому
+// полки и закладки восстанавливаются сразу, а метаданные подтянет первое
+// сканирование в ту же запись.
 //
-// В паспорте каждой книги есть её ключ содержимого, метаданные и
-// контрольная сумма файла: по ключу книга сопоставляется с библиотекой
-// при восстановлении, по сумме проверяется целостность архива.
+// Копия — один файл eopds-users-YYYYMMDD-HHMMSS.json. По желанию файл
+// шифруется паролем (scrypt + AES-256-GCM); в файле остаётся открытая
+// шапка с датой, версией и объёмом данных, чтобы список копий был виден
+// без пароля.
 package backup
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"time"
 
-	"github.com/alexmullins/zip"
+	"golang.org/x/crypto/scrypt"
 
 	"github.com/iAHTOH/eopds/internal/store"
 )
 
 const (
-	// FormatVersion — версия формата резервной копии.
+	// FormatVersion — версия формата файла копии.
 	FormatVersion = 1
-	// passportName — имя паспорта внутри архива тома.
-	passportName = "passport.json"
-	// booksPrefix — каталог с файлами книг внутри архива.
-	booksPrefix = "books/"
-	// DefaultVolumeBytes — предел размера тома по содержимому (1 ГБ).
-	DefaultVolumeBytes = 1 << 30
-	// DefaultVolumeBooks — предел числа книг в томе.
-	DefaultVolumeBooks = 500
+	// filePrefix — начало имени файла копии.
+	filePrefix = "eopds-users-"
+	// fileSuffix — расширение файла копии.
+	fileSuffix = ".json"
+	// aad — привязка шифртекста к формату (защита от подмены).
+	aad = "eopds-userdata-v1"
+	// maxFileBytes — предел размера одного пользовательского файла (аватар).
+	maxFileBytes = 16 << 20
+	// maxFilesBytes — предел суммы пользовательских файлов в копии.
+	maxFilesBytes = 256 << 20
 )
 
-// Passport — оглавление тома резервной копии (passport.json в архиве).
-type Passport struct {
-	Version    int            `json:"version"`
-	CreatedAt  time.Time      `json:"created_at"`
-	AppVersion string         `json:"app_version,omitempty"`
-	Instance   string         `json:"instance,omitempty"`
-	Encrypted  bool           `json:"encrypted,omitempty"`
-	Books      []PassportBook `json:"books"`
+// ErrPasswordNeeded — файл зашифрован, а пароль не задан или не подошёл.
+var ErrPasswordNeeded = errors.New("backup: файл копии зашифрован, нужен пароль")
+
+// Meta — открытая шапка копии: видна в списке без пароля.
+type Meta struct {
+	CreatedAt     time.Time `json:"created_at"`
+	AppVersion    string    `json:"app_version,omitempty"`
+	SchemaVersion int       `json:"schema_version,omitempty"`
+	Instance      string    `json:"instance,omitempty"`
+	Books         int       `json:"books,omitempty"`
+	Rows          int       `json:"rows,omitempty"`
+	Files         int       `json:"files,omitempty"`
 }
 
-// PassportBook — одна книга в паспорте тома.
-type PassportBook struct {
-	ContentKey  string   `json:"content_key"`
-	File        string   `json:"file"` // путь внутри архива
-	Size        int64    `json:"size"`
-	SHA256      string   `json:"sha256"`
-	Format      string   `json:"format,omitempty"`
-	Path        string   `json:"path,omitempty"` // исходный путь в библиотеке
-	Filename    string   `json:"filename,omitempty"`
-	Title       string   `json:"title,omitempty"`
-	Annotation  string   `json:"annotation,omitempty"`
-	Lang        string   `json:"lang,omitempty"`
-	DocDate     string   `json:"doc_date,omitempty"`
-	Restricted  bool     `json:"restricted,omitempty"`
-	Authors     []string `json:"authors,omitempty"`
-	Series      string   `json:"series,omitempty"`
-	SeriesIndex int      `json:"series_index,omitempty"`
-	Genres      []string `json:"genres,omitempty"`
+// envelope — то, что лежит в файле копии.
+type envelope struct {
+	Format        string          `json:"format"`
+	FormatVersion int             `json:"format_version"`
+	Encrypted     bool            `json:"encrypted"`
+	Meta          Meta            `json:"meta"`
+	KDF           string          `json:"kdf,omitempty"`
+	Salt          string          `json:"salt,omitempty"`
+	Nonce         string          `json:"nonce,omitempty"`
+	Data          string          `json:"data,omitempty"`
+	Payload       json.RawMessage `json:"payload,omitempty"`
 }
 
-// VolumeInfo — описание тома в books-NNNN.json (лежит рядом с архивом).
-type VolumeInfo struct {
-	Version     int       `json:"version"`
-	CreatedAt   time.Time `json:"created_at"`
-	AppVersion  string    `json:"app_version,omitempty"`
-	Instance    string    `json:"instance,omitempty"`
-	Archive     string    `json:"archive"`
-	ArchiveSize int64     `json:"archive_size"`
-	Encrypted   bool      `json:"encrypted,omitempty"`
-	Books       int       `json:"books"`
-	Bytes       int64     `json:"bytes"`
-	Keys        []string  `json:"keys"` // ключи содержимого книг тома
-}
-
-// Options — параметры прогона резервного копирования.
+// Options — параметры создания копии.
 type Options struct {
-	Dir         string // каталог хранения копий
-	VolumeBytes int64  // предел размера тома (0 — DefaultVolumeBytes)
-	VolumeBooks int    // предел числа книг в томе (0 — DefaultVolumeBooks)
-	Password    string // пароль архива; пусто — без шифрования
-	Incremental bool   // копировать только книги, которых нет в готовых томах
-	AppVersion  string
-	Instance    string
-	Now         time.Time
-	// OnProgress вызывается после каждой скопированной книги.
-	OnProgress func(copied int)
+	Dir        string    // каталог хранения копий
+	FilesDir   string    // каталог конфигурации: оттуда берутся аватары и брендинг
+	Password   string    // пусто — без шифрования
+	AppVersion string    // версия приложения
+	Instance   string    // идентификатор процесса (для отчёта)
+	Now        time.Time // время копии (для тестов)
 }
 
-// Result — итог прогона.
+// Result — итог создания копии.
 type Result struct {
-	Volumes      []VolumeInfo `json:"volumes"`
-	BooksCopied  int          `json:"books_copied"`
-	BooksSkipped int          `json:"books_skipped"`
-	Failures     []string     `json:"failures,omitempty"`
+	Name      string    `json:"name"`
+	Path      string    `json:"path"`
+	Size      int64     `json:"size"`
+	CreatedAt time.Time `json:"created_at"`
+	Encrypted bool      `json:"encrypted"`
+	Books     int       `json:"books"`
+	Rows      int       `json:"rows"`
+	Files     int       `json:"files"`
 }
 
-// ErrPasswordNeeded — том зашифрован, а пароль не задан.
-var ErrPasswordNeeded = errors.New("backup: архив зашифрован, нужен пароль")
+// Copy — описание файла копии в каталоге хранения.
+type Copy struct {
+	Name       string    `json:"name"`
+	Size       int64     `json:"size"`
+	CreatedAt  time.Time `json:"created_at"`
+	Encrypted  bool      `json:"encrypted"`
+	AppVersion string    `json:"app_version,omitempty"`
+	Books      int       `json:"books"`
+	Rows       int       `json:"rows"`
+	Readable   bool      `json:"readable"` // шапка разобрана
+	Err        string    `json:"error,omitempty"`
+}
 
-// Run создаёт очередные тома резервной копии в каталоге opts.Dir.
-// Уже существующие тома не изменяются: новая нумерация продолжает их.
-func Run(ctx context.Context, st store.Store, opts Options) (Result, error) {
+// Create собирает копию пользовательских данных и пишет её в файл.
+func Create(ctx context.Context, st store.Store, opts Options) (Result, error) {
 	var res Result
 	if opts.Dir == "" {
-		return res, errors.New("backup: не задан каталог хранения")
-	}
-	if opts.VolumeBytes <= 0 {
-		opts.VolumeBytes = DefaultVolumeBytes
-	}
-	if opts.VolumeBooks <= 0 {
-		opts.VolumeBooks = DefaultVolumeBooks
+		return res, errors.New("backup: не задан каталог хранения копий")
 	}
 	if opts.Now.IsZero() {
 		opts.Now = time.Now().UTC()
 	}
-	if err := os.MkdirAll(opts.Dir, 0o755); err != nil {
-		return res, fmt.Errorf("backup: каталог хранения: %w", err)
-	}
-
-	known, next, err := scanVolumes(opts.Dir)
+	data, err := st.UserDataDump(ctx)
 	if err != nil {
 		return res, err
 	}
-
-	// Текущий том: пишем до предела, затем закрываем и начинаем новый.
-	var cur *volumeWriter
-	closeVolume := func() error {
-		if cur == nil {
-			return nil
-		}
-		info, err := cur.close(opts)
-		if err != nil {
-			return err
-		}
-		res.Volumes = append(res.Volumes, info)
-		cur = nil
-		return nil
+	data.AppVersion = opts.AppVersion
+	data.Instance = opts.Instance
+	data.CreatedAt = opts.Now
+	if data.Files, err = collectFiles(opts.FilesDir); err != nil {
+		return res, err
 	}
-	defer func() {
-		if cur != nil {
-			_ = cur.abort()
-		}
-	}()
-
-	var afterID int64
-	for {
-		if err := ctx.Err(); err != nil {
-			return res, err
-		}
-		books, err := st.ListBackupBooks(ctx, afterID, 200)
-		if err != nil {
-			return res, err
-		}
-		if len(books) == 0 {
+	if err := os.MkdirAll(opts.Dir, 0o755); err != nil {
+		return res, fmt.Errorf("backup: каталог копий: %w", err)
+	}
+	name := filePrefix + opts.Now.Format("20060102-150405") + fileSuffix
+	path := filepath.Join(opts.Dir, name)
+	// Если копия с таким именем уже есть (две за одну секунду) — добавляем
+	// номер, чтобы не затирать предыдущую.
+	for i := 1; ; i++ {
+		if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
 			break
 		}
-		for i := range books {
-			b := &books[i]
-			afterID = b.ID
-			if err := ctx.Err(); err != nil {
-				return res, err
-			}
-			if b.ContentKey == "" {
-				continue
-			}
-			if opts.Incremental && known[b.ContentKey] {
-				res.BooksSkipped++
-				continue
-			}
-			if cur != nil && (cur.books >= opts.VolumeBooks || cur.bytes >= opts.VolumeBytes) {
-				if err := closeVolume(); err != nil {
-					return res, err
-				}
-			}
-			if cur == nil {
-				next++
-				cur, err = newVolumeWriter(opts.Dir, next, opts)
-				if err != nil {
-					return res, err
-				}
-			}
-			added, err := cur.addBook(ctx, st, b)
-			if err != nil {
-				res.Failures = append(res.Failures, fmt.Sprintf("%s: %v", b.ContentKey, err))
-				continue
-			}
-			if added {
-				res.BooksCopied++
-				known[b.ContentKey] = true
-				if opts.OnProgress != nil {
-					opts.OnProgress(res.BooksCopied)
-				}
-			}
-		}
+		path = filepath.Join(opts.Dir, fmt.Sprintf("%s%s-%d%s", filePrefix, opts.Now.Format("20060102-150405"), i, fileSuffix))
+		name = filepath.Base(path)
 	}
-	if err := closeVolume(); err != nil {
+	raw, meta, err := encode(data, opts.Password)
+	if err != nil {
 		return res, err
+	}
+	if err := writeFileAtomic(path, raw); err != nil {
+		return res, err
+	}
+	fi, err := os.Stat(path)
+	if err != nil {
+		return res, err
+	}
+	res = Result{
+		Name:      name,
+		Path:      path,
+		Size:      fi.Size(),
+		CreatedAt: meta.CreatedAt,
+		Encrypted: opts.Password != "",
+		Books:     meta.Books,
+		Rows:      meta.Rows,
+		Files:     meta.Files,
 	}
 	return res, nil
 }
 
-// volumeWriter пишет один том: архив с книгами и паспорт.
-type volumeWriter struct {
-	dir      string
-	index    int
-	zipPath  string
-	tmpPath  string
-	file     *os.File
-	zw       *zip.Writer
-	entries  []PassportBook
-	bytes    int64
-	books    int
-	password string
-}
-
-func newVolumeWriter(dir string, index int, opts Options) (*volumeWriter, error) {
-	name := fmt.Sprintf("books-%04d.zip", index)
-	zipPath := filepath.Join(dir, name)
-	tmpPath := zipPath + ".tmp"
-	f, err := os.OpenFile(tmpPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
-	if err != nil {
-		return nil, fmt.Errorf("backup: создать том: %w", err)
+// encode превращает снимок в содержимое файла копии.
+func encode(data *store.UserData, password string) ([]byte, Meta, error) {
+	meta := Meta{
+		CreatedAt:     data.CreatedAt,
+		AppVersion:    data.AppVersion,
+		SchemaVersion: data.SchemaVersion,
+		Instance:      data.Instance,
+		Books:         data.BookCount(),
+		Rows:          data.RowCount(),
+		Files:         len(data.Files),
 	}
-	return &volumeWriter{
-		dir:      dir,
-		index:    index,
-		zipPath:  zipPath,
-		tmpPath:  tmpPath,
-		file:     f,
-		zw:       zip.NewWriter(f),
-		password: opts.Password,
-	}, nil
-}
-
-// addBook копирует одну книгу в том. false — файла книги нет (пропуск).
-func (v *volumeWriter) addBook(ctx context.Context, st store.Store, b *store.BackupBook) (bool, error) {
-	src, err := st.BookFile(ctx, b.ID)
-	if err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			return false, err
+	env := envelope{
+		Format:        store.UserDataFormat,
+		FormatVersion: FormatVersion,
+		Encrypted:     password != "",
+		Meta:          meta,
+	}
+	if password == "" {
+		raw, err := json.Marshal(data)
+		if err != nil {
+			return nil, meta, fmt.Errorf("backup: сериализация: %w", err)
 		}
-		return false, err
-	}
-	defer src.Reader.Close()
-
-	ext := bookExt(b)
-	name := booksPrefix + b.ContentKey + ext
-	var w io.Writer
-	if v.password != "" {
-		w, err = v.zw.Encrypt(name, v.password)
+		env.Payload = raw
 	} else {
-		w, err = v.zw.Create(name)
+		raw, err := json.Marshal(data)
+		if err != nil {
+			return nil, meta, fmt.Errorf("backup: сериализация: %w", err)
+		}
+		salt := make([]byte, 16)
+		if _, err := rand.Read(salt); err != nil {
+			return nil, meta, err
+		}
+		key, err := scrypt.Key([]byte(password), salt, 1<<15, 8, 1, 32)
+		if err != nil {
+			return nil, meta, err
+		}
+		block, err := aes.NewCipher(key)
+		if err != nil {
+			return nil, meta, err
+		}
+		gcm, err := cipher.NewGCM(block)
+		if err != nil {
+			return nil, meta, err
+		}
+		nonce := make([]byte, gcm.NonceSize())
+		if _, err := rand.Read(nonce); err != nil {
+			return nil, meta, err
+		}
+		sealed := gcm.Seal(nil, nonce, raw, []byte(aad))
+		env.KDF = "scrypt"
+		env.Salt = base64.StdEncoding.EncodeToString(salt)
+		env.Nonce = base64.StdEncoding.EncodeToString(nonce)
+		env.Data = base64.StdEncoding.EncodeToString(sealed)
 	}
+	out, err := json.Marshal(env)
 	if err != nil {
-		return false, fmt.Errorf("backup: запись в том: %w", err)
+		return nil, meta, fmt.Errorf("backup: сериализация копии: %w", err)
 	}
-	sum := sha256.New()
-	n, err := io.Copy(io.MultiWriter(w, sum), src.Reader)
-	if err != nil {
-		return false, fmt.Errorf("backup: копирование %s: %w", b.ContentKey, err)
-	}
-	if n == 0 {
-		return false, fmt.Errorf("backup: пустой файл %s", b.ContentKey)
-	}
-	v.entries = append(v.entries, PassportBook{
-		ContentKey:  b.ContentKey,
-		File:        name,
-		Size:        n,
-		SHA256:      hex.EncodeToString(sum.Sum(nil)),
-		Format:      b.Format,
-		Path:        b.Path,
-		Filename:    b.Filename,
-		Title:       b.Title,
-		Annotation:  b.Annotation,
-		Lang:        b.Lang,
-		DocDate:     b.DocDate,
-		Restricted:  b.Restricted,
-		Authors:     b.Authors,
-		Series:      b.Series,
-		SeriesIndex: b.SeriesIndex,
-		Genres:      b.Genres,
-	})
-	v.bytes += n
-	v.books++
-	return true, nil
+	return out, meta, nil
 }
 
-// close дописывает паспорт, закрывает архив и переименовывает его на место.
-func (v *volumeWriter) close(opts Options) (VolumeInfo, error) {
-	var info VolumeInfo
-	passport := Passport{
-		Version:    FormatVersion,
-		CreatedAt:  opts.Now,
-		AppVersion: opts.AppVersion,
-		Instance:   opts.Instance,
-		Encrypted:  v.password != "",
-		Books:      v.entries,
+// decode разбирает файл копии (при необходимости расшифровывает).
+func decode(raw []byte, password string) (*store.UserData, Meta, error) {
+	var env envelope
+	if err := json.Unmarshal(raw, &env); err != nil {
+		return nil, Meta{}, fmt.Errorf("backup: файл не похож на копию eopds: %w", err)
 	}
-	data, err := json.MarshalIndent(passport, "", "  ")
-	if err != nil {
-		_ = v.abort()
-		return info, err
+	if env.Format != store.UserDataFormat {
+		return nil, Meta{}, fmt.Errorf("backup: неизвестный формат файла %q", env.Format)
 	}
-	var w io.Writer
-	if v.password != "" {
-		w, err = v.zw.Encrypt(passportName, v.password)
-	} else {
-		w, err = v.zw.Create(passportName)
+	if env.FormatVersion != FormatVersion {
+		return nil, Meta{}, fmt.Errorf("backup: версия формата %d не поддерживается (нужна %d)", env.FormatVersion, FormatVersion)
 	}
-	if err != nil {
-		_ = v.abort()
-		return info, err
+	payload := env.Payload
+	if env.Encrypted {
+		if password == "" {
+			return nil, env.Meta, ErrPasswordNeeded
+		}
+		if env.KDF != "scrypt" {
+			return nil, env.Meta, fmt.Errorf("backup: неизвестный способ шифрования %q", env.KDF)
+		}
+		salt, err := base64.StdEncoding.DecodeString(env.Salt)
+		if err != nil {
+			return nil, env.Meta, fmt.Errorf("backup: соль: %w", err)
+		}
+		nonce, err := base64.StdEncoding.DecodeString(env.Nonce)
+		if err != nil {
+			return nil, env.Meta, fmt.Errorf("backup: nonce: %w", err)
+		}
+		sealed, err := base64.StdEncoding.DecodeString(env.Data)
+		if err != nil {
+			return nil, env.Meta, fmt.Errorf("backup: данные: %w", err)
+		}
+		key, err := scrypt.Key([]byte(password), salt, 1<<15, 8, 1, 32)
+		if err != nil {
+			return nil, env.Meta, err
+		}
+		block, err := aes.NewCipher(key)
+		if err != nil {
+			return nil, env.Meta, err
+		}
+		gcm, err := cipher.NewGCM(block)
+		if err != nil {
+			return nil, env.Meta, err
+		}
+		if len(nonce) != gcm.NonceSize() {
+			return nil, env.Meta, ErrPasswordNeeded
+		}
+		plain, err := gcm.Open(nil, nonce, sealed, []byte(aad))
+		if err != nil {
+			return nil, env.Meta, ErrPasswordNeeded
+		}
+		payload = plain
 	}
-	if _, err := w.Write(data); err != nil {
-		_ = v.abort()
-		return info, err
+	var data store.UserData
+	if err := json.Unmarshal(payload, &data); err != nil {
+		return nil, env.Meta, fmt.Errorf("backup: разбор данных копии: %w", err)
 	}
-	if err := v.zw.Close(); err != nil {
-		_ = v.abort()
-		return info, err
+	if data.Format != store.UserDataFormat {
+		return nil, env.Meta, fmt.Errorf("backup: данные копии неизвестного формата %q", data.Format)
 	}
-	if err := v.file.Sync(); err != nil {
-		_ = v.abort()
-		return info, err
+	if env.Meta.CreatedAt.IsZero() {
+		env.Meta.CreatedAt = data.CreatedAt
 	}
-	if err := v.file.Close(); err != nil {
-		_ = os.Remove(v.tmpPath)
-		return info, err
-	}
-	if err := os.Rename(v.tmpPath, v.zipPath); err != nil {
-		_ = os.Remove(v.tmpPath)
-		return info, err
-	}
-	st, err := os.Stat(v.zipPath)
-	if err != nil {
-		return info, err
-	}
-	info = VolumeInfo{
-		Version:     FormatVersion,
-		CreatedAt:   opts.Now,
-		AppVersion:  opts.AppVersion,
-		Instance:    opts.Instance,
-		Archive:     filepath.Base(v.zipPath),
-		ArchiveSize: st.Size(),
-		Encrypted:   v.password != "",
-		Books:       v.books,
-		Bytes:       v.bytes,
-		Keys:        make([]string, 0, len(v.entries)),
-	}
-	for _, e := range v.entries {
-		info.Keys = append(info.Keys, e.ContentKey)
-	}
-	// Описание тома рядом с архивом: видно состав копии без пароля.
-	if data, err := json.MarshalIndent(info, "", "  "); err == nil {
-		_ = os.WriteFile(filepath.Join(v.dir, volumeInfoName(v.index)), data, 0o644)
-	}
-	return info, nil
+	return &data, env.Meta, nil
 }
 
-// abort закрывает и удаляет недописанный том.
-func (v *volumeWriter) abort() error {
-	_ = v.zw.Close()
-	_ = v.file.Close()
-	_ = os.Remove(v.tmpPath)
-	return nil
+// Load читает копию из файла. Для зашифрованной копии нужен пароль.
+func Load(path, password string) (*store.UserData, Meta, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, Meta{}, fmt.Errorf("backup: чтение копии: %w", err)
+	}
+	return decode(raw, password)
 }
 
-// volumeInfoName — имя файла описания тома (books-0001.json).
-func volumeInfoName(index int) string {
-	return fmt.Sprintf("books-%04d.json", index)
+// readMeta читает только шапку копии (без расшифровки данных).
+func readMeta(path string) (Copy, error) {
+	var c Copy
+	info, err := os.Stat(path)
+	if err != nil {
+		return c, err
+	}
+	c.Name = info.Name()
+	c.Size = info.Size()
+	c.CreatedAt = info.ModTime()
+	if filepath.Ext(path) != fileSuffix || !strings.HasPrefix(info.Name(), filePrefix) {
+		return c, fmt.Errorf("backup: %s не файл копии", info.Name())
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return c, err
+	}
+	var env envelope
+	if err := json.Unmarshal(raw, &env); err != nil {
+		c.Err = "файл повреждён"
+		return c, nil
+	}
+	if env.Format != store.UserDataFormat || env.FormatVersion != FormatVersion {
+		c.Err = "неизвестный формат"
+		return c, nil
+	}
+	c.Readable = true
+	c.Encrypted = env.Encrypted
+	c.AppVersion = env.Meta.AppVersion
+	c.Books = env.Meta.Books
+	c.Rows = env.Meta.Rows
+	if !env.Meta.CreatedAt.IsZero() {
+		c.CreatedAt = env.Meta.CreatedAt
+	}
+	return c, nil
 }
 
-// scanVolumes читает готовые тома каталога: множество ключей книг в них и
-// номер следующего тома.
-func scanVolumes(dir string) (keys map[string]bool, next int, err error) {
-	keys = make(map[string]bool)
+// List возвращает копии из каталога хранения (новые сверху).
+func List(dir string) ([]Copy, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		if os.IsNotExist(err) {
-			return keys, 0, nil
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
 		}
-		return nil, 0, fmt.Errorf("backup: чтение каталога: %w", err)
+		return nil, err
 	}
-	indexes := make([]int, 0, len(entries))
+	var out []Copy
 	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
 		name := e.Name()
-		if !strings.HasPrefix(name, "books-") || !strings.HasSuffix(name, ".json") {
+		if !strings.HasPrefix(name, filePrefix) || !strings.HasSuffix(name, fileSuffix) {
 			continue
 		}
-		var index int
-		if _, err := fmt.Sscanf(name, "books-%04d.json", &index); err != nil {
-			continue
-		}
-		indexes = append(indexes, index)
-	}
-	sort.Ints(indexes)
-	for _, index := range indexes {
-		data, err := os.ReadFile(filepath.Join(dir, volumeInfoName(index)))
+		c, err := readMeta(filepath.Join(dir, name))
 		if err != nil {
 			continue
 		}
-		var info VolumeInfo
-		if err := json.Unmarshal(data, &info); err != nil {
-			continue
-		}
-		for _, key := range info.Keys {
-			keys[key] = true
-		}
-		if index > next {
-			next = index
-		}
+		out = append(out, c)
 	}
-	return keys, next, nil
+	sort.Slice(out, func(i, j int) bool {
+		if !out[i].CreatedAt.Equal(out[j].CreatedAt) {
+			return out[i].CreatedAt.After(out[j].CreatedAt)
+		}
+		return out[i].Name > out[j].Name
+	})
+	return out, nil
 }
 
-// bookExt возвращает расширение файла книги для имени внутри архива.
-func bookExt(b *store.BackupBook) string {
-	format := strings.ToLower(strings.TrimSpace(b.Format))
-	if format != "" {
-		return "." + strings.TrimPrefix(format, ".")
+// LegacyCount — сколько в каталоге копий лежит томов прежнего формата
+// (books-NNNN.zip): в копии пользовательских данных они не участвуют,
+// но и не мешают — о них стоит сказать пользователю.
+func LegacyCount(dir string) int {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return 0
 	}
-	if i := strings.LastIndex(b.Filename, "."); i >= 0 {
-		return strings.ToLower(b.Filename[i:])
+	n := 0
+	for _, e := range entries {
+		name := e.Name()
+		if !e.IsDir() && strings.HasPrefix(name, "books-") && strings.HasSuffix(name, ".zip") {
+			n++
+		}
 	}
-	return ".bin"
+	return n
+}
+
+// collectFiles собирает пользовательские файлы из каталога конфигурации:
+// аватары и картинки брендинга (логотип лежит в БД и едет с таблицей).
+func collectFiles(configDir string) ([]store.SnapshotFile, error) {
+	if configDir == "" {
+		return nil, nil
+	}
+	var out []store.SnapshotFile
+	var total int64
+	for _, sub := range []string{"avatars", "branding"} {
+		dir := filepath.Join(configDir, sub)
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			continue // каталога нет — так и должно быть на чистой установке
+		}
+		for _, e := range entries {
+			if e.IsDir() || strings.HasPrefix(e.Name(), ".") {
+				continue
+			}
+			info, err := e.Info()
+			if err != nil {
+				continue
+			}
+			if info.Size() > maxFileBytes {
+				continue
+			}
+			if total+info.Size() > maxFilesBytes {
+				break
+			}
+			data, err := os.ReadFile(filepath.Join(dir, e.Name()))
+			if err != nil {
+				continue
+			}
+			total += int64(len(data))
+			out = append(out, store.SnapshotFile{Path: sub + "/" + e.Name(), Data: data})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
+	return out, nil
+}
+
+// writeFiles возвращает пользовательские файлы из копии в каталог
+// конфигурации (одноимённые файлы перезаписываются).
+func writeFiles(configDir string, files []store.SnapshotFile) (int, error) {
+	if configDir == "" || len(files) == 0 {
+		return 0, nil
+	}
+	written := 0
+	for _, f := range files {
+		rel := filepath.Clean(f.Path)
+		if rel == "." || strings.HasPrefix(rel, "..") || filepath.IsAbs(rel) {
+			continue // подозрительный путь: пишем только внутрь каталога
+		}
+		full := filepath.Join(configDir, rel)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			return written, err
+		}
+		if err := writeFileAtomic(full, f.Data); err != nil {
+			return written, err
+		}
+		written++
+	}
+	return written, nil
+}
+
+// writeFileAtomic пишет файл через временный: недописанный файл не должен
+// выглядеть как готовая копия.
+func writeFileAtomic(path string, data []byte) error {
+	tmp := path + ".tmp"
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
+	if err != nil {
+		return fmt.Errorf("backup: запись копии: %w", err)
+	}
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		_ = os.Remove(tmp)
+		return fmt.Errorf("backup: запись копии: %w", err)
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return fmt.Errorf("backup: сохранение копии: %w", err)
+	}
+	return nil
 }

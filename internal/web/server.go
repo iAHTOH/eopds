@@ -292,11 +292,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /settings/update/check", s.requireAuth(s.requireRole("admin", s.handleUpdatePageCheck)))
 	mux.HandleFunc("POST /settings/update/apply", s.requireAuth(s.requireRole("admin", s.handleUpdatePageApply)))
 	mux.HandleFunc("POST /settings/update/auto", s.requireAuth(s.requireRole("admin", s.handleSaveAutoUpdate)))
-	// Резервное копирование книг: настройки, прогон, проверка, ключи.
+	// Резервное копирование пользовательских данных: настройки, копия,
+	// проверка, восстановление.
 	mux.HandleFunc("POST /settings/backup/save", s.requireAuth(s.requireRole("admin", s.handleSaveBackupSettings)))
 	mux.HandleFunc("POST /settings/backup/run", s.requireAuth(s.requireRole("admin", s.handleBackupRun)))
 	mux.HandleFunc("POST /settings/backup/verify", s.requireAuth(s.requireRole("admin", s.handleBackupVerify)))
-	mux.HandleFunc("POST /settings/backup/keys", s.requireAuth(s.requireRole("admin", s.handleBackupKeys)))
+	mux.HandleFunc("POST /settings/backup/restore", s.requireAuth(s.requireRole("admin", s.handleBackupRestore)))
 	mux.HandleFunc("GET /settings/backup/status", s.requireAuth(s.requireRole("admin", s.handleBackupStatus)))
 	// Обработчики дополнительно проверяют, может ли актор управлять целевым пользователем.
 	mux.HandleFunc("POST /settings/users/create", s.requireAuth(s.requireMinRole("moderator", s.handleUserCreate)))

@@ -1,15 +1,16 @@
 package web
 
-// Резервное копирование книг (раздел «Настройки → Резервное копирование»).
+// Резервное копирование пользовательских данных (раздел «Настройки →
+// Резервное копирование»).
 //
-// Копии делает internal/service/backup: тома books-NNNN.zip с паспортом
-// внутри и books-NNNN.json рядом. Здесь настройки, запуск прогона (в фоне,
-// с опросом статуса), проверка целостности, досчёт ключей содержимого и
-// расписание: раз в N часов (для суточного интервала — в заданный час).
+// Копию делает internal/service/backup: один файл eopds-users-*.json с
+// пользователями, полками, закладками, оценками, отзывами, сообщениями,
+// настройками и прочим, что внесли люди. Книги и результаты сканирования
+// библиотеки в копию не входят: они восстанавливаются сканированием.
 //
-// Всё, что долго (копирование, проверка), выполняется в фоне: страница
-// сразу возвращает управление и показывает ход операции, опрашивая
-// GET /settings/backup/status.
+// Здесь настройки (каталог, пароль, расписание), запуск копии, проверка
+// копий, восстановление и расписание. Всё долгое выполняется в фоне:
+// страница опрашивает GET /settings/backup/status.
 
 import (
 	"context"
@@ -23,17 +24,14 @@ import (
 
 	"github.com/iAHTOH/eopds/internal/platform/version"
 	"github.com/iAHTOH/eopds/internal/service/backup"
-	"github.com/iAHTOH/eopds/internal/service/contentkeys"
 	"github.com/iAHTOH/eopds/internal/store"
 )
 
 const (
 	// backupDirKey — каталог хранения копий (пусто — <config>/bak).
 	backupDirKey = "backup.dir"
-	// backupPasswordKey — пароль архива (пусто — без шифрования).
+	// backupPasswordKey — пароль шифрования копий (пусто — без шифрования).
 	backupPasswordKey = "backup.password"
-	// backupVolumeMBKey — предел размера тома в мегабайтах.
-	backupVolumeMBKey = "backup.volume_mb"
 	// backupIntervalKey — интервал автоматических копий в часах (0 — выкл).
 	backupIntervalKey = "backup.interval_hours"
 	// backupHourKey — час суток для суточного расписания (0..23).
@@ -41,8 +39,6 @@ const (
 	// backupLastKey — итог последнего прогона (JSON).
 	backupLastKey = "backup.last"
 
-	// backupDefaultVolumeMB — предел тома по умолчанию (1 ГБ).
-	backupDefaultVolumeMB = 1024
 	// backupDefaultHour — час суток по умолчанию.
 	backupDefaultHour = 4
 	// backupPollInterval — как часто страница спрашивает статус (мс), для JS.
@@ -53,29 +49,32 @@ const (
 type backupSettings struct {
 	Dir           string
 	Password      string
-	VolumeMB      int
 	IntervalHours int // 0 — расписание выключено
 	Hour          int // час суток для суточного расписания
 }
 
 // backupLastRun — итог последнего прогона (для расписания и плашки).
 type backupLastRun struct {
-	StartedAt    time.Time `json:"started_at"`
-	FinishedAt   time.Time `json:"finished_at"`
-	BooksCopied  int       `json:"books_copied"`
-	BooksSkipped int       `json:"books_skipped"`
-	Volumes      int       `json:"volumes"`
-	Failures     int       `json:"failures"`
-	Error        string    `json:"error,omitempty"`
-	Trigger      string    `json:"trigger,omitempty"` // manual | schedule
+	StartedAt  time.Time `json:"started_at"`
+	FinishedAt time.Time `json:"finished_at"`
+	Name       string    `json:"name,omitempty"`
+	Users      int       `json:"users"`
+	Books      int       `json:"books"`
+	Rows       int       `json:"rows"`
+	Files      int       `json:"files"`
+	Size       int64     `json:"size"`
+	Error      string    `json:"error,omitempty"`
+	Trigger    string    `json:"trigger,omitempty"` // manual | schedule
 }
+
+// backupDefaults — значения по умолчанию из конфигурации.
+type backupDefaults struct{ Dir string }
 
 // loadBackupSettings читает настройки резервного копирования из БД.
 func loadBackupSettings(ctx context.Context, st store.Store, cfg backupDefaults) backupSettings {
 	s := backupSettings{
-		Dir:      cfg.Dir,
-		VolumeMB: backupDefaultVolumeMB,
-		Hour:     backupDefaultHour,
+		Dir:  cfg.Dir,
+		Hour: backupDefaultHour,
 	}
 	if st == nil {
 		return s
@@ -85,16 +84,8 @@ func loadBackupSettings(ctx context.Context, st store.Store, cfg backupDefaults)
 			s.Dir = v
 		}
 	}
-	if raw, err := st.GetSetting(ctx, backupDirKey); err == nil && strings.TrimSpace(raw) == "" {
-		s.Dir = cfg.Dir
-	}
 	if raw, err := st.GetSetting(ctx, backupPasswordKey); err == nil {
 		s.Password = raw
-	}
-	if raw, err := st.GetSetting(ctx, backupVolumeMBKey); err == nil {
-		if n, err := strconv.Atoi(strings.TrimSpace(raw)); err == nil && n > 0 {
-			s.VolumeMB = n
-		}
 	}
 	if raw, err := st.GetSetting(ctx, backupIntervalKey); err == nil {
 		if n, err := strconv.Atoi(strings.TrimSpace(raw)); err == nil && n >= 0 {
@@ -108,9 +99,6 @@ func loadBackupSettings(ctx context.Context, st store.Store, cfg backupDefaults)
 	}
 	return s
 }
-
-// backupDefaults — значения по умолчанию из конфигурации.
-type backupDefaults struct{ Dir string }
 
 // loadBackupLastRun возвращает итог последнего прогона (ok=false — не было).
 func loadBackupLastRun(ctx context.Context, st store.Store) (backupLastRun, bool) {
@@ -142,14 +130,14 @@ func storeBackupLastRun(ctx context.Context, st store.Store, r backupLastRun) {
 type backupState struct {
 	mu        sync.RWMutex
 	running   bool
-	kind      string // copy | verify | keys
+	kind      string // copy | verify | restore
 	startedAt time.Time
 	done      int
 	total     int
 	errText   string
 	result    *backup.Result
-	issues    []backup.VerifyIssue
-	keys      *store.ContentKeyStats
+	issues    []backup.Issue
+	restored  *backup.RestoreResult
 	cancel    context.CancelFunc
 }
 
@@ -170,7 +158,7 @@ func (b *backupState) begin(kind string, cancel context.CancelFunc) bool {
 	b.errText = ""
 	b.result = nil
 	b.issues = nil
-	b.keys = nil
+	b.restored = nil
 	return true
 }
 
@@ -178,6 +166,19 @@ func (b *backupState) setProgress(done, total int) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.done, b.total = done, total
+}
+
+func (b *backupState) setStage(stage string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	switch stage {
+	case "safety":
+		b.done, b.total = 1, 3
+	case "restore":
+		b.done, b.total = 2, 3
+	case "files":
+		b.done, b.total = 3, 3
+	}
 }
 
 func (b *backupState) finishCopy(res backup.Result, err error) {
@@ -193,7 +194,7 @@ func (b *backupState) finishCopy(res backup.Result, err error) {
 	b.result = &r
 }
 
-func (b *backupState) finishVerify(issues []backup.VerifyIssue, err error) {
+func (b *backupState) finishVerify(issues []backup.Issue, err error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.running = false
@@ -204,15 +205,17 @@ func (b *backupState) finishVerify(issues []backup.VerifyIssue, err error) {
 	}
 }
 
-func (b *backupState) finishKeys(stats store.ContentKeyStats, err error) {
+func (b *backupState) finishRestore(res backup.RestoreResult, err error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.running = false
 	b.cancel = nil
-	b.keys = &stats
 	if err != nil {
 		b.errText = err.Error()
+		return
 	}
+	r := res
+	b.restored = &r
 }
 
 // cancelRunning прерывает текущую операцию (например, при выключении).
@@ -227,29 +230,29 @@ func (b *backupState) cancelRunning() {
 
 // backupStatusView — снимок состояния для страницы и JSON-опроса.
 type backupStatusView struct {
-	Running   bool                   `json:"running"`
-	Kind      string                 `json:"kind"`
-	Done      int                    `json:"done"`
-	Total     int                    `json:"total"`
-	Error     string                 `json:"error,omitempty"`
-	Result    *backup.Result         `json:"result,omitempty"`
-	Issues    []backup.VerifyIssue   `json:"issues,omitempty"`
-	Keys      *store.ContentKeyStats `json:"keys,omitempty"`
-	StartedAt string                 `json:"started_at,omitempty"`
+	Running   bool                  `json:"running"`
+	Kind      string                `json:"kind"`
+	Done      int                   `json:"done"`
+	Total     int                   `json:"total"`
+	Error     string                `json:"error,omitempty"`
+	Result    *backup.Result        `json:"result,omitempty"`
+	Issues    []backup.Issue        `json:"issues,omitempty"`
+	Restored  *backup.RestoreResult `json:"restored,omitempty"`
+	StartedAt string                `json:"started_at,omitempty"`
 }
 
 func (b *backupState) snapshot() backupStatusView {
 	b.mu.RLock()
 	defer b.mu.RUnlock()
 	v := backupStatusView{
-		Running: b.running,
-		Kind:    b.kind,
-		Done:    b.done,
-		Total:   b.total,
-		Error:   b.errText,
-		Result:  b.result,
-		Issues:  b.issues,
-		Keys:    b.keys,
+		Running:  b.running,
+		Kind:     b.kind,
+		Done:     b.done,
+		Total:    b.total,
+		Error:    b.errText,
+		Result:   b.result,
+		Issues:   b.issues,
+		Restored: b.restored,
 	}
 	if !b.startedAt.IsZero() {
 		v.StartedAt = b.startedAt.Format(time.RFC3339)
@@ -257,14 +260,16 @@ func (b *backupState) snapshot() backupStatusView {
 	return v
 }
 
-// backupVolumeView — строка таблицы томов для шаблона.
-type backupVolumeView struct {
-	Archive   string
+// backupCopyView — строка таблицы копий для шаблона.
+type backupCopyView struct {
+	Name      string
 	Created   string
+	Users     int
 	Books     int
 	Size      string
 	Encrypted bool
-	HasInfo   bool
+	Readable  bool
+	Err       string
 }
 
 // backupData наполняет данные шаблона раздела «Резервное копирование».
@@ -280,44 +285,54 @@ func (s *Server) backupData(r *http.Request, data map[string]any, st store.Store
 	if flash := r.URL.Query().Get("bk"); flash != "" {
 		data["BackupFlash"] = flash
 	}
+	// Итог проверки копий: она в фоне, а результат нужно показать на
+	// странице (после перезагрузки он берётся из состояния операции).
+	if st := s.backup.snapshot(); st.Kind == "verify" && !st.Running && st.Error == "" {
+		data["BackupVerifyDone"] = true
+		data["BackupVerifyIssues"] = st.Issues
+	}
 
-	// Тома копии в каталоге хранения.
-	volumes, err := backup.ListVolumes(settings.Dir)
+	copies, err := backup.List(settings.Dir)
 	if err != nil {
 		data["BackupListErr"] = err.Error()
 	}
-	var totalBooks int
 	var totalBytes int64
-	rows := make([]backupVolumeView, 0, len(volumes))
-	for _, v := range volumes {
-		totalBooks += v.Info.Books
-		totalBytes += v.Info.ArchiveSize
-		row := backupVolumeView{
-			Archive:   v.Archive,
-			Books:     v.Info.Books,
-			Encrypted: v.Info.Encrypted,
-			HasInfo:   v.HasInfo,
-			Size:      humanBytes(v.Info.ArchiveSize),
+	rows := make([]backupCopyView, 0, len(copies))
+	for _, c := range copies {
+		totalBytes += c.Size
+		row := backupCopyView{
+			Name:      c.Name,
+			Books:     c.Books,
+			Encrypted: c.Encrypted,
+			Readable:  c.Readable,
+			Err:       c.Err,
+			Size:      humanBytes(c.Size),
 		}
-		if !v.Info.CreatedAt.IsZero() {
-			row.Created = v.Info.CreatedAt.Local().Format("02.01.2006 15:04")
+		if !c.CreatedAt.IsZero() {
+			row.Created = c.CreatedAt.Local().Format("02.01.2006 15:04")
 		}
 		rows = append(rows, row)
 	}
-	data["BackupVolumes"] = rows
-	data["BackupVolumeCount"] = len(volumes)
-	data["BackupTotalBooks"] = totalBooks
+	data["BackupCopies"] = rows
+	data["BackupLegacyCount"] = backup.LegacyCount(settings.Dir)
+	data["BackupCopyCount"] = len(copies)
 	data["BackupTotalBytes"] = humanBytes(totalBytes)
-
-	// Книги без ключа содержимого не попадут в копию: показываем счётчик.
-	if st != nil {
-		if pending, err := st.ContentKeysPending(ctx); err == nil {
-			data["BackupPendingKeys"] = pending
+	// Итог восстановления держится в памяти процесса: сессии после него
+	// сброшены, и показать плашку сразу некому — она появится после входа.
+	if restored := data["BackupState"].(backupStatusView).Restored; restored != nil {
+		tr := s.i18n.Translator(resolveLang(r))
+		if restored.Safety != "" {
+			data["BackupRestoredText"] = printfMsgAny(tr("bk.restore_after"),
+				restored.Users, restored.Books, restored.Rows, restored.Safety)
+		} else {
+			data["BackupRestoredText"] = printfMsgAny(tr("bk.restore_after_nosafety"),
+				restored.Users, restored.Books, restored.Rows)
 		}
 	}
 	if last, ok := loadBackupLastRun(ctx, st); ok {
 		data["BackupLast"] = last
 		data["BackupLastAt"] = last.FinishedAt.Local().Format("02.01.2006 15:04")
+		data["BackupLastSize"] = humanBytes(last.Size)
 	}
 }
 
@@ -339,10 +354,6 @@ func (s *Server) handleSaveBackupSettings(w http.ResponseWriter, r *http.Request
 	dir := strings.TrimSpace(r.PostFormValue("dir"))
 	if dir == "" {
 		dir = def.Dir
-	}
-	volumeMB, err := strconv.Atoi(strings.TrimSpace(r.PostFormValue("volume_mb")))
-	if err != nil || volumeMB <= 0 || volumeMB > 1024*256 {
-		volumeMB = backupDefaultVolumeMB
 	}
 	interval, err := strconv.Atoi(strings.TrimSpace(r.PostFormValue("interval_hours")))
 	if err != nil || interval < 0 || interval > 24*30 {
@@ -375,7 +386,6 @@ func (s *Server) handleSaveBackupSettings(w http.ResponseWriter, r *http.Request
 	}
 	set(backupDirKey, dir)
 	set(backupPasswordKey, password)
-	set(backupVolumeMBKey, strconv.Itoa(volumeMB))
 	set(backupIntervalKey, strconv.Itoa(interval))
 	set(backupHourKey, strconv.Itoa(hour))
 	if firstErr != nil {
@@ -383,7 +393,7 @@ func (s *Server) handleSaveBackupSettings(w http.ResponseWriter, r *http.Request
 		http.Redirect(w, r, "/settings?sec=backup&lang="+resolveLang(r)+"&bk=failed#backup", http.StatusSeeOther)
 		return
 	}
-	s.log.Info("резервное копирование: настройки сохранены", "каталог", dir, "том_МБ", volumeMB,
+	s.log.Info("резервное копирование: настройки сохранены", "каталог", dir,
 		"интервал_ч", interval, "час", hour, "шифрование", password != "")
 	http.Redirect(w, r, back, http.StatusSeeOther)
 }
@@ -418,44 +428,61 @@ func (s *Server) startBackupCopy(st store.Store, trigger string) {
 
 	settings := loadBackupSettings(ctx, st, backupDefaults{Dir: s.cfg.BackupStorage()})
 	opts := backup.Options{
-		Dir:         settings.Dir,
-		Password:    settings.Password,
-		Incremental: true,
-		VolumeBytes: int64(settings.VolumeMB) << 20,
-		AppVersion:  version.Version,
-		Instance:    instanceID,
-		Now:         time.Now().UTC(),
-		OnProgress: func(copied int) {
-			s.backup.setProgress(copied, 0)
-		},
+		Dir:        settings.Dir,
+		FilesDir:   s.cfg.ConfigDir,
+		Password:   settings.Password,
+		AppVersion: version.Version,
+		Instance:   instanceID,
+		Now:        time.Now().UTC(),
 	}
 	started := time.Now()
 	go func() {
 		defer cancel()
-		res, err := backup.Run(ctx, st, opts)
+		res, err := backup.Create(ctx, st, opts)
 		s.backup.finishCopy(res, err)
 		last := backupLastRun{
-			StartedAt:    started.UTC(),
-			FinishedAt:   time.Now().UTC(),
-			BooksCopied:  res.BooksCopied,
-			BooksSkipped: res.BooksSkipped,
-			Volumes:      len(res.Volumes),
-			Failures:     len(res.Failures),
-			Trigger:      trigger,
+			StartedAt:  started.UTC(),
+			FinishedAt: time.Now().UTC(),
+			Name:       res.Name,
+			Books:      res.Books,
+			Rows:       res.Rows,
+			Files:      res.Files,
+			Size:       res.Size,
+			Trigger:    trigger,
+		}
+		if users, ok := countUsersInCopy(res.Path, settings.Password); ok {
+			last.Users = users
 		}
 		if err != nil {
 			last.Error = err.Error()
 			s.log.Warn("резервное копирование", "err", err, "trigger", trigger)
 		} else {
-			s.log.Info("резервное копирование завершено", "томов", last.Volumes,
-				"книг", last.BooksCopied, "пропущено", last.BooksSkipped,
-				"ошибок", last.Failures, "trigger", trigger)
+			s.log.Info("резервное копирование завершено", "файл", last.Name,
+				"пользователей", last.Users, "книг", last.Books, "строк", last.Rows,
+				"файлов", last.Files, "trigger", trigger)
 		}
 		storeBackupLastRun(context.Background(), st, last)
 	}()
 }
 
-// handleBackupVerify — POST /settings/backup/verify: проверить целостность.
+// countUsersInCopy — число пользователей в готовой копии (для отчёта).
+func countUsersInCopy(path, password string) (int, bool) {
+	if path == "" {
+		return 0, false
+	}
+	data, _, err := backup.Load(path, password)
+	if err != nil {
+		return 0, false
+	}
+	for i := range data.Tables {
+		if data.Tables[i].Name == "users" {
+			return len(data.Tables[i].Rows), true
+		}
+	}
+	return 0, false
+}
+
+// handleBackupVerify — POST /settings/backup/verify: проверить копии.
 func (s *Server) handleBackupVerify(w http.ResponseWriter, r *http.Request) {
 	st := s.getStore()
 	back := "/settings?sec=backup&lang=" + resolveLang(r) + "#backup"
@@ -479,24 +506,47 @@ func (s *Server) handleBackupVerify(w http.ResponseWriter, r *http.Request) {
 		})
 		s.backup.finishVerify(issues, err)
 		if err != nil {
-			s.log.Warn("проверка копии", "err", err)
+			s.log.Warn("проверка копий", "err", err)
 		} else {
-			s.log.Info("проверка копии завершена", "замечаний", len(issues))
+			s.log.Info("проверка копий завершена", "замечаний", len(issues))
 		}
 	}()
 	http.Redirect(w, r, back+"&bk=verify_started", http.StatusSeeOther)
 }
 
-// handleBackupKeys — POST /settings/backup/keys: досчитать ключи содержимого
-// для книг, у которых их нет (без ключа книга не попадёт в копию).
-func (s *Server) handleBackupKeys(w http.ResponseWriter, r *http.Request) {
+// handleBackupRestore — POST /settings/backup/restore: восстановить копию.
+//
+// Операция разрушительная: база пользовательских данных сносится и
+// заменяется содержимым копии, все сессии пропадают. Поэтому нужно явное
+// подтверждение (confirm=1), а перед сносом делается страховочная копия
+// текущего состояния.
+func (s *Server) handleBackupRestore(w http.ResponseWriter, r *http.Request) {
 	st := s.getStore()
 	back := "/settings?sec=backup&lang=" + resolveLang(r) + "#backup"
 	if st == nil {
 		http.Redirect(w, r, back, http.StatusSeeOther)
 		return
 	}
-	if !s.backup.begin("keys", nil) {
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "bad form", http.StatusBadRequest)
+		return
+	}
+	name := strings.TrimSpace(r.PostFormValue("name"))
+	if name == "" {
+		http.Redirect(w, r, back+"&bk=restore_no_name", http.StatusSeeOther)
+		return
+	}
+	if r.PostFormValue("confirm") != "1" {
+		http.Redirect(w, r, back+"&bk=restore_confirm", http.StatusSeeOther)
+		return
+	}
+	settings := loadBackupSettings(r.Context(), st, backupDefaults{Dir: s.cfg.BackupStorage()})
+	path, err := backup.ResolveCopyPath(settings.Dir, name)
+	if err != nil {
+		http.Redirect(w, r, back+"&bk=restore_no_name", http.StatusSeeOther)
+		return
+	}
+	if !s.backup.begin("restore", nil) {
 		http.Redirect(w, r, back+"&bk=busy", http.StatusSeeOther)
 		return
 	}
@@ -504,41 +554,40 @@ func (s *Server) handleBackupKeys(w http.ResponseWriter, r *http.Request) {
 	s.backup.mu.Lock()
 	s.backup.cancel = cancel
 	s.backup.mu.Unlock()
+	opts := backup.RestoreOptions{
+		Path:       path,
+		Dir:        settings.Dir,
+		FilesDir:   s.cfg.ConfigDir,
+		Password:   settings.Password,
+		SafetyCopy: true,
+		AppVersion: version.Version,
+		Instance:   instanceID,
+		Now:        time.Now().UTC(),
+	}
 	go func() {
 		defer cancel()
-		stats, err := contentkeys.Run(ctx, st, contentkeys.Options{
-			Batch: 100,
-			Pause: 200 * time.Millisecond,
-			OnProgress: func(done, total int) {
-				s.backup.setProgress(done, total)
-			},
-		})
-		s.backup.finishKeys(stats, err)
+		res, err := backup.Restore(ctx, st, opts, s.backup.setStage)
+		s.backup.finishRestore(res, err)
 		if err != nil {
-			s.log.Warn("ключи содержимого", "err", err)
+			s.log.Warn("восстановление копии", "файл", name, "err", err)
 		} else {
-			s.log.Info("ключи содержимого", "ключей", stats.Keyed,
-				"дубликатов", stats.Duplicates, "без файла", stats.Missing)
+			s.log.Info("восстановление копии завершено", "файл", name,
+				"пользователей", res.Users, "книг", res.Books, "страховочная", res.Safety)
 		}
 	}()
-	http.Redirect(w, r, back+"&bk=keys_started", http.StatusSeeOther)
+	http.Redirect(w, r, back+"&bk=restore_started", http.StatusSeeOther)
 }
 
 // handleBackupStatus — GET /settings/backup/status: состояние операций (JSON).
 func (s *Server) handleBackupStatus(w http.ResponseWriter, r *http.Request) {
 	v := s.backup.snapshot()
 	st := s.getStore()
-	// Счётчик книг без ключа и итог прошлого прогона — чтобы страница
-	// обновила их без перезагрузки.
+	// Итог прошлого прогона — чтобы страница обновила его без перезагрузки.
 	resp := struct {
 		backupStatusView
-		PendingKeys *int64         `json:"pending_keys,omitempty"`
-		Last        *backupLastRun `json:"last,omitempty"`
+		Last *backupLastRun `json:"last,omitempty"`
 	}{backupStatusView: v}
 	if st != nil {
-		if pending, err := st.ContentKeysPending(r.Context()); err == nil {
-			resp.PendingKeys = &pending
-		}
 		if last, ok := loadBackupLastRun(r.Context(), st); ok {
 			resp.Last = &last
 		}

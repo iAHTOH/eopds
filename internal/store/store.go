@@ -102,6 +102,13 @@ type Store interface {
 	// ImportBooks пакетно импортирует книги в одной транзакции (per-book SAVEPOINT).
 	ImportBooks(ctx context.Context, books []IngestBook) (BatchResult, error)
 
+	// UserDataDump собирает снимок пользовательских данных для резервной
+	// копии: всё, что внесли люди, без книг и результатов сканирования.
+	UserDataDump(ctx context.Context) (*UserData, error)
+	// RestoreUserData сносит базу и заливает в неё снимок пользовательских
+	// данных (книги создаются скелетами до сканирования).
+	RestoreUserData(ctx context.Context, data *UserData) error
+
 	// ClearLibrary полностью очищает каталог книг (книги, авторы, серии,
 	// жанры, каталоги + связи/производные). Пользователи и настройки — сохраняются.
 	ClearLibrary(ctx context.Context) (ClearResult, error)
@@ -290,12 +297,6 @@ type Store interface {
 	BackfillContentKeys(ctx context.Context, limit int, onProgress func(done, total int)) (ContentKeyStats, error)
 	// EnsureContentKeys досчитывает ключи для указанных книг.
 	EnsureContentKeys(ctx context.Context, ids []int64) (ContentKeyStats, error)
-	// ListBackupBooks выбирает книги с ключом содержимого для резервной
-	// копии: по возрастанию id, начиная с afterID.
-	ListBackupBooks(ctx context.Context, afterID int64, limit int) ([]BackupBook, error)
-	// ContentKeyOwners возвращает ключи содержимого книг библиотеки
-	// (ключ -> id книги).
-	ContentKeyOwners(ctx context.Context) (map[string]int64, error)
 
 	// Stats возвращает сводную статистику для дашборда.
 	Stats(ctx context.Context) (Stats, error)

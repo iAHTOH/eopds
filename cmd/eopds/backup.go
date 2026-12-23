@@ -12,20 +12,21 @@ import (
 	"time"
 
 	"github.com/iAHTOH/eopds/internal/platform/config"
+	"github.com/iAHTOH/eopds/internal/platform/version"
 	"github.com/iAHTOH/eopds/internal/service/backup"
 	"github.com/iAHTOH/eopds/internal/store"
 )
 
-// runBackup — резервное копирование из командной строки:
+// runBackup — резервное копирование пользовательских данных из командной
+// строки:
 //
-//	eopds backup run     --dir DIR [--password PW] [--full] [--volume-mb N]
-//	eopds backup list    --dir DIR
-//	eopds backup verify  --dir DIR [--password PW]
-//	eopds backup restore --dir DIR [--password PW] [--metadata-only] [--root DIR]
+//	eopds backup run     [--dir DIR] [--password PW]
+//	eopds backup list    [--dir DIR]
+//	eopds backup verify  [--dir DIR] [--password PW]
+//	eopds backup restore --dir DIR --file FILE [--password PW] [--yes]
 //
-// Те же операции доступны в интерфейсе («Настройки → Резервное копирование»),
-// а CLI нужен там, где интерфейса нет: восстановление, проверка копии,
-// ручной прогон на сервере.
+// Те же операции есть в интерфейсе («Настройки → Резервное копирование»);
+// CLI нужен там, где интерфейса нет, и для восстановления на сервере.
 func runBackup(args []string) error {
 	cmd := "run"
 	if len(args) > 0 && (args[0] == "-h" || args[0] == "--help" || args[0] == "help") {
@@ -58,10 +59,14 @@ func backupUsage() {
 	fmt.Fprintln(os.Stderr, `Использование: eopds backup <команда>
 
 Команды:
-  run      сделать резервную копию (--dir, --password, --full, --volume-mb, --volume-books)
-  list     показать тома в каталоге копий (--dir)
-  verify   проверить целостность копии (--dir, --password)
-  restore  восстановить книги из копии (--dir, --password, --metadata-only, --root)
+  run      сделать копию пользовательских данных (--dir, --password)
+  list     показать копии в каталоге (--dir)
+  verify   проверить копии (--dir, --password)
+  restore  восстановить копию (--dir, --file, --password, --yes)
+
+В копию входят только пользовательские данные: пользователи, полки,
+закладки, оценки, отзывы, сообщения, настройки, брендинг, ручные жанры.
+Книги и метаданные библиотеки восстанавливаются сканированием.
 
 Каталог копий по умолчанию — EOPDS_BACKUP_DIR или <config>/bak.`)
 }
@@ -93,18 +98,12 @@ func backupLog() *slog.Logger {
 
 func backupRun(args []string) error {
 	var (
-		dir         string
-		password    string
-		full        bool
-		volumeMB    int
-		volumeBooks int
+		dir      string
+		password string
 	)
 	fs := flag.NewFlagSet("backup run", flag.ContinueOnError)
 	fs.StringVar(&dir, "dir", "", "каталог хранения копий (по умолчанию из настроек)")
-	fs.StringVar(&password, "password", "", "пароль архива (пусто — без шифрования)")
-	fs.BoolVar(&full, "full", false, "полная копия (не докладывать только новое)")
-	fs.IntVar(&volumeMB, "volume-mb", 0, "предел размера тома в мегабайтах (0 — по умолчанию)")
-	fs.IntVar(&volumeBooks, "volume-books", 0, "предел числа книг в томе (0 — по умолчанию)")
+	fs.StringVar(&password, "password", "", "пароль шифрования (пусто — без шифрования)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -120,34 +119,19 @@ func backupRun(args []string) error {
 	if dir == "" {
 		dir = cfg.BackupStorage()
 	}
-	opts := backup.Options{
-		Dir:         dir,
-		Password:    password,
-		Incremental: !full,
-		VolumeBytes: int64(volumeMB) << 20,
-		VolumeBooks: volumeBooks,
-		Now:         time.Now().UTC(),
-		OnProgress: func(copied int) {
-			if copied%50 == 0 {
-				log.Info("копирование книг", "скопировано", copied)
-			}
-		},
-	}
-	res, err := backup.Run(ctx, st, opts)
+	res, err := backup.Create(ctx, st, backup.Options{
+		Dir:        dir,
+		FilesDir:   cfg.ConfigDir,
+		Password:   password,
+		AppVersion: version.Version,
+		Now:        time.Now().UTC(),
+	})
 	if err != nil {
 		return err
 	}
-	for _, v := range res.Volumes {
-		log.Info("том готов", "архив", v.Archive, "книг", v.Books, "байт", v.ArchiveSize, "шифрован", v.Encrypted)
-	}
-	log.Info("резервное копирование завершено", "книг скопировано", res.BooksCopied,
-		"пропущено (уже в копии)", res.BooksSkipped, "томов", len(res.Volumes), "ошибок", len(res.Failures))
-	for _, f := range res.Failures {
-		log.Warn("книга не скопирована", "причина", f)
-	}
-	if len(res.Failures) > 0 {
-		return fmt.Errorf("не все книги скопированы: %d ошибок", len(res.Failures))
-	}
+	log.Info("копия готова", "файл", res.Name, "байт", res.Size,
+		"книг-скелетов", res.Books, "строк", res.Rows, "файлов", res.Files, "шифрована", res.Encrypted)
+	fmt.Printf("Копия: %s\n", res.Path)
 	return nil
 }
 
@@ -165,30 +149,33 @@ func backupList(args []string) error {
 		}
 		dir = cfg.BackupStorage()
 	}
-	volumes, err := backup.ListVolumes(dir)
+	copies, err := backup.List(dir)
 	if err != nil {
 		return err
 	}
-	if len(volumes) == 0 {
-		fmt.Printf("Томов нет: %s\n", dir)
+	if len(copies) == 0 {
+		fmt.Printf("Копий нет: %s\n", dir)
 		return nil
 	}
-	totalBooks, totalBytes := 0, int64(0)
-	for _, v := range volumes {
+	var totalBytes int64
+	for _, c := range copies {
 		enc := "нет"
-		if v.Info.Encrypted {
+		if c.Encrypted {
 			enc = "да"
 		}
 		created := ""
-		if !v.Info.CreatedAt.IsZero() {
-			created = v.Info.CreatedAt.Format("2006-01-02 15:04")
+		if !c.CreatedAt.IsZero() {
+			created = c.CreatedAt.Format("2006-01-02 15:04")
 		}
-		fmt.Printf("%s  %-16s книг %-5d  %8.1f МБ  шифрован: %s  %s\n",
-			v.Archive, created, v.Info.Books, float64(v.Info.ArchiveSize)/(1<<20), enc, v.Info.AppVersion)
-		totalBooks += v.Info.Books
-		totalBytes += v.Info.ArchiveSize
+		note := ""
+		if c.Err != "" {
+			note = "  [" + c.Err + "]"
+		}
+		fmt.Printf("%s  %-16s книг %-5d  %8.1f КБ  шифрована: %s  %s%s\n",
+			c.Name, created, c.Books, float64(c.Size)/1024, enc, c.AppVersion, note)
+		totalBytes += c.Size
 	}
-	fmt.Printf("Всего: томов %d, книг %d, %.1f МБ\n", len(volumes), totalBooks, float64(totalBytes)/(1<<20))
+	fmt.Printf("Всего: копий %d, %.1f КБ\n", len(copies), float64(totalBytes)/1024)
 	return nil
 }
 
@@ -196,7 +183,7 @@ func backupVerify(args []string) error {
 	var dir, password string
 	fs := flag.NewFlagSet("backup verify", flag.ContinueOnError)
 	fs.StringVar(&dir, "dir", "", "каталог хранения копий")
-	fs.StringVar(&password, "password", "", "пароль архива")
+	fs.StringVar(&password, "password", "", "пароль шифрования")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -212,40 +199,39 @@ func backupVerify(args []string) error {
 	log := backupLog()
 	issues, err := backup.Verify(ctx, dir, password, func(done, total int) {
 		if total > 0 && done == total {
-			log.Info("проверено томов", "всего", total)
+			log.Info("проверено копий", "всего", total)
 		}
 	})
 	if err != nil {
 		return err
 	}
 	if len(issues) == 0 {
-		fmt.Println("Целостность копии: замечаний нет.")
+		fmt.Println("Проверка копий: замечаний нет.")
 		return nil
 	}
 	for _, is := range issues {
-		key := ""
-		if is.Key != "" {
-			key = " [" + is.Key + "]"
-		}
-		fmt.Printf("%s%s: %s\n", is.Volume, key, is.Problem)
+		fmt.Printf("%s (%s): %s\n", is.File, is.Level, is.Text)
 	}
 	return fmt.Errorf("найдено замечаний: %d", len(issues))
 }
 
 func backupRestore(args []string) error {
 	var (
-		dir          string
-		password     string
-		metadataOnly bool
-		root         string
+		dir      string
+		file     string
+		password string
+		yes      bool
 	)
 	fs := flag.NewFlagSet("backup restore", flag.ContinueOnError)
 	fs.StringVar(&dir, "dir", "", "каталог хранения копий")
-	fs.StringVar(&password, "password", "", "пароль архива")
-	fs.BoolVar(&metadataOnly, "metadata-only", false, "восстановить только записи каталога, без файлов")
-	fs.StringVar(&root, "root", "", "каталог библиотеки (по умолчанию из настроек)")
+	fs.StringVar(&file, "file", "", "файл копии (имя в каталоге или полный путь)")
+	fs.StringVar(&password, "password", "", "пароль шифрования")
+	fs.BoolVar(&yes, "yes", false, "подтвердить восстановление без вопроса")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	if file == "" {
+		return fmt.Errorf("не указан файл копии: --file FILE")
 	}
 	ctx, cancel := backupCtx()
 	defer cancel()
@@ -258,29 +244,42 @@ func backupRestore(args []string) error {
 	if dir == "" {
 		dir = cfg.BackupStorage()
 	}
-	if root == "" {
-		root = st.LibraryRoot()
+	path := file
+	if !strings.ContainsRune(file, os.PathSeparator) {
+		if path, err = backup.ResolveCopyPath(dir, file); err != nil {
+			return err
+		}
+	}
+	if !yes {
+		fmt.Fprintf(os.Stderr, "Восстановление заменит все пользовательские данные в базе\nсодержимым %s\nПродолжить? [y/N]: ", path)
+		var answer string
+		if _, err := fmt.Scanln(&answer); err != nil || (answer != "y" && answer != "Y" && answer != "yes" && answer != "да") {
+			return fmt.Errorf("восстановление отменено")
+		}
 	}
 	res, err := backup.Restore(ctx, st, backup.RestoreOptions{
-		Dir:          dir,
-		Password:     password,
-		Root:         root,
-		MetadataOnly: metadataOnly,
-	}, func(done, total int) {
-		if total > 0 && done > 0 {
-			log.Info("восстановление", "том", done, "из", total)
+		Path:       path,
+		Dir:        dir,
+		FilesDir:   cfg.ConfigDir,
+		Password:   password,
+		SafetyCopy: true,
+		AppVersion: version.Version,
+		Now:        time.Now().UTC(),
+	}, func(stage string) {
+		switch stage {
+		case "safety":
+			log.Info("страховочная копия текущего состояния")
+		case "restore":
+			log.Info("запись данных копии в базу")
+		case "files":
+			log.Info("возврат файлов пользователей")
 		}
 	})
 	if err != nil {
 		return err
 	}
-	log.Info("восстановление завершено", "книг восстановлено", res.Restored,
-		"только метаданные", res.Metadata, "уже было в библиотеке", res.Skipped, "ошибок", len(res.Failures))
-	for _, f := range res.Failures {
-		log.Warn("книга не восстановлена", "причина", f)
-	}
-	if len(res.Failures) > 0 {
-		return fmt.Errorf("не все книги восстановлены: %d ошибок", len(res.Failures))
-	}
+	log.Info("восстановление завершено", "пользователей", res.Users, "книг-скелетов", res.Books,
+		"строк", res.Rows, "файлов", res.Files, "страховочная копия", res.Safety)
+	fmt.Println("Готово. Если в библиотеке не хватало книг, запустите её сканирование: метаданные подтянутся в те же записи.")
 	return nil
 }

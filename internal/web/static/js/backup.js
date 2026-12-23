@@ -1,7 +1,8 @@
 // Раздел «Настройки → Резервное копирование»: ход фоновой операции.
-// Копирование, проверка целостности и досчёт ключей идут в фоне; страница
-// опрашивает /settings/backup/status и по завершении перезагружается, чтобы
-// обновить список томов и счётчики (они отрисованы на сервере).
+// Копия, проверка и восстановление идут в фоне; страница опрашивает
+// /settings/backup/status и по завершении перезагружается (список копий и
+// счётчики отрисованы на сервере). После восстановления все сессии
+// сброшены, поэтому вместо перезагрузки — переход на страницу входа.
 (function () {
   const box = document.getElementById('bk-progress');
   if (!box) return;
@@ -9,14 +10,23 @@
   const bar = document.getElementById('bk-progress-bar');
   const pollMS = Math.max(500, parseInt(box.dataset.poll || '1500', 10) || 1500);
   const labels = box.dataset;
+  const loginURL = labels.loginUrl || '/login';
   const num = new Intl.NumberFormat(document.documentElement.lang || undefined);
   let wasRunning = !box.hidden;
   let timer = null;
 
   function label(kind) {
     if (kind === 'verify') return labels.textVerify;
-    if (kind === 'keys') return labels.textKeys;
+    if (kind === 'restore') return labels.textRestore;
     return labels.textCopy;
+  }
+
+  function stageText(st) {
+    if (st.kind !== 'restore') return '';
+    if (st.done === 1) return labels.stageSafety;
+    if (st.done === 2) return labels.stageData;
+    if (st.done === 3) return labels.stageFiles;
+    return '';
   }
 
   function render(st) {
@@ -24,13 +34,17 @@
       wasRunning = true;
       box.hidden = false;
       let line = label(st.kind);
-      if (st.total > 0) {
+      const stage = stageText(st);
+      if (stage) {
+        line = stage;
+      } else if (st.total > 0) {
         line += ' ' + num.format(st.done) + ' / ' + num.format(st.total);
-        bar.hidden = false;
-        bar.value = Math.floor(Math.min(100, 100 * st.done / st.total));
       } else if (st.done > 0) {
         line += ' ' + num.format(st.done);
-        bar.hidden = true;
+      }
+      if (st.total > 0) {
+        bar.hidden = false;
+        bar.value = Math.floor(Math.min(100, 100 * st.done / st.total));
       } else {
         bar.hidden = true;
       }
@@ -38,12 +52,19 @@
       return;
     }
     if (wasRunning) {
-      // Операция только что завершилась: показываем ход и перезагружаем
-      // страницу, чтобы обновились таблица томов и счётчики.
-      text.textContent = labels.textReload;
-      bar.hidden = true;
       wasRunning = false;
       clearTimeout(timer);
+      if (st.kind === 'restore' && !st.error && st.restored) {
+        // Все сессии удалены вместе с базой: идём на страницу входа.
+        bar.hidden = true;
+        text.textContent = labels.textReload;
+        setTimeout(function () { window.location.replace(loginURL); }, 800);
+        return;
+      }
+      // Операция только что завершилась: показываем ход и перезагружаем
+      // страницу, чтобы обновились таблица копий и счётчики.
+      text.textContent = labels.textReload;
+      bar.hidden = true;
       timer = setTimeout(function () { window.location.reload(); }, 1200);
     }
   }

@@ -15,6 +15,7 @@ import (
 
 	"github.com/iAHTOH/eopds/internal/account/auth"
 	"github.com/iAHTOH/eopds/internal/platform/config"
+	"github.com/iAHTOH/eopds/internal/service/backup"
 	"github.com/iAHTOH/eopds/internal/store"
 )
 
@@ -44,7 +45,8 @@ func TestBackupDue(t *testing.T) {
 	}
 }
 
-// Страница раздела отдаётся администратору и содержит форму и кнопки.
+// Страница раздела отдаётся администратору и содержит форму, кнопки и
+// форму восстановления.
 func TestBackupPageRenders(t *testing.T) {
 	srv, _ := newTestServer(t)
 	hdr := map[string]string{"Authorization": "Basic " + basicAuth("root", "password")}
@@ -57,7 +59,6 @@ func TestBackupPageRenders(t *testing.T) {
 		`action="/settings/backup/save"`,
 		`action="/settings/backup/run"`,
 		`action="/settings/backup/verify"`,
-		`name="volume_mb"`,
 		`name="interval_hours"`,
 		`id="bk-progress"`,
 	} {
@@ -65,8 +66,8 @@ func TestBackupPageRenders(t *testing.T) {
 			t.Errorf("на странице нет %q", want)
 		}
 	}
-	if strings.Contains(body, `action="/settings/backup/keys"`) {
-		t.Error("кнопка ключей не должна показываться, когда книг без ключа нет")
+	if strings.Contains(body, `name="volume_mb"`) {
+		t.Error("предела размера тома больше нет: книги в копию не входят")
 	}
 }
 
@@ -78,7 +79,6 @@ func TestBackupSaveSettings(t *testing.T) {
 	w := do(t, srv, http.MethodPost, "/settings/backup/save", url.Values{
 		"dir":            {dir},
 		"password":       {"secret"},
-		"volume_mb":      {"512"},
 		"interval_hours": {"24"},
 		"hour":           {"3"},
 	}, hdr)
@@ -88,7 +88,7 @@ func TestBackupSaveSettings(t *testing.T) {
 	ctx := context.Background()
 	for key, want := range map[string]string{
 		backupDirKey: dir, backupPasswordKey: "secret",
-		backupVolumeMBKey: "512", backupIntervalKey: "24", backupHourKey: "3",
+		backupIntervalKey: "24", backupHourKey: "3",
 	} {
 		got, err := st.GetSetting(ctx, key)
 		if err != nil || got != want {
@@ -97,7 +97,7 @@ func TestBackupSaveSettings(t *testing.T) {
 	}
 	// Пустое поле пароля — «не менять»: шифрование сохраняется.
 	w = do(t, srv, http.MethodPost, "/settings/backup/save", url.Values{
-		"dir": {dir}, "password": {""}, "volume_mb": {"256"}, "interval_hours": {"0"}, "hour": {"5"},
+		"dir": {dir}, "password": {""}, "interval_hours": {"0"}, "hour": {"5"},
 	}, hdr)
 	if w.Code != http.StatusSeeOther {
 		t.Fatalf("код %d", w.Code)
@@ -107,7 +107,7 @@ func TestBackupSaveSettings(t *testing.T) {
 	}
 	// Явная галочка «убрать пароль» — сбрасывает.
 	do(t, srv, http.MethodPost, "/settings/backup/save", url.Values{
-		"dir": {dir}, "password": {""}, "password_clear": {"1"}, "volume_mb": {"256"}, "interval_hours": {"0"}, "hour": {"5"},
+		"dir": {dir}, "password": {""}, "password_clear": {"1"}, "interval_hours": {"0"}, "hour": {"5"},
 	}, hdr)
 	if got, _ := st.GetSetting(ctx, backupPasswordKey); got != "" {
 		t.Errorf("пароль не сброшен по галочке: %q", got)
@@ -115,7 +115,7 @@ func TestBackupSaveSettings(t *testing.T) {
 }
 
 // backupTestServer — сервер с каталогами библиотеки и копий во временном
-// каталоге: нужен для настоящего прогона копирования.
+// каталоге: нужен для настоящих прогонов копирования и восстановления.
 func backupTestServer(t *testing.T) (*Server, store.Store, string) {
 	t.Helper()
 	tmp := t.TempDir()
@@ -145,8 +145,32 @@ func backupTestServer(t *testing.T) (*Server, store.Store, string) {
 	return srv, st, filepath.Join(tmp, "books")
 }
 
-// Прогон копии по кнопке: в фоне создаётся том, статус показывает завершение.
-func TestBackupRunCreatesVolume(t *testing.T) {
+// waitBackupOperation ждёт завершения фоновой операции раздела.
+func waitBackupOperation(t *testing.T, srv *Server, hdr map[string]string) backupStatusView {
+	t.Helper()
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		resp := do(t, srv, http.MethodGet, "/settings/backup/status", nil, hdr)
+		if resp.Code != http.StatusOK {
+			t.Fatalf("статус: %d", resp.Code)
+		}
+		var view backupStatusView
+		if err := json.Unmarshal(resp.Body.Bytes(), &view); err != nil {
+			t.Fatalf("статус не разобран: %v", err)
+		}
+		if !view.Running {
+			return view
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("фоновая операция не завершилась за 15 с")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// Прогон копии по кнопке: в фоне создаётся файл копии пользовательских
+// данных, статус показывает завершение, страница — файл в списке.
+func TestBackupRunCreatesCopy(t *testing.T) {
 	srv, st, root := backupTestServer(t)
 	ctx := context.Background()
 	text := "<FictionBook>книга для копии</FictionBook>"
@@ -156,10 +180,15 @@ func TestBackupRunCreatesVolume(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "dir", "one.fb2"), []byte(text), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.ImportBook(ctx, store.IngestBook{
+	res, err := st.ImportBook(ctx, store.IngestBook{
 		RelPath: "dir", BookPath: "dir", Filename: "one.fb2", Format: "fb2",
 		Size: int64(len(text)), Title: "Книга", ContentKey: "k1:one",
-	}); err != nil {
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rootID := rootUserID(t, st)
+	if err := st.AddToShelf(ctx, rootID, res.BookID); err != nil {
 		t.Fatal(err)
 	}
 	hdr := map[string]string{"Authorization": "Basic " + basicAuth("root", "password")}
@@ -167,44 +196,222 @@ func TestBackupRunCreatesVolume(t *testing.T) {
 	if w.Code != http.StatusSeeOther {
 		t.Fatalf("POST /settings/backup/run: %d", w.Code)
 	}
-	// Ждём завершения фоновой операции.
-	deadline := time.Now().Add(10 * time.Second)
-	var view backupStatusView
-	for {
-		resp := do(t, srv, http.MethodGet, "/settings/backup/status", nil, hdr)
-		if resp.Code != http.StatusOK {
-			t.Fatalf("статус: %d", resp.Code)
-		}
-		if err := json.Unmarshal(resp.Body.Bytes(), &view); err != nil {
-			t.Fatalf("статус не разобран: %v", err)
-		}
-		if !view.Running {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("копирование не завершилось за 10 с")
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
+	view := waitBackupOperation(t, srv, hdr)
 	if view.Error != "" {
 		t.Fatalf("копирование с ошибкой: %s", view.Error)
 	}
-	if view.Result == nil || view.Result.BooksCopied != 1 {
+	if view.Result == nil || view.Result.Books != 1 {
 		t.Fatalf("итог копирования: %+v", view.Result)
 	}
-	// Том и описание появились в каталоге по умолчанию (<config>/bak).
+	// Файл копии появился в каталоге по умолчанию (<config>/bak).
 	bak := srv.cfg.BackupStorage()
-	for _, name := range []string{"books-0001.zip", "books-0001.json"} {
-		if _, err := os.Stat(filepath.Join(bak, name)); err != nil {
-			t.Errorf("нет файла %s: %v", name, err)
-		}
+	copies, err := backup.List(bak)
+	if err != nil {
+		t.Fatal(err)
 	}
-	// Страница показывает том и итог прогона.
+	if len(copies) != 1 {
+		t.Fatalf("копий в каталоге: %d, ожидалась 1", len(copies))
+	}
+	if copies[0].Books != 1 || copies[0].Rows == 0 {
+		t.Fatalf("описание копии: %+v", copies[0])
+	}
+	// Страница показывает файл копии и форму восстановления.
 	w = do(t, srv, http.MethodGet, "/settings?sec=backup", nil, hdr)
 	body := w.Body.String()
-	for _, want := range []string{"books-0001.zip", "bk-progress"} {
+	for _, want := range []string{copies[0].Name, "bk-progress", `name="confirm"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("на странице нет %q", want)
 		}
+	}
+}
+
+// Восстановление: полка и книга-скелет возвращаются из копии, лишние
+// данные, появившиеся после копии, исчезают, страховочная копия создана.
+func TestBackupRestoreRoundTrip(t *testing.T) {
+	srv, st, root := backupTestServer(t)
+	ctx := context.Background()
+	mkBook := func(name, key string) int64 {
+		if err := os.MkdirAll(filepath.Join(root, "dir"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, "dir", name), []byte("<FictionBook/>"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		r, err := st.ImportBook(ctx, store.IngestBook{
+			RelPath: "dir", BookPath: "dir", Filename: name, Format: "fb2",
+			Size: 14, Title: "Книга", ContentKey: key,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r.BookID
+	}
+	rootID := rootUserID(t, st)
+	bookID := mkBook("one.fb2", "k1:one")
+	if err := st.AddToShelf(ctx, rootID, bookID); err != nil {
+		t.Fatal(err)
+	}
+
+	hdr := map[string]string{"Authorization": "Basic " + basicAuth("root", "password")}
+	// Копия состояния «полка с книгой».
+	if w := do(t, srv, http.MethodPost, "/settings/backup/run", nil, hdr); w.Code != http.StatusSeeOther {
+		t.Fatalf("POST run: %d", w.Code)
+	}
+	if view := waitBackupOperation(t, srv, hdr); view.Error != "" {
+		t.Fatalf("копирование: %s", view.Error)
+	}
+	bak := srv.cfg.BackupStorage()
+	copies, err := backup.List(bak)
+	if err != nil || len(copies) != 1 {
+		t.Fatalf("копии: %v %v", copies, err)
+	}
+	name := copies[0].Name
+
+	// После копии библиотека изменилась: полка пуста, появилась вторая книга.
+	if err := st.RemoveFromShelf(ctx, rootID, bookID); err != nil {
+		t.Fatal(err)
+	}
+	extraID := mkBook("two.fb2", "k2:two")
+	if err := st.AddToShelf(ctx, rootID, extraID); err != nil {
+		t.Fatal(err)
+	}
+
+	// Без подтверждения восстановление не запускается.
+	w := do(t, srv, http.MethodPost, "/settings/backup/restore", url.Values{"name": {name}}, hdr)
+	if w.Code != http.StatusSeeOther {
+		t.Fatalf("POST restore без подтверждения: %d", w.Code)
+	}
+	if loc := w.Header().Get("Location"); !strings.Contains(loc, "bk=restore_confirm") {
+		t.Fatalf("ожидался отказ без подтверждения, получено %q", loc)
+	}
+	if n, _ := st.CountShelf(ctx, rootID); n != 1 {
+		t.Fatalf("полка изменилась без подтверждения: %d", n)
+	}
+
+	// С подтверждением — восстанавливаем.
+	w = do(t, srv, http.MethodPost, "/settings/backup/restore", url.Values{
+		"name": {name}, "confirm": {"1"},
+	}, hdr)
+	if w.Code != http.StatusSeeOther {
+		t.Fatalf("POST restore: %d", w.Code)
+	}
+	view := waitBackupOperation(t, srv, hdr)
+	if view.Error != "" {
+		t.Fatalf("восстановление: %s", view.Error)
+	}
+	if view.Restored == nil || view.Restored.Users != 1 || view.Restored.Books != 1 {
+		t.Fatalf("итог восстановления: %+v", view.Restored)
+	}
+	if view.Restored.Safety == "" {
+		t.Error("страховочная копия не сделана")
+	}
+
+	// Полка снова указывает на первую книгу (по ключу содержимого), второй
+	// книги в копии не было — её нет и после восстановления.
+	page, err := st.ShelfBooks(ctx, rootID, 1, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Items) != 1 {
+		t.Fatalf("книг на полке после восстановления: %d, ожидалась 1", len(page.Items))
+	}
+	if page.Items[0].ID != bookID {
+		t.Errorf("полка указывает на книгу %d, ожидалась %d", page.Items[0].ID, bookID)
+	}
+	// Книга, появившаяся после копии, остаётся: библиотека не сносится.
+	if _, err := st.GetBook(ctx, extraID); err != nil {
+		t.Errorf("книга библиотеки пропала при восстановлении: %v", err)
+	}
+	// Книга из копии на месте, ключ содержимого прежний: сканирование
+	// подтянет в неё метаданные.
+	saved, err := st.GetBook(ctx, bookID)
+	if err != nil {
+		t.Fatalf("книга из копии: %v", err)
+	}
+	if saved.Filename != "one.fb2" || saved.Path != "dir" {
+		t.Errorf("скелет книги: путь %q, файл %q; ожидались dir и one.fb2", saved.Path, saved.Filename)
+	}
+
+	// Итог восстановления показан на странице раздела.
+	w = do(t, srv, http.MethodGet, "/settings?sec=backup", nil, hdr)
+	if body := w.Body.String(); !strings.Contains(body, "Restore finished") && !strings.Contains(body, "Восстановление завершено") {
+		t.Error("на странице нет плашки об итоге восстановления")
+	}
+}
+
+// rootUserID — id администратора root в тестовой базе.
+func rootUserID(t *testing.T, st store.Store) int64 {
+	t.Helper()
+	users, err := st.ListUsers(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, u := range users {
+		if u.Username == "root" {
+			return u.ID
+		}
+	}
+	t.Fatal("пользователь root не найден")
+	return 0
+}
+
+// Итог проверки копий и ошибка операции видны на странице: и то, и другое
+// приходит из фоновой операции, а страница перерисовывается после неё.
+func TestBackupVerifyAndErrorOnPage(t *testing.T) {
+	srv, _, _ := backupTestServer(t)
+	hdr := map[string]string{"Authorization": "Basic " + basicAuth("root", "password")}
+	// Копия есть: проверка проходит без замечаний.
+	w := do(t, srv, http.MethodPost, "/settings/backup/run", nil, hdr)
+	if w.Code != http.StatusSeeOther {
+		t.Fatalf("POST /settings/backup/run: %d", w.Code)
+	}
+	if view := waitBackupOperation(t, srv, hdr); view.Error != "" {
+		t.Fatalf("копирование с ошибкой: %s", view.Error)
+	}
+	w = do(t, srv, http.MethodPost, "/settings/backup/verify", nil, hdr)
+	if w.Code != http.StatusSeeOther {
+		t.Fatalf("POST /settings/backup/verify: %d", w.Code)
+	}
+	if view := waitBackupOperation(t, srv, hdr); view.Error != "" || len(view.Issues) != 0 {
+		t.Fatalf("проверка: %+v", view)
+	}
+	w = do(t, srv, http.MethodGet, "/settings?sec=backup", nil, hdr)
+	if !strings.Contains(w.Body.String(), "Verification passed: no issues.") {
+		t.Error("страница не показала итог проверки")
+	}
+
+	// Битая копия: проверка сообщает о замечании, страница его показывает.
+	dir := srv.cfg.BackupStorage()
+	if err := os.WriteFile(filepath.Join(dir, "eopds-users-20200101-000000.json"), []byte("{битый"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	w = do(t, srv, http.MethodPost, "/settings/backup/verify", nil, hdr)
+	if w.Code != http.StatusSeeOther {
+		t.Fatalf("POST /settings/backup/verify: %d", w.Code)
+	}
+	view := waitBackupOperation(t, srv, hdr)
+	if len(view.Issues) != 1 {
+		t.Fatalf("ожидалось одно замечание: %+v", view.Issues)
+	}
+	w = do(t, srv, http.MethodGet, "/settings?sec=backup", nil, hdr)
+	body := w.Body.String()
+	if !strings.Contains(body, "Verification issues") || !strings.Contains(body, "eopds-users-20200101-000000.json") {
+		t.Error("страница не показала замечание проверки")
+	}
+
+	// Восстановление из битой копии: ошибка видна на странице.
+	w = do(t, srv, http.MethodPost, "/settings/backup/restore", url.Values{
+		"name":    {"eopds-users-20200101-000000.json"},
+		"confirm": {"1"},
+	}, hdr)
+	if w.Code != http.StatusSeeOther {
+		t.Fatalf("POST /settings/backup/restore: %d", w.Code)
+	}
+	if view := waitBackupOperation(t, srv, hdr); view.Error == "" {
+		t.Fatal("восстановление битой копии должно закончиться ошибкой")
+	}
+	w = do(t, srv, http.MethodGet, "/settings?sec=backup", nil, hdr)
+	if !strings.Contains(w.Body.String(), "alert-err") {
+		t.Error("страница не показала ошибку операции")
 	}
 }

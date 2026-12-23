@@ -2,226 +2,182 @@ package backup
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
-
-	"github.com/alexmullins/zip"
 
 	"github.com/iAHTOH/eopds/internal/platform/config"
 	"github.com/iAHTOH/eopds/internal/store"
 )
 
-type nopLogger struct{}
-
-func (nopLogger) Infof(module, format string, args ...any)  {}
-func (nopLogger) Debugf(module, format string, args ...any) {}
-
-func newStore(t *testing.T, root string) store.Store {
+// openTestStore открывает пустую SQLite-базу для проверки копий.
+func openTestStore(t *testing.T) store.Store {
 	t.Helper()
-	cfg := config.Config{DBType: config.DBSQLite,
-		DBPath: "file:bk" + filepath.Base(t.TempDir()) + "?mode=memory&cache=shared", RootLib: root}
-	st, err := store.Open(context.Background(), cfg, nopLogger{})
+	cfg := config.Config{
+		DBType:  config.DBSQLite,
+		DBPath:  "file:bk" + strings.ReplaceAll(t.Name(), "/", "_") + "?mode=memory&cache=shared",
+		RootLib: t.TempDir(),
+	}
+	st, err := store.Open(context.Background(), cfg, testLogger{})
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("open store: %v", err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
 	return st
 }
 
-// addBook кладёт файл книги в библиотеку и импортирует его с ключом.
-func addBook(t *testing.T, st store.Store, root, dir, name, key, text string) int64 {
-	t.Helper()
-	if err := os.MkdirAll(filepath.Join(root, dir), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(root, dir, name), []byte(text), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	res, err := st.ImportBook(context.Background(), store.IngestBook{
-		RelPath: dir, BookPath: dir, Filename: name, Format: "fb2",
-		Size: int64(len(text)), Title: "Книга " + key, ContentKey: key,
-		Authors: []string{"Автор"}, Genres: []string{"sf"},
+// testLogger молча принимает сообщения миграций.
+type testLogger struct{}
+
+func (testLogger) Infof(string, string, ...any)  {}
+func (testLogger) Debugf(string, string, ...any) {}
+
+// Копия: файл создаётся, читается, пароль шифрует и требуется при чтении.
+func TestCreateLoadEncrypted(t *testing.T) {
+	st := openTestStore(t)
+	ctx := context.Background()
+	dir := t.TempDir()
+	filesDir := t.TempDir()
+	now := time.Date(2027, 5, 1, 12, 0, 0, 0, time.UTC)
+
+	res, err := Create(ctx, st, Options{
+		Dir: dir, FilesDir: filesDir, Password: "секрет",
+		AppVersion: "9.9.9", Now: now,
 	})
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("создание копии: %v", err)
 	}
-	return res.BookID
-}
+	if !res.Encrypted || res.Size == 0 {
+		t.Fatalf("итог создания: %+v", res)
+	}
+	if !strings.HasPrefix(res.Name, filePrefix) || !strings.HasSuffix(res.Name, fileSuffix) {
+		t.Errorf("имя файла копии: %q", res.Name)
+	}
 
-func TestRunCreatesVolumes(t *testing.T) {
-	root := t.TempDir()
-	st := newStore(t, root)
-	dir := filepath.Join(t.TempDir(), "bak")
-	texts := map[string]string{
-		"k1:aaa": "<FictionBook>первая</FictionBook>",
-		"k1:bbb": "<FictionBook>вторая</FictionBook>",
-		"k1:ccc": "<FictionBook>третья</FictionBook>",
+	// Без пароля содержимое не прочитать.
+	_, _, err = Load(res.Path, "")
+	if !errors.Is(err, ErrPasswordNeeded) {
+		t.Errorf("без пароля: %v, ожидалась ErrPasswordNeeded", err)
 	}
-	for key, text := range texts {
-		addBook(t, st, root, key, key+".fb2", key, text)
+	// Неверный пароль — тоже.
+	if _, _, err = Load(res.Path, "не тот"); !errors.Is(err, ErrPasswordNeeded) {
+		t.Errorf("с неверным паролем: %v, ожидалась ErrPasswordNeeded", err)
 	}
-	res, err := Run(context.Background(), st, Options{
-		Dir: dir, VolumeBooks: 2, Now: time.Date(2027, 1, 2, 3, 0, 0, 0, time.UTC), AppVersion: "0.1.16",
-	})
+	// Верный пароль — данные на месте.
+	data, meta, err := Load(res.Path, "секрет")
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("чтение копии: %v", err)
 	}
-	if res.BooksCopied != 3 || len(res.Volumes) != 2 {
-		t.Fatalf("итог: %+v", res)
+	if data.Format != store.UserDataFormat || len(data.Tables) == 0 {
+		t.Fatalf("данные копии: %+v", data)
 	}
-	if res.Volumes[0].Books != 2 || res.Volumes[1].Books != 1 {
-		t.Fatalf("размер томов: %+v", res.Volumes)
+	if meta.AppVersion != "9.9.9" {
+		t.Errorf("версия в шапке: %q", meta.AppVersion)
 	}
-	for _, name := range []string{"books-0001.zip", "books-0001.json", "books-0002.zip", "books-0002.json"} {
-		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
-			t.Fatalf("нет файла %s: %v", name, err)
-		}
+	if !meta.CreatedAt.Equal(now) {
+		t.Errorf("время копии: %v, ожидалось %v", meta.CreatedAt, now)
 	}
-	// Содержимое первого тома: паспорт и две книги с верными суммами.
-	passport, err := readPassport(filepath.Join(dir, "books-0001.zip"), "")
+
+	// Список копий виден без пароля: файл и объём данных.
+	copies, err := List(dir)
+	if err != nil || len(copies) != 1 {
+		t.Fatalf("список копий: %v %v", copies, err)
+	}
+	if !copies[0].Encrypted || !copies[0].Readable || copies[0].Err != "" {
+		t.Errorf("описание копии: %+v", copies[0])
+	}
+
+	// Вторая копия в ту же секунду не затирает первую.
+	res2, err := Create(ctx, st, Options{Dir: dir, FilesDir: filesDir, Now: now})
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("вторая копия: %v", err)
 	}
-	if passport.Version != FormatVersion || len(passport.Books) != 2 || passport.AppVersion != "0.1.16" {
-		t.Fatalf("паспорт: %+v", passport)
-	}
-	for _, b := range passport.Books {
-		want := texts[b.ContentKey]
-		if b.File != booksPrefix+b.ContentKey+".fb2" || b.Size != int64(len(want)) {
-			t.Errorf("запись паспорта: %+v", b)
-		}
-		sum := sha256.Sum256([]byte(want))
-		if b.SHA256 != hex.EncodeToString(sum[:]) {
-			t.Errorf("сумма %s не совпала", b.ContentKey)
-		}
-		if b.Title == "" || len(b.Authors) != 1 || b.Authors[0] != "Автор" || len(b.Genres) != 1 {
-			t.Errorf("метаданные не попали в паспорт: %+v", b)
-		}
-	}
-	// Описание тома: ключи книг без пароля.
-	data, err := os.ReadFile(filepath.Join(dir, "books-0001.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var info VolumeInfo
-	if err := json.Unmarshal(data, &info); err != nil {
-		t.Fatal(err)
-	}
-	if len(info.Keys) != 2 || info.Books != 2 || info.Archive != "books-0001.zip" || info.ArchiveSize == 0 {
-		t.Errorf("описание тома: %+v", info)
-	}
-	// Проверка целостности чистой копии ничего не находит.
-	issues, err := Verify(context.Background(), dir, "", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(issues) != 0 {
-		t.Errorf("проверка нашла дефекты: %+v", issues)
+	if res2.Name == res.Name {
+		t.Errorf("вторая копия затёрла первую: %q", res2.Name)
 	}
 }
 
-func TestRunIncrementalCopiesOnlyNew(t *testing.T) {
-	root := t.TempDir()
-	st := newStore(t, root)
+// Пользовательские файлы (аватары, брендинг) едут в копии и возвращаются
+// при восстановлении.
+func TestFilesTravelWithCopy(t *testing.T) {
+	st := openTestStore(t)
+	ctx := context.Background()
 	dir := t.TempDir()
-	addBook(t, st, root, "a", "a.fb2", "k1:aaa", "<FictionBook>a</FictionBook>")
-	if res, err := Run(context.Background(), st, Options{Dir: dir, Incremental: true}); err != nil || res.BooksCopied != 1 {
-		t.Fatalf("первый прогон: %+v, %v", res, err)
+	filesDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(filesDir, "avatars"), 0o755); err != nil {
+		t.Fatal(err)
 	}
-	// Повторный прогон: копия уже полная, томов не создаётся.
-	if res, err := Run(context.Background(), st, Options{Dir: dir, Incremental: true}); err != nil || res.BooksCopied != 0 || res.BooksSkipped != 1 || len(res.Volumes) != 0 {
-		t.Fatalf("повторный прогон: %+v, %v", res, err)
+	if err := os.WriteFile(filepath.Join(filesDir, "avatars", "7.png"), []byte("PNGDATA"), 0o644); err != nil {
+		t.Fatal(err)
 	}
-	// Новая книга дописывается в следующий том.
-	addBook(t, st, root, "b", "b.fb2", "k1:bbb", "<FictionBook>b</FictionBook>")
-	res, err := Run(context.Background(), st, Options{Dir: dir, Incremental: true})
+	res, err := Create(ctx, st, Options{Dir: dir, FilesDir: filesDir, Now: time.Now().UTC()})
+	if err != nil {
+		t.Fatalf("создание копии: %v", err)
+	}
+	data, _, err := Load(res.Path, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.BooksCopied != 1 || len(res.Volumes) != 1 || res.Volumes[0].Archive != "books-0002.zip" {
-		t.Fatalf("дописывание: %+v", res)
+	if len(data.Files) != 1 || data.Files[0].Path != "avatars/7.png" {
+		t.Fatalf("файлы в копии: %+v", data.Files)
+	}
+
+	// Восстановление в чистый каталог конфигурации возвращает файл.
+	fresh := t.TempDir()
+	n, err := writeFiles(fresh, data.Files)
+	if err != nil || n != 1 {
+		t.Fatalf("возврат файлов: %d %v", n, err)
+	}
+	got, err := os.ReadFile(filepath.Join(fresh, "avatars", "7.png"))
+	if err != nil || string(got) != "PNGDATA" {
+		t.Fatalf("файл после восстановления: %q %v", got, err)
 	}
 }
 
-func TestRunWithPassword(t *testing.T) {
-	root := t.TempDir()
-	st := newStore(t, root)
+// Проверка копий: испорченный файл даёт замечание-ошибку, зашифрованная
+// без пароля — замечание-предупреждение.
+func TestVerifyFindsBrokenCopy(t *testing.T) {
+	st := openTestStore(t)
+	ctx := context.Background()
 	dir := t.TempDir()
-	addBook(t, st, root, "a", "a.fb2", "k1:aaa", "<FictionBook>секрет</FictionBook>")
-	if _, err := Run(context.Background(), st, Options{Dir: dir, Password: "pw"}); err != nil {
+	if _, err := Create(ctx, st, Options{Dir: dir, Password: "pw", Now: time.Now().UTC()}); err != nil {
 		t.Fatal(err)
 	}
-	zipPath := filepath.Join(dir, "books-0001.zip")
-	// Без пароля паспорт не читается.
-	if _, err := readPassport(zipPath, ""); err == nil {
-		t.Error("архив с паролем прочитан без пароля")
+	// Подпортим файл: он перестанет разбираться как копия.
+	if err := os.WriteFile(filepath.Join(dir, "eopds-users-20200101-000000.json"), []byte("{не json"), 0o644); err != nil {
+		t.Fatal(err)
 	}
-	// С неверным паролем — тоже.
-	if _, err := readPassport(zipPath, "wrong"); err == nil {
-		t.Error("архив с паролем прочитан с неверным паролем")
-	}
-	passport, err := readPassport(zipPath, "pw")
+	issues, err := Verify(ctx, dir, "", nil)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("проверка: %v", err)
 	}
-	if !passport.Encrypted || len(passport.Books) != 1 {
-		t.Fatalf("паспорт: %+v", passport)
+	var sawWarn, sawErr bool
+	for _, is := range issues {
+		switch is.Level {
+		case "warn":
+			sawWarn = true
+		case "error":
+			sawErr = true
+		}
 	}
-	// Проверка целостности с паролем проходит без замечаний.
-	issues, err := Verify(context.Background(), dir, "pw", nil)
+	if !sawWarn {
+		t.Errorf("нет предупреждения о зашифрованной копии без пароля: %+v", issues)
+	}
+	if !sawErr {
+		t.Errorf("нет замечания об испорченном файле: %+v", issues)
+	}
+	// С паролем испорченный файл всё равно остаётся ошибкой, а нормальная
+	// копия проверяется без замечаний.
+	issues, err = Verify(ctx, dir, "pw", nil)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("проверка с паролем: %v", err)
 	}
-	if len(issues) != 0 {
-		t.Errorf("проверка нашла дефекты: %+v", issues)
-	}
-	// Проверка без пароля сообщает о проблеме, а не падает.
-	issues, err = Verify(context.Background(), dir, "", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(issues) == 0 {
-		t.Error("проверка без пароля не нашла проблем")
-	}
-}
-
-func TestVerifyDetectsCorruption(t *testing.T) {
-	root := t.TempDir()
-	st := newStore(t, root)
-	dir := t.TempDir()
-	addBook(t, st, root, "a", "a.fb2", "k1:aaa", "<FictionBook>целая</FictionBook>")
-	if _, err := Run(context.Background(), st, Options{Dir: dir}); err != nil {
-		t.Fatal(err)
-	}
-	// Пакет не зашифрован: портим байт в сжатых данных книги.
-	zipPath := filepath.Join(dir, "books-0001.zip")
-	data, err := os.ReadFile(zipPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	zr, err := zip.OpenReader(zipPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	offset, err := zr.File[0].DataOffset()
-	_ = zr.Close()
-	if err != nil {
-		t.Fatal(err)
-	}
-	data[offset+2] ^= 0xff
-	if err := os.WriteFile(zipPath, data, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	issues, err := Verify(context.Background(), dir, "", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(issues) == 0 {
-		t.Error("порча архива не обнаружена")
+	for _, is := range issues {
+		if strings.Contains(is.File, "20200101") && is.Level != "error" {
+			t.Errorf("испорченный файл: %+v", is)
+		}
 	}
 }

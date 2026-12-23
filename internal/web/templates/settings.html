@@ -1221,27 +1221,46 @@
 
 {{$flash := .BackupFlash}}
 {{if $flash}}
-<div class="alert {{if or (eq $flash "saved") (eq $flash "started") (eq $flash "verify_started") (eq $flash "keys_started")}}alert-ok{{else if eq $flash "busy"}}alert-warn{{end}}" role="status">
+<div class="alert {{if or (eq $flash "saved") (eq $flash "started") (eq $flash "verify_started") (eq $flash "restore_started")}}alert-ok{{else if or (eq $flash "busy") (eq $flash "restore_confirm") (eq $flash "restore_no_name")}}alert-warn{{else if eq $flash "failed"}}alert-err{{end}}" role="status">
   {{T (printf "bk.flash.%s" $flash)}}
 </div>
 {{end}}
 
-{{/* Ход фоновой операции: копирование, проверка или досчёт ключей. */}}
+{{if .BackupRestoredText}}
+<div class="alert alert-ok" role="status">{{.BackupRestoredText}}</div>
+{{end}}
+
+{{/* Ход фоновой операции: копия, проверка или восстановление. */}}
 <div class="alert alert-info" id="bk-progress" {{if not .BackupState.Running}}hidden{{end}}
      data-poll="{{.BackupPollMS}}"
      data-kind="{{.BackupState.Kind}}"
      data-text-copy="{{T "bk.progress_copy"}}"
      data-text-verify="{{T "bk.progress_verify"}}"
-     data-text-keys="{{T "bk.progress_keys"}}"
-     data-text-reload="{{T "bk.reload_hint"}}">
+     data-text-restore="{{T "bk.progress_restore"}}"
+     data-stage-safety="{{T "bk.restore_stage_safety"}}"
+     data-stage-data="{{T "bk.restore_stage_data"}}"
+     data-stage-files="{{T "bk.restore_stage_files"}}"
+     data-text-reload="{{T "bk.reload_hint"}}"
+     data-login-url="/login">
   <div id="bk-progress-text" role="status">{{T "bk.progress_copy"}}</div>
   <progress id="bk-progress-bar" max="100" hidden></progress>
 </div>
 
-<div id="bk-result" hidden>
-  <div class="alert" id="bk-result-box" role="status"></div>
-  <ul id="bk-issues"></ul>
-</div>
+{{if .BackupState.Error}}
+<div class="alert alert-err" role="alert">{{.BackupState.Error}}</div>
+{{end}}
+{{if .BackupVerifyDone}}
+{{if .BackupVerifyIssues}}
+<div class="alert alert-warn">{{T "bk.verify_issues_title"}}</div>
+<ul class="bk-issues">
+  {{range .BackupVerifyIssues}}
+  <li><strong>{{.File}}</strong> — {{if eq .Level "error"}}{{T "bk.issue_error"}}{{else}}{{T "bk.issue_warn"}}{{end}}: {{.Text}}</li>
+  {{end}}
+</ul>
+{{else}}
+<div class="alert alert-ok">{{T "bk.verify_ok"}}</div>
+{{end}}
+{{end}}
 
 <h2 class="section-title" id="backup">{{T "bk.settings_title"}}</h2>
 <form method="post" action="/settings/backup/save" class="form-grid">
@@ -1265,12 +1284,6 @@
     {{end}}
   </div>
   <div class="field">
-    <label class="row"><span>{{T "bk.volume_mb"}}</span>
-      <input type="number" name="volume_mb" min="1" max="262144" value="{{.BackupSettings.VolumeMB}}">
-    </label>
-    <p class="muted small">{{T "bk.volume_mb_hint"}}</p>
-  </div>
-  <div class="field">
     <label class="row"><span>{{T "bk.interval"}}</span>
       <input type="number" name="interval_hours" min="0" max="720" value="{{.BackupSettings.IntervalHours}}">
     </label>
@@ -1292,10 +1305,10 @@
   {{if .BackupLast}}
   <p class="muted small">
     {{T "bk.last_run"}}: {{.BackupLastAt}} —
-    {{T "bk.last_copied"}} {{.BackupLast.BooksCopied}},
-    {{T "bk.last_skipped"}} {{.BackupLast.BooksSkipped}},
-    {{T "bk.last_volumes"}} {{.BackupLast.Volumes}}{{if .BackupLast.Failures}},
-    {{T "bk.last_failures"}} {{.BackupLast.Failures}}{{end}}.
+    {{T "bk.last_users"}} {{.BackupLast.Users}},
+    {{T "bk.last_books"}} {{.BackupLast.Books}},
+    {{T "bk.last_rows"}} {{.BackupLast.Rows}},
+    {{T "bk.last_size"}} {{.BackupLastSize}}.
     {{if .BackupLast.Error}}<span class="alert-err">{{.BackupLast.Error}}</span>{{end}}
   </p>
   {{end}}
@@ -1308,44 +1321,40 @@
       {{csrfField $}}
       <button type="submit" class="btn">{{T "bk.verify"}}</button>
     </form>
-    {{if .BackupPendingKeys}}
-    <form method="post" action="/settings/backup/keys" class="inline-form">
-      {{csrfField $}}
-      <button type="submit" class="btn">{{T "bk.keys"}}</button>
-    </form>
-    {{end}}
   </div>
-  {{if .BackupPendingKeys}}
-  <div class="alert alert-warn" role="status" id="bk-pending-keys">
-    {{T "bk.pending_keys"}} {{.BackupPendingKeys}}. {{T "bk.pending_keys_hint"}}
-  </div>
-  {{end}}
   <p class="muted small">{{T "bk.howto"}}</p>
 </section>
 
-<h2 class="section-title">{{T "bk.volumes_title"}}</h2>
+<h2 class="section-title">{{T "bk.copies_title"}}</h2>
 {{if .BackupListErr}}
 <div class="alert alert-err" role="alert">{{.BackupListErr}}</div>
 {{end}}
-{{if .BackupVolumeCount}}
+{{if .BackupLegacyCount}}
+<div class="alert alert-warn" role="note">
+  {{printfMsg (T "bk.legacy_copies") .BackupLegacyCount}}
+</div>
+{{end}}
+{{if .BackupCopyCount}}
 <p class="muted small">
-  {{T "bk.volumes_summary"}}: {{.BackupVolumeCount}} — {{T "bk.books_unit"}} {{.BackupTotalBooks}}, {{.BackupTotalBytes}}.
+  {{T "bk.copies_summary"}}: {{.BackupCopyCount}}, {{.BackupTotalBytes}}.
 </p>
 <table class="table">
   <thead>
     <tr>
-      <th>{{T "bk.vol_archive"}}</th>
-      <th>{{T "bk.vol_date"}}</th>
-      <th>{{T "bk.vol_books"}}</th>
-      <th>{{T "bk.vol_size"}}</th>
-      <th>{{T "bk.vol_enc"}}</th>
+      <th>{{T "bk.col_name"}}</th>
+      <th>{{T "bk.col_date"}}</th>
+      <th>{{T "bk.col_users"}}</th>
+      <th>{{T "bk.col_books"}}</th>
+      <th>{{T "bk.col_size"}}</th>
+      <th>{{T "bk.col_enc"}}</th>
     </tr>
   </thead>
   <tbody>
-    {{range .BackupVolumes}}
+    {{range .BackupCopies}}
     <tr>
-      <td><code>{{.Archive}}</code>{{if not .HasInfo}} <span class="muted small">({{T "bk.vol_no_info"}})</span>{{end}}</td>
+      <td><code>{{.Name}}</code>{{if .Err}} <span class="muted small">({{.Err}})</span>{{end}}</td>
       <td>{{if .Created}}{{.Created}}{{else}}—{{end}}</td>
+      <td>{{.Users}}</td>
       <td>{{.Books}}</td>
       <td>{{.Size}}</td>
       <td>{{if .Encrypted}}{{T "bk.yes"}}{{else}}{{T "bk.no"}}{{end}}</td>
@@ -1354,8 +1363,32 @@
   </tbody>
 </table>
 {{else}}
-<p class="muted">{{T "bk.no_volumes"}}</p>
+<p class="muted">{{T "bk.no_copies"}}</p>
 {{end}}
+
+<h2 class="section-title" id="backup-restore">{{T "bk.restore"}}</h2>
+<section class="form-section">
+  <p class="muted small">{{T "bk.restore_hint"}}</p>
+  {{if .BackupCopyCount}}
+  <form method="post" action="/settings/backup/restore" class="form-grid">
+    {{csrfField $}}
+    <div class="field">
+      <label class="row"><span>{{T "bk.col_name"}}</span>
+        <select name="name">
+          {{range .BackupCopies}}<option value="{{.Name}}">{{.Name}} — {{.Created}}</option>{{end}}
+        </select>
+      </label>
+    </div>
+    <label class="check">
+      <input type="checkbox" name="confirm" value="1">
+      <span>{{T "bk.restore_confirm"}}</span>
+    </label>
+    <div class="form-actions">
+      <button type="submit" class="btn btn-ghost btn-danger">{{T "bk.restore"}}</button>
+    </div>
+  </form>
+  {{end}}
+</section>
 
 <script src="/static/js/backup.js?v={{assetVersion}}" defer></script>
 {{end}}
