@@ -37,6 +37,7 @@ EOPDS (Easy OPDS) — личная библиотека электронных �
 ## Развёртывание
 
 - [Развёртывание в Docker](deploy/docker.md)
+- [HTTPS-прокси перед EOPDS](deploy/proxy.md)
 - [Настройки сервера](deploy/configuration.md)
 - [Публичное демо](deploy/demo.md)
 - [Коллекция книг для демо](deploy/demo-books.md)

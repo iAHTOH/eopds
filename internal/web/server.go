@@ -349,7 +349,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /help/img/{path...}", s.handleHelpImg)
 	mux.HandleFunc("GET /help/{path...}", s.optionalAuth(s.handleHelpPage))
 	mux.HandleFunc("GET /doc", s.handleHelpDoc)
-	return s.demoGuard(mux, s.withAccessLog(s.withThemeCookie(mux)))
+	return s.withSecurityHeaders(s.sameOriginGuard(s.demoGuard(mux, s.withAccessLog(s.withThemeCookie(mux)))))
 }
 
 // slowHTTPThreshold — порог, после которого запрос попадает в журнал даже
@@ -486,6 +486,9 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, page string, dat
 		token = s.setCSRFCookie(w, r)
 	}
 	data["CSRFToken"] = token
+	// Номер для инлайновых скриптов страницы: тот же, что в заголовке
+	// Content-Security-Policy (см. security.go).
+	data["CSPNonce"] = cspNonce(r)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err := tmpl.ExecuteTemplate(w, "layout", data); err != nil {
 		s.log.Error("render", "page", page, "err", err)

@@ -24,7 +24,7 @@
           {{if .Conv.MuteEmail}}{{T "messages.unmute"}}{{else}}{{T "messages.mute"}}{{end}}
         </button>
       </form>
-      <form method="post" action="/messages/{{.Conv.ID}}/hide" onsubmit="return confirm('{{T "messages.confirm_hide"}}');">
+      <form method="post" action="/messages/{{.Conv.ID}}/hide" data-confirm="{{T "messages.confirm_hide"}}">
         {{csrfField $}}
         <button type="submit" class="btn btn-ghost btn-danger">{{T "messages.delete"}}</button>
       </form>

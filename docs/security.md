@@ -11,7 +11,29 @@ cookie проверяют токен из `eopds_csrf`, переданный п�
 Мастер установки и HTTP Basic обрабатываются отдельно. Проверка ролей
 выполняется на сервере.
 
+Вторая линия — проверка источника изменяющего запроса: если браузер прислал
+`Origin` (или `Referer`), его хост должен совпасть с хостом запроса или с
+`X-Forwarded-Host` от прокси. Запросы без обоих заголовков (curl, OPDS-клиенты)
+пропускаются: амбиентных cookie браузера у них нет. Проверка работает и там,
+где CSRF-токена нет, — на мастере установки.
+
+Страницы отдаются с `Content-Security-Policy`: скрипты только свои и
+инлайновые блоки по одноразовому `nonce` (свой на каждый ответ), `object-src
+'none'`, `frame-ancestors 'none'`, `base-uri 'self'`, `form-action 'self'`.
+Инлайновых обработчиков (`onclick`, `onsubmit`, `onerror`) в разметке нет:
+подтверждения, автоотправка формы и запасная картинка обложки описаны
+data-атрибутами (`data-confirm`, `data-autosubmit`, `data-fallback-src`), их
+обслуживает [`ui-guards.js`](../internal/web/static/js/ui-guards.js). Стилям
+разрешён `'unsafe-inline'`: в разметке много атрибутов `style`. Вместе с
+заголовками идут `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` и
+`Referrer-Policy: same-origin`.
+
 Для новой изменяющей формы пользуйтесь существующими обёртками
 `requireAuth` или `publicForm` и добавляйте `{{csrfField}}` в шаблон.
-Код проверки расположен в [`csrf.go`](../internal/web/csrf.go), цепочка
-аутентификации — в [`auth.go`](../internal/web/auth.go).
+Инлайновый скрипт в шаблоне помечайте `nonce="{{.CSPNonce}}"`, обработчики
+событий — только через data-атрибуты. Код проверки расположен в
+[`csrf.go`](../internal/web/csrf.go) и [`security.go`](../internal/web/security.go),
+цепочка аутентификации — в [`auth.go`](../internal/web/auth.go).
+
+Пример HTTPS-прокси перед приложением — в
+[развёртывании](deploy/proxy.md).

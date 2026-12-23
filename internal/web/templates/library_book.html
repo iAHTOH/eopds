@@ -5,7 +5,7 @@
   </header>
   <div class="book-card book-detail">
     <div class="book-card-cover">
-      <img src="/library/book/{{.Book.ID}}/cover" width="160" alt="" onerror="this.onerror=null;this.src='/static/img/eopds_nocover.webp?v={{assetVersion}}'">
+      <img src="/library/book/{{.Book.ID}}/cover" width="160" alt="" data-fallback-src="/static/img/eopds_nocover.webp?v={{assetVersion}}">
     </div>
     <div class="book-card-content">
       <div class="book-detail-meta">
@@ -173,7 +173,7 @@
         <time class="muted" datetime="{{.CreatedAt}}">{{.CreatedAt}}</time>
         {{if .CanDelete}}
         <form class="comment-del" method="post" action="/library/book/{{.BookID}}/comment/{{.ID}}/delete"
-              onsubmit="return confirm('{{T "reviews.confirm_delete"}}')">
+              data-confirm="{{T "reviews.confirm_delete"}}">
   {{csrfField $}}
           <button type="submit" class="comment-del-btn" title="{{T "reviews.delete"}}">✕</button>
         </form>
@@ -188,7 +188,7 @@
   {{end}}
 </div>
 
-<script>
+<script nonce="{{.CSPNonce}}">
 (function(){
   var widget = document.getElementById('rating-widget');
   if(!widget) return;

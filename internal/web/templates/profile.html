@@ -27,7 +27,7 @@
           <form method="post" action="/settings/profile/avatar" enctype="multipart/form-data" class="avatar-upload">
   {{csrfField $}}
             <label class="avatar-file btn">
-              <input type="file" name="avatar" accept="image/png,image/jpeg,image/gif" onchange="this.form.submit()">
+              <input type="file" name="avatar" accept="image/png,image/jpeg,image/gif" data-autosubmit>
               {{T "profile.avatar_upload"}}
             </label>
           </form>

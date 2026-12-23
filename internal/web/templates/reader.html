@@ -182,7 +182,7 @@
        data-tts-local="{{T "lib.tts_local"}}">{{T "lib.read_loading"}}</div>
 </div>
 
-<script>
+<script nonce="{{.CSPNonce}}">
 (() => {
   const csrf = {{csrfToken $}};
   const scrollBox = document.getElementById('reader-scroll');

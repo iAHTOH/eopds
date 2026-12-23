@@ -137,7 +137,7 @@
         {{if .CanRole}}
         <form method="post" action="/settings/users/{{$u.ID}}/role" class="inline-form">
           {{csrfField $}}
-          <select name="role" onchange="this.form.submit()" title="{{T "users.change_role"}}">
+          <select name="role" data-autosubmit title="{{T "users.change_role"}}">
             <option value="reader" {{if eq $u.Role "reader"}}selected{{end}}>{{roleName "reader"}}</option>
             <option value="moderator" {{if eq $u.Role "moderator"}}selected{{end}}>{{roleName "moderator"}}</option>
           </select>
@@ -156,7 +156,7 @@
         {{end}}
         {{if .CanDelete}}
         <form method="post" action="/settings/users/{{$u.ID}}/delete" class="inline-form"
-              onsubmit="return confirm('{{T "users.delete_confirm"}}');">
+              data-confirm="{{T "users.delete_confirm"}}">
           {{csrfField $}}
           <input type="hidden" name="confirm" value="yes">
           <button type="submit" class="btn btn-sm btn-dark-danger">{{T "users.delete"}}</button>
@@ -171,7 +171,7 @@
   </tbody>
 </table>
 
-<script>
+<script nonce="{{.CSPNonce}}">
 (function(){
   // HTTP без secure context требует запасного способа копирования через textarea.
   var btn = document.getElementById('copy-password');
@@ -362,7 +362,7 @@
 <p class="muted">{{T "settings.clear_cache_hint"}}</p>
 <section class="form-section">
 <form method="post" action="/settings/clear-cache" class="danger-zone"
-      onsubmit="return confirm('{{T "settings.clear_cache_confirm"}}');">
+      data-confirm="{{T "settings.clear_cache_confirm"}}">
   {{csrfField $}}
   <input type="hidden" name="confirm" value="yes">
   <div class="form-actions">
@@ -394,7 +394,7 @@
 <p class="muted">{{T "settings.clear_library_hint"}}</p>
 <section class="form-section">
 <form method="post" action="/settings/clear-library" class="danger-zone"
-      onsubmit="return confirm('{{T "settings.clear_library_confirm"}}');">
+      data-confirm="{{T "settings.clear_library_confirm"}}">
   {{csrfField $}}
   <input type="hidden" name="confirm" value="yes">
   <div class="form-actions">
@@ -417,7 +417,7 @@
 </div>
 </section>
 
-<script>
+<script nonce="{{.CSPNonce}}">
 (function(){
   var list = document.getElementById('scan-dirs-list');
   var tpl = document.getElementById('scan-dir-tpl');
@@ -861,7 +861,7 @@
 
 <section class="form-section">
 <form method="post" action="/settings/mail/clear" class="danger-zone"
-      onsubmit="return confirm('{{T "mail.clear_log_confirm"}}');">
+      data-confirm="{{T "mail.clear_log_confirm"}}">
   {{csrfField $}}
   <div class="form-actions">
     <button type="submit" class="btn btn-dark-danger">{{T "mail.clear_log"}}</button>
@@ -1388,7 +1388,7 @@
     <button type="submit" class="btn" formaction="/settings/backup/download"
             data-bk-need-selection>{{T "bk.download_selected"}}</button>
     <button type="submit" class="btn btn-dark-danger" formaction="/settings/backup/delete"
-            name="confirm" value="1" onclick="return confirm('{{T "bk.delete_selected_confirm"}}');"
+            name="confirm" value="1" data-confirm="{{T "bk.delete_selected_confirm"}}"
             data-bk-need-selection>{{T "bk.delete_selected"}}</button>
   </div>
 </form>

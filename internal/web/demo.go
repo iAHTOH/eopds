@@ -30,9 +30,8 @@ func (s *Server) demoGuard(mux *http.ServeMux, next http.Handler) http.Handler {
 	busy := make(chan struct{}, 20)
 	expensive := make(chan struct{}, 2)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("Referrer-Policy", "same-origin")
-		w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'; form-action 'self'; base-uri 'self'; object-src 'none'")
+		// Заголовки безопасности (CSP, nosniff, Referrer-Policy) выставляет
+		// общий middleware withSecurityHeaders — здесь их не дублируем.
 		_, route := mux.Handler(r)
 		if !demoRouteAllowed(r.Method, route) {
 			http.Error(w, s.tr(r)("demo.unavailable"), http.StatusForbidden)

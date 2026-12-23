@@ -45,7 +45,7 @@
 {{end}}
 
 {{define "pw_toggle_script"}}
-<script>
+<script nonce="{{.CSPNonce}}">
 (function () {
   document.querySelectorAll('[data-pw-toggle]').forEach(function (input) {
     var btn = document.getElementById(input.getAttribute('data-pw-toggle'));

@@ -18,7 +18,7 @@
     <li class="book-row">
       <div class="book-card">
         <a class="book-card-cover" href="/library/book/{{.ID}}" aria-label="{{.Title}}">
-          <img src="/library/book/{{.ID}}/cover?size=thumb" width="80" alt="" loading="lazy" onerror="this.onerror=null;this.src='/static/img/eopds_nocover.webp?v={{assetVersion}}'">
+          <img src="/library/book/{{.ID}}/cover?size=thumb" width="80" alt="" loading="lazy" data-fallback-src="/static/img/eopds_nocover.webp?v={{assetVersion}}">
         </a>
         <div class="book-card-content">
           <p class="book-main">

@@ -18,7 +18,7 @@
       </div>
 
       <label class="row"><span>{{T "install.db.type"}}</span>
-        <select name="db_type" id="db_type" onchange="toggleDB()">
+        <select name="db_type" id="db_type">
           <option value="postgres" {{if eq .DBType "postgres"}}selected{{end}}>{{T "db.opt_postgres"}}</option>
           <option value="sqlite" {{if eq .DBType "sqlite"}}selected{{end}}>{{T "db.opt_sqlite"}}</option>
         </select>
@@ -60,12 +60,13 @@
   </form>
 </div>
 
-<script>
+<script nonce="{{.CSPNonce}}">
   function toggleDB() {
     var t = document.getElementById('db_type').value;
     document.getElementById('pg-fields').style.display = (t === 'postgres') ? '' : 'none';
     document.getElementById('sqlite-fields').style.display = (t === 'sqlite') ? '' : 'none';
   }
+  document.getElementById('db_type').addEventListener('change', toggleDB);
   toggleDB();
 
   const adminFields = document.getElementById('install-admin');
