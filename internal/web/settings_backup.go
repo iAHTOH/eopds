@@ -292,7 +292,6 @@ type backupCopyView struct {
 	Size      string
 	Encrypted bool
 	Readable  bool
-	Legacy    bool // копия прежнего формата (.json без архива)
 	Err       string
 }
 
@@ -346,7 +345,6 @@ func (s *Server) backupData(r *http.Request, data map[string]any, st store.Store
 			Books:     c.Books,
 			Encrypted: c.Encrypted,
 			Readable:  c.Readable,
-			Legacy:    c.Legacy,
 			Err:       c.Err,
 			Size:      humanBytes(c.Size),
 		}
@@ -356,7 +354,6 @@ func (s *Server) backupData(r *http.Request, data map[string]any, st store.Store
 		rows = append(rows, row)
 	}
 	data["BackupCopies"] = rows
-	data["BackupLegacyCount"] = backup.LegacyCount(settings.Dir)
 	data["BackupCopyCount"] = len(copies)
 	data["BackupTotalBytes"] = humanBytes(totalBytes)
 	// Итог восстановления держится в памяти процесса: сессии после него

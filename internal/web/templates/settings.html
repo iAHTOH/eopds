@@ -1330,11 +1330,6 @@
 {{if .BackupListErr}}
 <div class="alert alert-err" role="alert">{{.BackupListErr}}</div>
 {{end}}
-{{if .BackupLegacyCount}}
-<div class="alert alert-warn" role="note">
-  {{printfMsg (T "bk.legacy_copies") .BackupLegacyCount}}
-</div>
-{{end}}
 {{if .BackupCopyCount}}
 <p class="muted small">
   {{T "bk.copies_summary"}}: {{.BackupCopyCount}}, {{.BackupTotalBytes}}.
@@ -1354,9 +1349,7 @@
   <tbody>
     {{range .BackupCopies}}
     <tr>
-      <td><code>{{.Display}}</code>
-        {{if .Legacy}}<span class="badge badge-moderator" title="{{T "bk.legacy_format_hint"}}">{{T "bk.legacy_format"}}</span>{{end}}
-        {{if .Err}} <span class="muted small">({{.Err}})</span>{{end}}</td>
+      <td><code>{{.Display}}</code>{{if .Err}} <span class="muted small">({{.Err}})</span>{{end}}</td>
       <td>{{if .Created}}{{.Created}}{{else}}—{{end}}</td>
       <td>{{.Users}}</td>
       <td>{{.Books}}</td>
@@ -1389,7 +1382,7 @@
     <div class="field">
       <label class="row"><span>{{T "bk.col_name"}}</span>
         <select name="name">
-          {{range .BackupCopies}}<option value="{{.Name}}">{{.Display}} — {{.Created}}{{if .Legacy}} ({{T "bk.legacy_format"}}){{end}}</option>{{end}}
+          {{range .BackupCopies}}<option value="{{.Name}}">{{.Display}} — {{.Created}}</option>{{end}}
         </select>
       </label>
     </div>

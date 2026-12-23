@@ -947,8 +947,6 @@
     "bk.no_copies": "No backup copies yet.",
     "bk.last_run": "Last run",
     "bk.last_users": "users",
-    "bk.legacy_format": "legacy format",
-    "bk.legacy_format_hint": "Copy in the legacy format: a plain .json file, not an archive. It is read, downloaded, restored and deleted like any other copy.",
     "bk.last_books": "books on shelves",
     "bk.last_rows": "rows",
     "bk.last_size": "size",
@@ -982,8 +980,7 @@
     "bk.issue_error": "error",
     "bk.issue_warn": "warning",
     "bk.yes": "yes",
-    "bk.no": "no",
-    "bk.legacy_copies": "In the storage directory there are %s volumes of the old format (books-NNNN.zip, copies of book files). This section does not use them: they can be deleted, or read with a version that still has the old backup."
+    "bk.no": "no"
   },
   "ru": {
     "demo.banner": "Демо-режим. Данные сбрасываются каждые 30 минут. Логин и пароль администратора — admin / admin.",
@@ -1933,8 +1930,6 @@
     "bk.no_copies": "Копий ещё нет.",
     "bk.last_run": "Последний прогон",
     "bk.last_users": "пользователей",
-    "bk.legacy_format": "прежний формат",
-    "bk.legacy_format_hint": "Копия прежнего формата: обычный файл .json без архива. Читается, скачивается, восстанавливается и удаляется как любая другая.",
     "bk.last_books": "книг на полках",
     "bk.last_rows": "строк",
     "bk.last_size": "размер",
@@ -1968,7 +1963,6 @@
     "bk.issue_error": "ошибка",
     "bk.issue_warn": "замечание",
     "bk.yes": "да",
-    "bk.no": "нет",
-    "bk.legacy_copies": "В каталоге хранения лежат %s томов старого формата (books-NNNN.zip, копии файлов книг). Этот раздел их не использует: их можно удалить или открыть версией, где старое резервное копирование ещё есть."
+    "bk.no": "нет"
   }
 }

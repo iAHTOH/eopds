@@ -465,18 +465,8 @@ func TestBackupDownload(t *testing.T) {
 		t.Errorf("Cache-Control: %q", cc)
 	}
 
-	// Копия прежнего формата (.json) скачивается так же.
-	legacy := "eopds-users-20200101-000000.json"
-	if err := os.WriteFile(filepath.Join(dir, legacy), want, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	w = do(t, srv, http.MethodGet, "/settings/backup/download?name="+url.QueryEscape(legacy), nil, hdr)
-	if w.Code != http.StatusOK || w.Body.Len() == 0 {
-		t.Errorf("скачивание копии прежнего формата: %d", w.Code)
-	}
-
 	// Чужое имя: не файл копии, выход из каталога, пропавший файл.
-	for _, bad := range []string{"passwd", "../config.json", "eopds-users-20200101-000000.txt", ""} {
+	for _, bad := range []string{"passwd", "../config.json", "20200101-000000.txt", "eopds-users-20200101-000000.json", ""} {
 		w = do(t, srv, http.MethodGet, "/settings/backup/download?name="+url.QueryEscape(bad), nil, hdr)
 		if w.Code != http.StatusBadRequest {
 			t.Errorf("имя %q: код %d, ожидался 400", bad, w.Code)

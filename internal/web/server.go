@@ -335,11 +335,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/version", s.handleVersion)
 	mux.HandleFunc("GET /static/", serveStatic)
 	// Руководство пользователя: те же markdown-документы, что в docs/
-	// репозитория. Публично, как /library.
-	mux.HandleFunc("GET /help", s.handleHelpIndex)
+	// репозитория. Публично, как /library, и так же разбирает сессию:
+	// иначе у вошедшего в шапке пропадают аватарка и меню профиля.
+	mux.HandleFunc("GET /help", s.optionalAuth(s.handleHelpIndex))
 	mux.HandleFunc("GET /help/cover/{path...}", s.handleHelpCover)
 	mux.HandleFunc("GET /help/img/{path...}", s.handleHelpImg)
-	mux.HandleFunc("GET /help/{path...}", s.handleHelpPage)
+	mux.HandleFunc("GET /help/{path...}", s.optionalAuth(s.handleHelpPage))
 	mux.HandleFunc("GET /doc", s.handleHelpDoc)
 	return s.demoGuard(mux, s.withAccessLog(s.withThemeCookie(mux)))
 }

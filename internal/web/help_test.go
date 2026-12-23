@@ -106,6 +106,32 @@ func TestHelpBackupChapter(t *testing.T) {
 	}
 }
 
+// Шапка руководства помнит вошедшего: у /help то же меню профиля с
+// аватаркой, что у остальных страниц (раньше /help отдавался без разбора
+// сессии, и в шапке пропадали аватарка и меню, хотя сессия жива).
+func TestHelpKeepsUserInHeader(t *testing.T) {
+	srv, _ := newTestServer(t)
+	_, sess, csrfC := adminSession(t, srv)
+	for _, target := range []string{"/help", "/help/admin/backup", "/help?lang=ru"} {
+		w := doWithCookies(t, srv, http.MethodGet, target, nil, nil, sess, csrfC)
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s: статус %d", target, w.Code)
+		}
+		body := w.Body.String()
+		if !strings.Contains(body, `class="usermenu has-sub"`) {
+			t.Errorf("%s: в шапке нет меню профиля, пользователь не узнан", target)
+		}
+		if strings.Contains(body, `class="icon-btn topbar-login"`) {
+			t.Errorf("%s: шапка предлагает вход вместо профиля", target)
+		}
+		// Форма выхода в меню должна быть с CSRF-полем: на /help его нет,
+		// если страница отрисована без сессии.
+		if !strings.Contains(body, `action="/logout"`) {
+			t.Errorf("%s: в шапке нет выхода из профиля", target)
+		}
+	}
+}
+
 // Руководство доступно без входа и не зависит от состояния библиотеки.
 func TestHelpPublicWithoutStore(t *testing.T) {
 	srv, _ := newTestServer(t)

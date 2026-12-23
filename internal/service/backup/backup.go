@@ -13,16 +13,13 @@
 // полки и закладки восстанавливаются сразу, а метаданные подтянет первое
 // сканирование в ту же запись.
 //
-// Копия — один файл YYYYMMDD-HHMMSS.eopds, и это всегда
-// zip-архив, есть пароль или нет: так копию не спутать с другим файлом.
-// Внутри архива лежит eopds-backup.json с конвертом копии. По желанию
-// конверт шифруется паролем (scrypt + AES-256-GCM); открытая шапка с
-// датой, версией и объёмом данных остаётся снаружи шифрования, чтобы
-// список копий был виден без пароля.
-//
-// Копии прежнего формата (eopds-users-*.json, конверт прямо в файле)
-// читаются, скачиваются, удаляются и восстанавливаются наравне с новыми.
-// В интерфейсе имя показывается без расширения: оно у всех копий одно.
+// Копия — один файл YYYYMMDD-HHMMSS.eopds, и это всегда zip-архив, есть
+// пароль или нет: так копию не спутать с другим файлом. Внутри архива
+// лежит eopds-backup.json с конвертом копии. По желанию конверт шифруется
+// паролем (scrypt + AES-256-GCM); открытая шапка с датой, версией и
+// объёмом данных остаётся снаружи шифрования, чтобы список копий был
+// виден без пароля. В интерфейсе имя показывается без расширения: оно у
+// всех копий одно.
 package backup
 
 import (
@@ -53,10 +50,6 @@ const (
 	FormatVersion = 1
 	// fileSuffix — расширение файла копии: всегда zip-архив.
 	fileSuffix = ".eopds"
-	// legacyPrefix и legacySuffix — имя и расширение копий прежнего
-	// формата (eopds-users-ГГГГММДД-ЧЧММСС.json, JSON без архива).
-	legacyPrefix = "eopds-users-"
-	legacySuffix = ".json"
 	// innerName — имя файла с конвертом копии внутри архива.
 	innerName = "eopds-backup.json"
 	// maxArchiveBytes — предел распакованного конверта копии.
@@ -127,8 +120,7 @@ type Copy struct {
 	AppVersion string    `json:"app_version,omitempty"`
 	Books      int       `json:"books"`
 	Rows       int       `json:"rows"`
-	Readable   bool      `json:"readable"`         // шапка разобрана
-	Legacy     bool      `json:"legacy,omitempty"` // копия прежнего формата (.json)
+	Readable   bool      `json:"readable"` // шапка разобрана
 	Err        string    `json:"error,omitempty"`
 }
 
@@ -277,11 +269,11 @@ func packEnvelope(raw []byte, now time.Time) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// unpackEnvelope достаёт конверт копии из содержимого файла. Понимает
-// архивы .eopds и копии прежнего формата (.json без архива).
+// unpackEnvelope достаёт конверт копии из архива .eopds. Файл не архив —
+// это не копия.
 func unpackEnvelope(raw []byte) ([]byte, error) {
 	if !isZip(raw) {
-		return raw, nil
+		return nil, errors.New("backup: файл не является архивом копии .eopds")
 	}
 	zr, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
 	if err != nil {
@@ -405,8 +397,6 @@ func readMeta(path string) (Copy, error) {
 	if !IsCopyName(info.Name()) {
 		return c, fmt.Errorf("backup: %s не файл копии", info.Name())
 	}
-	// Копия прежнего формата — то же содержимое, но без архива.
-	c.Legacy = !strings.HasSuffix(info.Name(), fileSuffix)
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return c, err
@@ -469,18 +459,15 @@ func List(dir string) ([]Copy, error) {
 	return out, nil
 }
 
-// IsCopyName — имя файла похоже на копию eopds: архив ГГГГММДД-ЧЧММСС.eopds
-// (с номером -N, если копий за одну секунду вышло несколько) или копия
-// прежнего формата eopds-users-*.json. Посторонние файлы каталога копиями
-// не считаются.
+// IsCopyName — имя файла копии: ГГГГММДД-ЧЧММСС.eopds (с номером -N, если
+// копий за одну секунду вышло несколько). Посторонние файлы каталога
+// копиями не считаются.
 func IsCopyName(name string) bool {
 	if filepath.Base(name) != name {
 		return false
 	}
-	if rest, ok := strings.CutSuffix(name, fileSuffix); ok {
-		return isStampName(rest)
-	}
-	return strings.HasPrefix(name, legacyPrefix) && strings.HasSuffix(name, legacySuffix)
+	rest, ok := strings.CutSuffix(name, fileSuffix)
+	return ok && isStampName(rest)
 }
 
 // isStampName — основа имени копии: дата и время цифрами через дефис.
@@ -505,24 +492,6 @@ func isStampName(s string) bool {
 // оно одно и то же у всех копий.
 func DisplayName(name string) string {
 	return strings.TrimSuffix(name, filepath.Ext(name))
-}
-
-// LegacyCount — сколько в каталоге копий лежит томов прежнего формата
-// (books-NNNN.zip): в копии пользовательских данных они не участвуют,
-// но и не мешают — о них стоит сказать пользователю.
-func LegacyCount(dir string) int {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return 0
-	}
-	n := 0
-	for _, e := range entries {
-		name := e.Name()
-		if !e.IsDir() && strings.HasPrefix(name, "books-") && strings.HasSuffix(name, ".zip") {
-			n++
-		}
-	}
-	return n
 }
 
 // collectFiles собирает пользовательские файлы из каталога конфигурации:
