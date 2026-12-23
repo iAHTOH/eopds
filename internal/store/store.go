@@ -293,6 +293,9 @@ type Store interface {
 	// ListBackupBooks выбирает книги с ключом содержимого для резервной
 	// копии: по возрастанию id, начиная с afterID.
 	ListBackupBooks(ctx context.Context, afterID int64, limit int) ([]BackupBook, error)
+	// ContentKeyOwners возвращает ключи содержимого книг библиотеки
+	// (ключ -> id книги).
+	ContentKeyOwners(ctx context.Context) (map[string]int64, error)
 
 	// Stats возвращает сводную статистику для дашборда.
 	Stats(ctx context.Context) (Stats, error)

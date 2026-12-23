@@ -136,3 +136,24 @@ func (s *DBStore) collectBackupNames(ctx context.Context, q, field string, args 
 	}
 	return rows.Err()
 }
+
+// ContentKeyOwners возвращает ключи содержимого, которые уже есть в
+// библиотеке (ключ -> id книги). Нужно восстановлению из копии: по нему
+// видно, какие книги уже на месте.
+func (s *DBStore) ContentKeyOwners(ctx context.Context) (map[string]int64, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT id, content_key FROM books WHERE content_key <> ''")
+	if err != nil {
+		return nil, fmt.Errorf("store: content key owners: %w", err)
+	}
+	defer rows.Close()
+	owners := make(map[string]int64)
+	for rows.Next() {
+		var id int64
+		var key string
+		if err := rows.Scan(&id, &key); err != nil {
+			return nil, err
+		}
+		owners[key] = id
+	}
+	return owners, rows.Err()
+}

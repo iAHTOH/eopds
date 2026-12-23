@@ -57,6 +57,10 @@ type Config struct {
 	HostLib string // EOPDS_HOST_LIB — путь библиотеки на хосте
 	RootLib string // EOPDS_ROOT_LIB — путь библиотеки внутри контейнера
 
+	// BackupDir — каталог хранения резервных копий книг (EOPDS_BACKUP_DIR).
+	// Пусто — <ConfigDir>/bak: он уже смонтирован как постоянный том.
+	BackupDir string
+
 	// Самообновление (см. docs/admin/self-update.md).
 	// UpdateCheckInterval — период фоновой проверки релизов на GitHub
 	// (EOPDS_UPDATE_CHECK_INTERVAL, по умолчанию 6h; 0 — проверки выключены).
@@ -246,6 +250,9 @@ func Load() (Config, error) {
 	}
 	if v := os.Getenv("EOPDS_HOST_LIB"); v != "" {
 		cfg.HostLib = v
+	}
+	if v := strings.TrimSpace(os.Getenv("EOPDS_BACKUP_DIR")); v != "" {
+		cfg.BackupDir = v
 	}
 	// EOPDS_ROOT_LIB как единственный путь сканирования — только если список
 	// ещё пуст И не задан явный хост-корень (иначе пользователь укажет путь сам).
@@ -540,4 +547,13 @@ func (c Config) LibraryRoot() string {
 		return c.RootLib
 	}
 	return "/books"
+}
+
+// BackupStorage — каталог хранения резервных копий книг: значение
+// EOPDS_BACKUP_DIR, а если оно не задано — <ConfigDir>/bak.
+func (c Config) BackupStorage() string {
+	if dir := strings.TrimSpace(c.BackupDir); dir != "" {
+		return dir
+	}
+	return filepath.Join(c.ConfigDir, "bak")
 }

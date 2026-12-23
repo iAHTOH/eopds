@@ -330,6 +330,10 @@ func (s *Server) settingsData(r *http.Request, data map[string]any) {
 		// Самообновление доступно и без БД, но раздел доступен только
 		// администратору — данные готовим всегда, чтобы показать статус.
 		s.updateData(r, data)
+
+	case "backup":
+		// Резервное копирование книг: настройки, тома, ход операции.
+		s.backupData(r, data, st)
 	}
 }
 

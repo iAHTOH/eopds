@@ -43,6 +43,8 @@ func run(args []string) error {
 		return refreshDemoSeed(args[1:])
 	case "scan":
 		return runScan(args[1:])
+	case "backup":
+		return runBackup(args[1:])
 	case "docs-epub":
 		return runDocsEPUB(args[1:])
 	case "-h", "--help", "help":
@@ -61,6 +63,7 @@ func usage() {
   serve    HTTP-сервер (портал, OPDS, админка, установка)
   admin    синоним serve
   scan     сканер коллекции (--root DIR)
+  backup   резервные копии книг: run, list, verify, restore
   demo-seed  подготовить эталон SQLite для демостенда
   docs-epub  собрать документацию в один EPUB (для демостенда)
   version  показать версию`)
@@ -161,6 +164,9 @@ func serve() error {
 	if !srv.StartUpdater(ctxUpdate) {
 		log.Info("самообновление неактивно", "interval", cfg.UpdateCheckInterval.String())
 	}
+	// Расписание резервного копирования (раздел «Настройки → Резервное
+	// копирование»): раз в N часов, для суточного интервала — в заданный час.
+	srv.StartBackupSchedule(ctxUpdate)
 	// Автоустановка обновлений (если включена в «Настройки → Обновления»):
 	// работает в ночном окне, сеть без нужды не трогает.
 	srv.StartAutoUpdate(ctxUpdate)

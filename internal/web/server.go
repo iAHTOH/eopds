@@ -63,8 +63,9 @@ type Server struct {
 	stopTelegram        func()          // защищено telegramMu
 	whatsapp            whatsappBot
 
-	scan  *scanState  // состояние единственного фонового сканирования
-	clear *clearState // состояние фоновой очистки библиотеки
+	scan   *scanState   // состояние единственного фонового сканирования
+	clear  *clearState  // состояние фоновой очистки библиотеки
+	backup *backupState // состояние фоновых операций резервного копирования
 
 	// logs — текущие настройки журнала (уровень и журнал запросов).
 	// Меняются из «Настройки → Журнал» на лету, без перезапуска.
@@ -126,7 +127,7 @@ func New(cfg config.Config, log *slog.Logger) (*Server, error) {
 		return nil, err
 	}
 	s := &Server{cfg: cfg, log: log, pages: make(map[string]*template.Template), i18n: bundle,
-		scan: newScanState(), clear: newClearState(), mailCheck: emailcheck.NewChecker(),
+		scan: newScanState(), clear: newClearState(), backup: newBackupState(), mailCheck: emailcheck.NewChecker(),
 		logs:         newLogState(cfg),
 		autoUpdate:   newAutoUpdateState(),
 		resetByEmail: newRateLimiter(resetPerEmailLimit, resetPerEmailWindow),
@@ -291,6 +292,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /settings/update/check", s.requireAuth(s.requireRole("admin", s.handleUpdatePageCheck)))
 	mux.HandleFunc("POST /settings/update/apply", s.requireAuth(s.requireRole("admin", s.handleUpdatePageApply)))
 	mux.HandleFunc("POST /settings/update/auto", s.requireAuth(s.requireRole("admin", s.handleSaveAutoUpdate)))
+	// Резервное копирование книг: настройки, прогон, проверка, ключи.
+	mux.HandleFunc("POST /settings/backup/save", s.requireAuth(s.requireRole("admin", s.handleSaveBackupSettings)))
+	mux.HandleFunc("POST /settings/backup/run", s.requireAuth(s.requireRole("admin", s.handleBackupRun)))
+	mux.HandleFunc("POST /settings/backup/verify", s.requireAuth(s.requireRole("admin", s.handleBackupVerify)))
+	mux.HandleFunc("POST /settings/backup/keys", s.requireAuth(s.requireRole("admin", s.handleBackupKeys)))
+	mux.HandleFunc("GET /settings/backup/status", s.requireAuth(s.requireRole("admin", s.handleBackupStatus)))
 	// Обработчики дополнительно проверяют, может ли актор управлять целевым пользователем.
 	mux.HandleFunc("POST /settings/users/create", s.requireAuth(s.requireMinRole("moderator", s.handleUserCreate)))
 	mux.HandleFunc("POST /settings/users/{id}/role", s.requireAuth(s.requireRole("admin", s.handleUserRole)))

@@ -79,7 +79,10 @@ func settingsNav(u *store.User, demoMode bool) []NavGroup {
 	if r >= 3 && !demoMode {
 		groups = append(groups, NavGroup{
 			Title: "settings.group_maint",
-			Items: []NavItem{{Sec: "updates", Label: "settings.nav_updates"}},
+			Items: []NavItem{
+				{Sec: "updates", Label: "settings.nav_updates"},
+				{Sec: "backup", Label: "settings.nav_backup"},
+			},
 		})
 	}
 

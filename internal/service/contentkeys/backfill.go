@@ -26,6 +26,9 @@ type Options struct {
 	// StartDelay — задержка перед началом (0 = без задержки): чтобы не
 	// спорить за диск с разогревом после старта контейнера.
 	StartDelay time.Duration
+	// OnProgress вызывается после каждой порции (done — сколько книг
+	// просмотрено, total — сколько книг без ключа на начало работы).
+	OnProgress func(done, total int)
 }
 
 // Run досчитывает ключи, пока есть книги без ключа, и возвращает суммарную
@@ -57,11 +60,17 @@ func Run(ctx context.Context, st store.Store, opts Options) (store.ContentKeySta
 		if before == 0 {
 			return agg, nil
 		}
-		stats, err := st.BackfillContentKeys(ctx, opts.Batch, nil)
+		var progress func(done, total int)
+		if opts.OnProgress != nil {
+			progress = func(done, _ int) {
+				opts.OnProgress(int(agg.Processed)+done, int(agg.Total))
+			}
+		}
+		agg.Total = before
+		stats, err := st.BackfillContentKeys(ctx, opts.Batch, progress)
 		if err != nil {
 			return agg, err
 		}
-		agg.Total = stats.Total
 		agg.Processed += stats.Processed
 		agg.Keyed += stats.Keyed
 		agg.Duplicates += stats.Duplicates
