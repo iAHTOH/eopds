@@ -290,6 +290,9 @@ type Store interface {
 	BackfillContentKeys(ctx context.Context, limit int, onProgress func(done, total int)) (ContentKeyStats, error)
 	// EnsureContentKeys досчитывает ключи для указанных книг.
 	EnsureContentKeys(ctx context.Context, ids []int64) (ContentKeyStats, error)
+	// ListBackupBooks выбирает книги с ключом содержимого для резервной
+	// копии: по возрастанию id, начиная с afterID.
+	ListBackupBooks(ctx context.Context, afterID int64, limit int) ([]BackupBook, error)
 
 	// Stats возвращает сводную статистику для дашборда.
 	Stats(ctx context.Context) (Stats, error)
