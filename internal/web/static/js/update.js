@@ -81,11 +81,26 @@
     window.location.replace(url.toString());
   }
 
+  // Новый процесс отвечает на /api/health раньше, чем становится видно, что
+  // он отдаёт и остальные файлы. Переходим на страницу только когда новый
+  // процесс отдаёт и статику: после пересоздания контейнера была страница
+  // без оформления (HTML пришёл, а файлы стилей нет).
+  async function staticReady() {
+    const css = document.querySelector('link[rel="stylesheet"]');
+    if (!css) return true;
+    try {
+      const response = await fetch(css.href, {method: 'HEAD', cache: 'no-store', credentials: 'same-origin'});
+      return response.ok;
+    } catch (error) {
+      return false;
+    }
+  }
+
   async function poll() {
     try {
       const health = await getJSON('/api/health');
       if (health && health.instance && health.instance !== origin) {
-        if (health.status === 'ok') {
+        if (health.status === 'ok' && await staticReady()) {
           reload();
           return;
         }
