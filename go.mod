@@ -4,16 +4,18 @@ go 1.27
 
 require (
 	github.com/HugoSmits86/nativewebp v1.3.0
+	github.com/alexmullins/zip v0.0.0-20180717182244-4affb64b04d0
 	github.com/iAHTOH/go-selfupdater v0.1.2
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/skip2/go-qrcode v0.0.0-20200617195104-da1b6568686e
 	github.com/wneessen/go-mail v0.8.2
+	github.com/yuin/goldmark v1.8.8
 	go.mau.fi/whatsmeow v0.0.0-20261216173742-6986d8707c02
 	golang.org/x/image v0.49.0
 	golang.org/x/net v0.65.0
 	golang.org/x/sync v0.25.0
 	google.golang.org/protobuf v1.36.12
-	modernc.org/sqlite v1.62.0
+	modernc.org/sqlite v1.64.0
 )
 
 require (
@@ -22,7 +24,6 @@ require (
 	github.com/42wim/httpsig v1.2.4 // indirect
 	github.com/Masterminds/semver/v3 v3.5.0 // indirect
 	github.com/ProtonMail/go-crypto v1.5.2 // indirect
-	github.com/alexmullins/zip v0.0.0-20180717182244-4affb64b04d0 // indirect
 	github.com/beeper/argo-go v1.1.2 // indirect
 	github.com/cloudflare/circl v1.6.3 // indirect
 	github.com/coder/websocket v1.8.16 // indirect
@@ -48,7 +49,6 @@ require (
 	github.com/rs/zerolog v1.35.1 // indirect
 	github.com/ulikunitz/xz v0.5.17 // indirect
 	github.com/vektah/gqlparser/v2 v2.5.27 // indirect
-	github.com/yuin/goldmark v1.8.8 // indirect
 	gitlab.com/gitlab-org/api/client-go v1.46.0 // indirect
 	go.mau.fi/libsignal v0.2.3 // indirect
 	go.mau.fi/util v0.12.0 // indirect
