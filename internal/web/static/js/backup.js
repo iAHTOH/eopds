@@ -82,3 +82,31 @@
   if (wasRunning) tick();
   setInterval(tick, pollMS);
 })();
+
+// Таблица копий: «выделить все» в заголовке и кнопки «Скачать»/«Удалить»
+// для выбранных. Пока ничего не выбрано, кнопки заблокированы.
+(function () {
+  const form = document.getElementById('bk-bulk-form');
+  if (!form) return;
+  const all = document.getElementById('bk-all');
+  const items = Array.prototype.slice.call(form.querySelectorAll('.bk-item'));
+  const buttons = Array.prototype.slice.call(form.querySelectorAll('[data-bk-need-selection]'));
+
+  function sync() {
+    const checked = items.filter(function (b) { return b.checked; }).length;
+    if (all) {
+      all.checked = checked > 0 && checked === items.length;
+      all.indeterminate = checked > 0 && checked < items.length;
+    }
+    buttons.forEach(function (b) { b.disabled = checked === 0; });
+  }
+
+  if (all) {
+    all.addEventListener('change', function () {
+      items.forEach(function (b) { b.checked = all.checked; });
+      sync();
+    });
+  }
+  items.forEach(function (b) { b.addEventListener('change', sync); });
+  sync();
+})();

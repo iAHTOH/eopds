@@ -1,6 +1,8 @@
 package web
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -221,7 +223,10 @@ func TestBackupRunCreatesCopy(t *testing.T) {
 	w = do(t, srv, http.MethodGet, "/settings?sec=backup", nil, hdr)
 	body := w.Body.String()
 	for _, want := range []string{display, "bk-progress", `name="confirm"`,
-		"/settings/backup/download?name=" + copies[0].Name} {
+		// Галочка выбора копии и кнопки для выбранных под таблицей.
+		`class="bk-item" name="name" value="` + copies[0].Name + `"`,
+		`id="bk-all"`, `formaction="/settings/backup/download"`,
+		`formaction="/settings/backup/delete"`, "Download selected", "Delete selected"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("на странице нет %q", want)
 		}
@@ -229,18 +234,12 @@ func TestBackupRunCreatesCopy(t *testing.T) {
 	if strings.Contains(body, ">"+copies[0].Name+"<") {
 		t.Error("в таблице копий видно расширение файла")
 	}
-	// Колонки «Создана» нет: дата и время копии — в имени файла.
-	if strings.Contains(body, ">Created<") {
-		t.Error("в таблице копий осталась колонка «Создана»")
-	}
-	// Число пользователей берётся из шапки копии, а не остаётся нулём.
-	if !strings.Contains(body, "Accounts in the copy") {
-		t.Error("у колонки пользователей нет пояснения")
-	}
-	row := body[strings.Index(body, "<code>"+display+"</code>"):]
-	row = row[:strings.Index(row, "</tr>")]
-	if !strings.Contains(row, "<td>1</td>") {
-		t.Errorf("в строке копии нет числа пользователей (1): %s", row)
+	// Лишних колонок нет: ни «Создана» (дата в имени файла), ни
+	// «Пользователей», ни «Книг в копии».
+	for _, col := range []string{"Created", "Users", "Books in the copy", "Actions"} {
+		if strings.Contains(body, ">"+col+"</th>") {
+			t.Errorf("в таблице копий осталась колонка %q", col)
+		}
 	}
 }
 
@@ -479,7 +478,7 @@ func TestBackupDownload(t *testing.T) {
 	}
 
 	// Чужое имя: не файл копии, выход из каталога, пропавший файл.
-	for _, bad := range []string{"passwd", "../config.json", "20200101-000000.txt", "eopds-users-20200101-000000.json", ""} {
+	for _, bad := range []string{"passwd", "../config.json", "20200101-000000.txt", "eopds-users-20200101-000000.json"} {
 		w = do(t, srv, http.MethodGet, "/settings/backup/download?name="+url.QueryEscape(bad), nil, hdr)
 		if w.Code != http.StatusBadRequest {
 			t.Errorf("имя %q: код %d, ожидался 400", bad, w.Code)
@@ -488,6 +487,54 @@ func TestBackupDownload(t *testing.T) {
 	w = do(t, srv, http.MethodGet, "/settings/backup/download?name=20200102-000000.eopds", nil, hdr)
 	if w.Code != http.StatusNotFound {
 		t.Errorf("пропавший файл: код %d, ожидался 404", w.Code)
+	}
+	// Пустое имя — обратно на страницу с плашкой «копии не выбраны».
+	w = do(t, srv, http.MethodGet, "/settings/backup/download?name=", nil, hdr)
+	if w.Code != http.StatusSeeOther || !strings.Contains(w.Header().Get("Location"), "bk=none_selected") {
+		t.Errorf("пустое имя: %d %q", w.Code, w.Header().Get("Location"))
+	}
+
+	// Вторая копия: две выбранные уходят одним zip-архивом с обоими файлами.
+	if w := do(t, srv, http.MethodPost, "/settings/backup/run", nil, hdr); w.Code != http.StatusSeeOther {
+		t.Fatalf("второй запуск: %d", w.Code)
+	}
+	if view := waitBackupOperation(t, srv, hdr); view.Error != "" {
+		t.Fatalf("второе копирование с ошибкой: %s", view.Error)
+	}
+	copies, err = backup.List(dir)
+	if err != nil || len(copies) != 2 {
+		t.Fatalf("копий после второго запуска: %v %v", copies, err)
+	}
+	names := []string{copies[0].Name, copies[1].Name}
+	form := url.Values{"name": names}
+	w = do(t, srv, http.MethodPost, "/settings/backup/download", form, hdr)
+	if w.Code != http.StatusOK {
+		t.Fatalf("POST download: %d %s", w.Code, w.Body.String())
+	}
+	if ct := w.Header().Get("Content-Type"); ct != "application/zip" {
+		t.Errorf("массовое скачивание: Content-Type %q", ct)
+	}
+	if cd := w.Header().Get("Content-Disposition"); !strings.Contains(cd, "attachment") || !strings.Contains(cd, ".zip") {
+		t.Errorf("массовое скачивание: Content-Disposition %q", cd)
+	}
+	zr, err := zip.NewReader(bytes.NewReader(w.Body.Bytes()), int64(w.Body.Len()))
+	if err != nil {
+		t.Fatalf("ответ не zip-архив: %v", err)
+	}
+	got := map[string]bool{}
+	for _, f := range zr.File {
+		got[f.Name] = true
+	}
+	for _, n := range names {
+		if !got[n] {
+			t.Errorf("в архиве нет копии %q (есть %v)", n, got)
+		}
+	}
+
+	// Ничего не выбрано — обратно на страницу с плашкой, а не пустой файл.
+	w = do(t, srv, http.MethodPost, "/settings/backup/download", url.Values{}, hdr)
+	if w.Code != http.StatusSeeOther || !strings.Contains(w.Header().Get("Location"), "bk=none_selected") {
+		t.Errorf("скачивание без выбора: %d %q", w.Code, w.Header().Get("Location"))
 	}
 }
 
@@ -514,10 +561,13 @@ func TestBackupDelete(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Кнопка «Удалить» есть в строке копии на странице.
+	// Копия отмечается галочкой, а «Скачать»/«Удалить» стоят под таблицей.
 	w := do(t, srv, http.MethodGet, "/settings?sec=backup", nil, hdr)
 	body := w.Body.String()
-	for _, want := range []string{`action="/settings/backup/delete"`, "/settings/backup/download?name=" + name} {
+	for _, want := range []string{
+		`class="bk-item" name="name" value="` + name + `"`,
+		`formaction="/settings/backup/delete"`, `formaction="/settings/backup/download"`,
+	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("на странице нет %q", want)
 		}
@@ -575,5 +625,47 @@ func TestBackupDelete(t *testing.T) {
 	}, hdr)
 	if loc := w.Header().Get("Location"); !strings.Contains(loc, "bk=delete_missing") {
 		t.Errorf("повторное удаление: %q", loc)
+	}
+}
+
+// Удаление нескольких выбранных копий одной кнопкой: исчезают все
+// отмеченные, а посторонний файл в каталоге остаётся.
+func TestBackupDeleteSelected(t *testing.T) {
+	srv, _, _ := backupTestServer(t)
+	hdr := map[string]string{"Authorization": "Basic " + basicAuth("root", "password")}
+	for i := 0; i < 2; i++ {
+		if w := do(t, srv, http.MethodPost, "/settings/backup/run", nil, hdr); w.Code != http.StatusSeeOther {
+			t.Fatalf("POST /settings/backup/run: %d", w.Code)
+		}
+		if view := waitBackupOperation(t, srv, hdr); view.Error != "" {
+			t.Fatalf("копирование с ошибкой: %s", view.Error)
+		}
+	}
+	dir := srv.cfg.BackupStorage()
+	copies, err := backup.List(dir)
+	if err != nil || len(copies) != 2 {
+		t.Fatalf("копии: %v %v", copies, err)
+	}
+	foreign := filepath.Join(dir, "notes.txt")
+	if err := os.WriteFile(foreign, []byte("не копия"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	w := do(t, srv, http.MethodPost, "/settings/backup/delete", url.Values{
+		"name":    {copies[0].Name, copies[1].Name, "notes.txt"},
+		"confirm": {"1"},
+	}, hdr)
+	if w.Code != http.StatusSeeOther {
+		t.Fatalf("POST delete: %d", w.Code)
+	}
+	if loc := w.Header().Get("Location"); !strings.Contains(loc, "bk=deleted") {
+		t.Errorf("редирект после удаления: %q", loc)
+	}
+	left, err := backup.List(dir)
+	if err != nil || len(left) != 0 {
+		t.Fatalf("после удаления остались копии: %v %v", left, err)
+	}
+	if _, err := os.Stat(foreign); err != nil {
+		t.Errorf("посторонний файл удалён: %v", err)
 	}
 }

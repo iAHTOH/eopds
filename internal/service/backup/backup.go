@@ -71,7 +71,6 @@ type Meta struct {
 	AppVersion    string    `json:"app_version,omitempty"`
 	SchemaVersion int       `json:"schema_version,omitempty"`
 	Instance      string    `json:"instance,omitempty"`
-	Users         int       `json:"users,omitempty"`
 	Books         int       `json:"books,omitempty"`
 	Rows          int       `json:"rows,omitempty"`
 	Files         int       `json:"files,omitempty"`
@@ -107,7 +106,6 @@ type Result struct {
 	Size      int64     `json:"size"`
 	CreatedAt time.Time `json:"created_at"`
 	Encrypted bool      `json:"encrypted"`
-	Users     int       `json:"users"`
 	Books     int       `json:"books"`
 	Rows      int       `json:"rows"`
 	Files     int       `json:"files"`
@@ -120,7 +118,6 @@ type Copy struct {
 	CreatedAt  time.Time `json:"created_at"`
 	Encrypted  bool      `json:"encrypted"`
 	AppVersion string    `json:"app_version,omitempty"`
-	Users      int       `json:"users"`
 	Books      int       `json:"books"`
 	Rows       int       `json:"rows"`
 	Readable   bool      `json:"readable"` // шапка разобрана
@@ -149,9 +146,9 @@ func Create(ctx context.Context, st store.Store, opts Options) (Result, error) {
 	if err := os.MkdirAll(opts.Dir, 0o755); err != nil {
 		return res, fmt.Errorf("backup: каталог копий: %w", err)
 	}
-	// Время в имени — по часам сервера (та же зона, что в интерфейсе):
-	// имя копии и есть её дата, отдельная колонка с датой не нужна.
-	stamp := opts.Now.Local().Format("20060102-150405")
+	// Время в имени — UTC: имя копии и есть её дата, отдельная колонка с
+	// датой не нужна.
+	stamp := opts.Now.UTC().Format("20060102-150405")
 	name := stamp + fileSuffix
 	path := filepath.Join(opts.Dir, name)
 	// Если копия с таким именем уже есть (две за одну секунду) — добавляем
@@ -184,7 +181,6 @@ func Create(ctx context.Context, st store.Store, opts Options) (Result, error) {
 		Size:      fi.Size(),
 		CreatedAt: meta.CreatedAt,
 		Encrypted: opts.Password != "",
-		Users:     meta.Users,
 		Books:     meta.Books,
 		Rows:      meta.Rows,
 		Files:     meta.Files,
@@ -199,7 +195,6 @@ func encode(data *store.UserData, password string) ([]byte, Meta, error) {
 		AppVersion:    data.AppVersion,
 		SchemaVersion: data.SchemaVersion,
 		Instance:      data.Instance,
-		Users:         data.UserCount(),
 		Books:         data.BookCount(),
 		Rows:          data.RowCount(),
 		Files:         len(data.Files),
@@ -425,7 +420,6 @@ func readMeta(path string) (Copy, error) {
 	c.Readable = true
 	c.Encrypted = env.Encrypted
 	c.AppVersion = env.Meta.AppVersion
-	c.Users = env.Meta.Users
 	c.Books = env.Meta.Books
 	c.Rows = env.Meta.Rows
 	if !env.Meta.CreatedAt.IsZero() {

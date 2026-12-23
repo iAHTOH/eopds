@@ -91,16 +91,6 @@ type UserData struct {
 // BookCount — число книг в снимке (для отчётов).
 func (u *UserData) BookCount() int { return len(u.Books) }
 
-// UserCount — число учётных записей в снимке (для отчётов).
-func (u *UserData) UserCount() int {
-	for i := range u.Tables {
-		if u.Tables[i].Name == "users" {
-			return len(u.Tables[i].Rows)
-		}
-	}
-	return 0
-}
-
 // RowCount — число строк пользовательских таблиц в снимке.
 func (u *UserData) RowCount() int {
 	n := 0

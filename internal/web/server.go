@@ -301,6 +301,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /settings/backup/delete", s.requireAuth(s.requireRole("admin", s.handleBackupDelete)))
 	mux.HandleFunc("GET /settings/backup/status", s.requireAuth(s.requireRole("admin", s.handleBackupStatus)))
 	mux.HandleFunc("GET /settings/backup/download", s.requireAuth(s.requireRole("admin", s.handleBackupDownload)))
+	// Скачивание выбранных копий формой: одна копия уходит своим файлом,
+	// несколько — одним zip-архивом.
+	mux.HandleFunc("POST /settings/backup/download", s.requireAuth(s.requireRole("admin", s.handleBackupDownload)))
 	// Обработчики дополнительно проверяют, может ли актор управлять целевым пользователем.
 	mux.HandleFunc("POST /settings/users/create", s.requireAuth(s.requireMinRole("moderator", s.handleUserCreate)))
 	mux.HandleFunc("POST /settings/users/{id}/role", s.requireAuth(s.requireRole("admin", s.handleUserRole)))

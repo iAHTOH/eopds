@@ -55,10 +55,9 @@ func TestCreateLoadEncrypted(t *testing.T) {
 	if !res.Encrypted || res.Size == 0 {
 		t.Fatalf("итог создания: %+v", res)
 	}
-	// Время в имени — по часам сервера (локальная зона), как в интерфейсе.
-	wantName := now.Local().Format("20060102-150405") + ".eopds"
-	if res.Name != wantName {
-		t.Errorf("имя файла копии: %q, ожидалось %q", res.Name, wantName)
+	// Время в имени — UTC.
+	if res.Name != "20270501-120000.eopds" {
+		t.Errorf("имя файла копии: %q, ожидалось 20270501-120000.eopds", res.Name)
 	}
 
 	// Без пароля содержимое не прочитать.
@@ -327,34 +326,5 @@ func TestIsCopyName(t *testing.T) {
 	}
 	if got := DisplayName("20261223-135058.eopds"); got != "20261223-135058" {
 		t.Errorf("DisplayName: %q", got)
-	}
-}
-
-// Шапка копии хранит число учётных записей и книг: по ней строится список
-// копий (без пароля видно, что внутри).
-func TestMetaCounts(t *testing.T) {
-	st := openTestStore(t)
-	ctx := context.Background()
-	if _, err := st.CreateRootAdmin(ctx, "root", "hash", ""); err != nil {
-		t.Fatalf("пользователь: %v", err)
-	}
-	if _, err := st.CreateManagedUser(ctx, "reader", "r@example.com", "hash", "reader", false); err != nil {
-		t.Fatalf("пользователь: %v", err)
-	}
-
-	dir := t.TempDir()
-	res, err := Create(ctx, st, Options{Dir: dir, Now: time.Date(2027, 5, 1, 12, 0, 0, 0, time.UTC)})
-	if err != nil {
-		t.Fatalf("создание копии: %v", err)
-	}
-	if res.Users != 2 {
-		t.Errorf("пользователей в итоге создания: %d, ожидалось 2", res.Users)
-	}
-	copies, err := List(dir)
-	if err != nil || len(copies) != 1 {
-		t.Fatalf("список копий: %v %+v", err, copies)
-	}
-	if copies[0].Users != 2 {
-		t.Errorf("пользователей в шапке копии: %d, ожидалось 2", copies[0].Users)
 	}
 }

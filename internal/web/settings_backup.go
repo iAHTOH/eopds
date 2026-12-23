@@ -15,6 +15,7 @@ package web
 // GET /settings/backup/status.
 
 import (
+	"archive/zip"
 	"context"
 	"encoding/json"
 	"errors"
@@ -22,6 +23,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -284,11 +286,8 @@ func (b *backupState) snapshot() backupStatusView {
 
 // backupCopyView — строка таблицы копий для шаблона.
 type backupCopyView struct {
-	Name      string // полное имя файла: по нему идут ссылки и формы
+	Name      string // полное имя файла: оно уходит в форму выбранных копий
 	Display   string // имя без расширения: его видно в таблице
-	Created   string
-	Users     int
-	Books     int
 	Size      string
 	Encrypted bool
 	Readable  bool
@@ -342,15 +341,10 @@ func (s *Server) backupData(r *http.Request, data map[string]any, st store.Store
 		row := backupCopyView{
 			Name:      c.Name,
 			Display:   backup.DisplayName(c.Name),
-			Users:     c.Users,
-			Books:     c.Books,
 			Encrypted: c.Encrypted,
 			Readable:  c.Readable,
 			Err:       c.Err,
 			Size:      humanBytes(c.Size),
-		}
-		if !c.CreatedAt.IsZero() {
-			row.Created = c.CreatedAt.Local().Format("02.01.2006 15:04")
 		}
 		rows = append(rows, row)
 	}
@@ -618,8 +612,34 @@ func (s *Server) handleBackupRestore(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, back+"&bk=restore_started", http.StatusSeeOther)
 }
 
-// handleBackupDownload — GET /settings/backup/download?name=...: отдать файл
-// копии как вложение. Имя проверяется по каталогу хранения: выйти за его
+// backupNamesFrom собирает имена копий из формы (POST, поле name может
+// повторяться) или из строки запроса (GET, одно имя).
+func backupNamesFrom(r *http.Request) []string {
+	var raw []string
+	if r.Method == http.MethodPost {
+		if err := r.ParseForm(); err == nil {
+			raw = r.PostForm["name"]
+		}
+	} else {
+		raw = r.URL.Query()["name"]
+	}
+	out := make([]string, 0, len(raw))
+	seen := make(map[string]bool, len(raw))
+	for _, n := range raw {
+		n = strings.TrimSpace(n)
+		if n == "" || seen[n] {
+			continue
+		}
+		seen[n] = true
+		out = append(out, n)
+	}
+	return out
+}
+
+// handleBackupDownload — GET /settings/backup/download?name=... и
+// POST /settings/backup/download с полем name (одно или несколько): отдать
+// файлы копий как вложение. Одна копия уходит своим файлом, несколько —
+// одним zip-архивом. Имена проверяются по каталогу хранения: выйти за его
 // пределы или скачать посторонний файл нельзя.
 func (s *Server) handleBackupDownload(w http.ResponseWriter, r *http.Request) {
 	st := s.getStore()
@@ -627,17 +647,53 @@ func (s *Server) handleBackupDownload(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	name := strings.TrimSpace(r.URL.Query().Get("name"))
-	if !backup.IsCopyName(name) {
-		http.Error(w, "bad copy name", http.StatusBadRequest)
+	names := backupNamesFrom(r)
+	if len(names) == 0 {
+		http.Redirect(w, r, "/settings?sec=backup&lang="+resolveLang(r)+"&bk=none_selected#backup-copies", http.StatusSeeOther)
 		return
 	}
 	settings := loadBackupSettings(r.Context(), st, backupDefaults{Dir: s.cfg.BackupStorage()})
-	path, err := backup.ResolveCopyPath(settings.Dir, name)
-	if err != nil {
-		http.Error(w, "bad copy name", http.StatusBadRequest)
+	paths := make([]string, 0, len(names))
+	for _, name := range names {
+		if !backup.IsCopyName(name) {
+			http.Error(w, "bad copy name", http.StatusBadRequest)
+			return
+		}
+		path, err := backup.ResolveCopyPath(settings.Dir, name)
+		if err != nil {
+			http.Error(w, "bad copy name", http.StatusBadRequest)
+			return
+		}
+		if fi, err := os.Stat(path); err != nil || fi.IsDir() {
+			http.Error(w, "copy not found", http.StatusNotFound)
+			return
+		}
+		paths = append(paths, path)
+	}
+	if len(paths) == 1 {
+		s.serveBackupCopy(w, paths[0], filepath.Base(paths[0]))
 		return
 	}
+	// Несколько копий — одним архивом: браузер сохраняет один файл, а не
+	// десяток вложений, часть из которых он может заблокировать.
+	archName := "eopds-copies-" + time.Now().UTC().Format("20060102-150405") + ".zip"
+	w.Header().Set("Content-Type", "application/zip")
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, archName))
+	w.Header().Set("Cache-Control", "no-store")
+	zw := zip.NewWriter(w)
+	for _, path := range paths {
+		if err := addFileToZip(zw, path, filepath.Base(path)); err != nil {
+			s.log.Warn("скачивание копий: архив", "файл", path, "err", err)
+			break
+		}
+	}
+	if err := zw.Close(); err != nil {
+		s.log.Warn("скачивание копий: архив", "err", err)
+	}
+}
+
+// serveBackupCopy отдаёт один файл копии вложением.
+func (s *Server) serveBackupCopy(w http.ResponseWriter, path, name string) {
 	f, err := os.Open(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -664,9 +720,35 @@ func (s *Server) handleBackupDownload(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// handleBackupDelete — POST /settings/backup/delete: удалить файл копии из
-// каталога хранения. Удаляются только файлы копий; во время фоновой
-// операции удаление запрещено, чтобы не убрать файл у неё из-под рук.
+// addFileToZip кладёт файл в архив под заданным именем.
+func addFileToZip(zw *zip.Writer, path, name string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	hdr, err := zip.FileInfoHeader(fi)
+	if err != nil {
+		return err
+	}
+	hdr.Name = name
+	hdr.Method = zip.Deflate
+	dst, err := zw.CreateHeader(hdr)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(dst, f)
+	return err
+}
+
+// handleBackupDelete — POST /settings/backup/delete: удалить выбранные
+// копии из каталога хранения (в форме может быть несколько полей name).
+// Удаляются только файлы копий; во время фоновой операции удаление
+// запрещено, чтобы не убрать файл у неё из-под рук.
 func (s *Server) handleBackupDelete(w http.ResponseWriter, r *http.Request) {
 	st := s.getStore()
 	back := "/settings?sec=backup&lang=" + resolveLang(r)
@@ -678,8 +760,19 @@ func (s *Server) handleBackupDelete(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad form", http.StatusBadRequest)
 		return
 	}
-	name := strings.TrimSpace(r.PostFormValue("name"))
-	if !backup.IsCopyName(name) {
+	settings := loadBackupSettings(r.Context(), st, backupDefaults{Dir: s.cfg.BackupStorage()})
+	paths := make(map[string]string) // имя копии -> путь
+	for _, name := range backupNamesFrom(r) {
+		if !backup.IsCopyName(name) {
+			continue
+		}
+		path, err := backup.ResolveCopyPath(settings.Dir, name)
+		if err != nil {
+			continue
+		}
+		paths[name] = path
+	}
+	if len(paths) == 0 {
 		http.Redirect(w, r, back+"&bk=delete_no_name#backup-copies", http.StatusSeeOther)
 		return
 	}
@@ -691,24 +784,29 @@ func (s *Server) handleBackupDelete(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, back+"&bk=busy#backup-copies", http.StatusSeeOther)
 		return
 	}
-	settings := loadBackupSettings(r.Context(), st, backupDefaults{Dir: s.cfg.BackupStorage()})
-	path, err := backup.ResolveCopyPath(settings.Dir, name)
-	if err != nil {
-		http.Redirect(w, r, back+"&bk=delete_no_name#backup-copies", http.StatusSeeOther)
-		return
-	}
-	if err := os.Remove(path); err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			http.Redirect(w, r, back+"&bk=delete_missing#backup-copies", http.StatusSeeOther)
-			return
+	deleted, missing, failed := 0, 0, 0
+	for name, path := range paths {
+		if err := os.Remove(path); err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				missing++
+				continue
+			}
+			failed++
+			s.log.Warn("удаление копии", "файл", name, "err", err)
+			continue
 		}
-		s.log.Warn("удаление копии", "файл", name, "err", err)
-		http.Redirect(w, r, back+"&bk=delete_failed#backup-copies", http.StatusSeeOther)
-		return
+		deleted++
+		s.backup.dropIssue(name)
+		s.log.Info("копия удалена", "файл", name)
 	}
-	s.backup.dropIssue(name)
-	s.log.Info("копия удалена", "файл", name)
-	http.Redirect(w, r, back+"&bk=deleted#backup-copies", http.StatusSeeOther)
+	switch {
+	case failed > 0:
+		http.Redirect(w, r, back+"&bk=delete_failed#backup-copies", http.StatusSeeOther)
+	case deleted == 0:
+		http.Redirect(w, r, back+"&bk=delete_missing#backup-copies", http.StatusSeeOther)
+	default:
+		http.Redirect(w, r, back+"&bk=deleted#backup-copies", http.StatusSeeOther)
+	}
 }
 
 // handleBackupStatus — GET /settings/backup/status: состояние операций (JSON).

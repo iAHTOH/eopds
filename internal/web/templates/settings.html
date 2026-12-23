@@ -1334,39 +1334,43 @@
 <p class="muted small">
   {{T "bk.copies_summary"}}: {{.BackupCopyCount}}, {{.BackupTotalBytes}}.
 </p>
-<table class="table">
-  <thead>
-    <tr>
-      <th title="{{T "bk.col_name_hint"}}">{{T "bk.col_name"}}</th>
-      <th title="{{T "bk.col_users_hint"}}">{{T "bk.col_users"}}</th>
-      <th title="{{T "bk.col_books_hint"}}">{{T "bk.col_books"}}</th>
-      <th>{{T "bk.col_size"}}</th>
-      <th>{{T "bk.col_enc"}}</th>
-      <th>{{T "bk.col_actions"}}</th>
-    </tr>
-  </thead>
-  <tbody>
-    {{range .BackupCopies}}
-    <tr>
-      <td><code>{{.Display}}</code>{{if .Err}} <span class="muted small">({{.Err}})</span>{{end}}</td>
-      <td>{{if .Users}}{{.Users}}{{else}}—{{end}}</td>
-      <td>{{.Books}}</td>
-      <td>{{.Size}}</td>
-      <td>{{if .Encrypted}}{{T "bk.yes"}}{{else}}{{T "bk.no"}}{{end}}</td>
-      <td class="bk-actions">
-        <a class="btn btn-sm" href="/settings/backup/download?name={{.Name}}">{{T "bk.download"}}</a>
-        <form method="post" action="/settings/backup/delete" class="inline-form"
-              onsubmit="return confirm('{{T "bk.delete_confirm"}}');">
-          {{csrfField $}}
-          <input type="hidden" name="name" value="{{.Name}}">
-          <input type="hidden" name="confirm" value="1">
-          <button type="submit" class="btn btn-sm btn-dark-danger">{{T "bk.delete"}}</button>
-        </form>
-      </td>
-    </tr>
-    {{end}}
-  </tbody>
-</table>
+{{/* Одна форма на таблицу: кнопки внизу отправляют её на скачивание или
+     удаление выбранных копий (formaction). */}}
+<form method="post" id="bk-bulk-form">
+  {{csrfField $}}
+  <table class="table">
+    <thead>
+      <tr>
+        <th class="bk-check">
+          <input type="checkbox" id="bk-all" title="{{T "bk.select_all"}}" aria-label="{{T "bk.select_all"}}">
+        </th>
+        <th title="{{T "bk.col_name_hint"}}">{{T "bk.col_name"}}</th>
+        <th>{{T "bk.col_size"}}</th>
+        <th>{{T "bk.col_enc"}}</th>
+      </tr>
+    </thead>
+    <tbody>
+      {{range .BackupCopies}}
+      <tr>
+        <td class="bk-check">
+          <input type="checkbox" class="bk-item" name="name" value="{{.Name}}"
+                 aria-label="{{T "bk.select_copy"}} {{.Display}}">
+        </td>
+        <td><code>{{.Display}}</code>{{if .Err}} <span class="muted small">({{.Err}})</span>{{end}}</td>
+        <td>{{.Size}}</td>
+        <td>{{if .Encrypted}}{{T "bk.yes"}}{{else}}{{T "bk.no"}}{{end}}</td>
+      </tr>
+      {{end}}
+    </tbody>
+  </table>
+  <div class="form-actions bk-bulk-actions">
+    <button type="submit" class="btn" formaction="/settings/backup/download"
+            data-bk-need-selection>{{T "bk.download_selected"}}</button>
+    <button type="submit" class="btn btn-dark-danger" formaction="/settings/backup/delete"
+            name="confirm" value="1" onclick="return confirm('{{T "bk.delete_selected_confirm"}}');"
+            data-bk-need-selection>{{T "bk.delete_selected"}}</button>
+  </div>
+</form>
 {{else}}
 <p class="muted">{{T "bk.no_copies"}}</p>
 {{end}}
@@ -1380,7 +1384,7 @@
     <div class="field">
       <label class="row"><span>{{T "bk.col_name"}}</span>
         <select name="name">
-          {{range .BackupCopies}}<option value="{{.Name}}">{{.Display}} — {{.Created}}</option>{{end}}
+          {{range .BackupCopies}}<option value="{{.Name}}">{{.Display}}</option>{{end}}
         </select>
       </label>
     </div>

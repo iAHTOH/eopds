@@ -1589,8 +1589,9 @@ input[type=file]:focus-visible::file-selector-button {
    компактные кнопки действий в строке таблицы. */
 .btn-sm { padding: 3px 9px; font-size: .82rem; line-height: 1.3; }
 .user-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-.bk-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-.bk-actions .inline-form { display: inline; }
+.bk-check { width: 32px; text-align: center; }
+.bk-check input { width: 16px; height: 16px; cursor: pointer; }
+.bk-bulk-actions { margin-top: 10px; }
 .inline-form { display: inline-flex; margin: 0; }
 .inline-form select { padding: 3px 6px; font-size: .82rem; }
 .gen-password code {
