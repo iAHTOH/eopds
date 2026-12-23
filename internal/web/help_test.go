@@ -97,6 +97,8 @@ func TestHelpBackupChapter(t *testing.T) {
 	for _, want := range []string{
 		"Резервное копирование пользовательских данных",
 		`id="settings-backup"`,
+		// Якорь расписания: на него ведёт ссылка из поля расписания.
+		`id="schedule"`,
 		".eopds",
 		"eopds-backup.json",
 	} {

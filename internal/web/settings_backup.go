@@ -29,6 +29,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/iAHTOH/eopds/internal/platform/cron"
 	"github.com/iAHTOH/eopds/internal/platform/version"
 	"github.com/iAHTOH/eopds/internal/service/backup"
 	"github.com/iAHTOH/eopds/internal/store"
@@ -39,25 +40,21 @@ const (
 	backupDirKey = "backup.dir"
 	// backupPasswordKey — пароль шифрования копий (пусто — без шифрования).
 	backupPasswordKey = "backup.password"
-	// backupIntervalKey — интервал автоматических копий в часах (0 — выкл).
-	backupIntervalKey = "backup.interval_hours"
-	// backupHourKey — час суток для суточного расписания (0..23).
-	backupHourKey = "backup.hour"
+	// backupScheduleKey — расписание автоматических копий в формате cron
+	// (пять полей: минута час день месяц день недели). Пусто — выключено.
+	backupScheduleKey = "backup.schedule"
 	// backupLastKey — итог последнего прогона (JSON).
 	backupLastKey = "backup.last"
 
-	// backupDefaultHour — час суток по умолчанию.
-	backupDefaultHour = 4
 	// backupPollInterval — как часто страница спрашивает статус (мс), для JS.
 	backupPollInterval = 1500
 )
 
 // backupSettings — настройки резервного копирования из БД.
 type backupSettings struct {
-	Dir           string
-	Password      string
-	IntervalHours int // 0 — расписание выключено
-	Hour          int // час суток для суточного расписания
+	Dir      string
+	Password string
+	Schedule string // выражение cron; пусто — расписание выключено
 }
 
 // backupLastRun — итог последнего прогона (для расписания и плашки).
@@ -79,10 +76,7 @@ type backupDefaults struct{ Dir string }
 
 // loadBackupSettings читает настройки резервного копирования из БД.
 func loadBackupSettings(ctx context.Context, st store.Store, cfg backupDefaults) backupSettings {
-	s := backupSettings{
-		Dir:  cfg.Dir,
-		Hour: backupDefaultHour,
-	}
+	s := backupSettings{Dir: cfg.Dir}
 	if st == nil {
 		return s
 	}
@@ -94,15 +88,8 @@ func loadBackupSettings(ctx context.Context, st store.Store, cfg backupDefaults)
 	if raw, err := st.GetSetting(ctx, backupPasswordKey); err == nil {
 		s.Password = raw
 	}
-	if raw, err := st.GetSetting(ctx, backupIntervalKey); err == nil {
-		if n, err := strconv.Atoi(strings.TrimSpace(raw)); err == nil && n >= 0 {
-			s.IntervalHours = n
-		}
-	}
-	if raw, err := st.GetSetting(ctx, backupHourKey); err == nil {
-		if n, err := strconv.Atoi(strings.TrimSpace(raw)); err == nil && n >= 0 && n < 24 {
-			s.Hour = n
-		}
+	if raw, err := st.GetSetting(ctx, backupScheduleKey); err == nil {
+		s.Schedule = strings.TrimSpace(raw)
 	}
 	return s
 }
@@ -294,6 +281,17 @@ type backupCopyView struct {
 	Err       string
 }
 
+// isBackupScheduleField сообщает, годится ли значение как поле ошибки
+// расписания (ключ перевода bk.schedule.err.<поле>).
+func isBackupScheduleField(f string) bool {
+	switch cron.Field(f) {
+	case cron.FieldCount, cron.FieldMinute, cron.FieldHour, cron.FieldDay,
+		cron.FieldMonth, cron.FieldWeekday, cron.FieldSyntax, cron.FieldNever:
+		return true
+	}
+	return false
+}
+
 // backupIssueView — замечание проверки для страницы: имя копии без
 // расширения, как и в таблице копий.
 type backupIssueView struct {
@@ -312,8 +310,24 @@ func (s *Server) backupData(r *http.Request, data map[string]any, st store.Store
 	data["BackupPollMS"] = backupPollInterval
 	data["BackupState"] = s.backup.snapshot()
 
+	// Расписание: само выражение и ближайший запуск по нему — чтобы было
+	// видно, что выражение понято правильно.
+	data["BackupNext"] = ""
+	if settings.Schedule != "" {
+		if sched, err := cron.Parse(settings.Schedule); err == nil {
+			if next := sched.Next(time.Now()); !next.IsZero() {
+				data["BackupNext"] = next.Local().Format("02.01.2006 15:04")
+			}
+		}
+	}
+
 	if flash := r.URL.Query().Get("bk"); flash != "" {
 		data["BackupFlash"] = flash
+	}
+	// Поле, в котором ошибка расписания: только из белого списка, чтобы
+	// значение из адреса не попадало в ключ перевода как попало.
+	if f := r.URL.Query().Get("bkf"); isBackupScheduleField(f) {
+		data["BackupScheduleErrField"] = f
 	}
 	// Итог проверки копий: она в фоне, а результат нужно показать на
 	// странице (после перезагрузки он берётся из состояния операции).
@@ -389,13 +403,23 @@ func (s *Server) handleSaveBackupSettings(w http.ResponseWriter, r *http.Request
 	if dir == "" {
 		dir = def.Dir
 	}
-	interval, err := strconv.Atoi(strings.TrimSpace(r.PostFormValue("interval_hours")))
-	if err != nil || interval < 0 || interval > 24*30 {
-		interval = 0
-	}
-	hour, err := strconv.Atoi(strings.TrimSpace(r.PostFormValue("hour")))
-	if err != nil || hour < 0 || hour >= 24 {
-		hour = backupDefaultHour
+	// Расписание: пусто — выключено, иначе выражение cron из пяти полей.
+	// Неверное выражение не сохраняем: показываем плашку с указанием
+	// поля, в котором ошибка, и оставляем прежние настройки как есть.
+	schedule := strings.TrimSpace(r.PostFormValue("schedule"))
+	if schedule != "" {
+		sched, err := cron.Parse(schedule)
+		if err != nil {
+			field := cron.FieldSyntax
+			if pe, ok := err.(*cron.ParseError); ok {
+				field = pe.Field
+			}
+			s.log.Info("резервное копирование: неверное расписание", "значение", schedule, "err", err)
+			http.Redirect(w, r, "/settings?sec=backup&lang="+resolveLang(r)+
+				"&bk=schedule_bad&bkf="+string(field)+"#backup", http.StatusSeeOther)
+			return
+		}
+		schedule = sched.String()
 	}
 	password := r.PostFormValue("password")
 	// Пустое поле при уже заданном пароле — «не менять»: иначе случайное
@@ -420,15 +444,14 @@ func (s *Server) handleSaveBackupSettings(w http.ResponseWriter, r *http.Request
 	}
 	set(backupDirKey, dir)
 	set(backupPasswordKey, password)
-	set(backupIntervalKey, strconv.Itoa(interval))
-	set(backupHourKey, strconv.Itoa(hour))
+	set(backupScheduleKey, schedule)
 	if firstErr != nil {
 		s.log.Warn("резервное копирование: сохранение настроек", "err", firstErr)
 		http.Redirect(w, r, "/settings?sec=backup&lang="+resolveLang(r)+"&bk=failed#backup", http.StatusSeeOther)
 		return
 	}
 	s.log.Info("резервное копирование: настройки сохранены", "каталог", dir,
-		"интервал_ч", interval, "час", hour, "шифрование", password != "")
+		"расписание", schedule, "шифрование", password != "")
 	http.Redirect(w, r, back, http.StatusSeeOther)
 }
 
@@ -826,26 +849,21 @@ func (s *Server) handleBackupStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
-// backupDue решает, пора ли делать автоматическую копию:
-//   - intervalHours <= 0 — расписание выключено;
-//   - прогонов ещё не было — пора (первая копия сразу после включения);
-//   - интервал кратен суткам — ждём заданный час суток и полный интервал;
-//   - иначе — просто полный интервал с прошлого прогона.
-func backupDue(now time.Time, intervalHours, hour int, last time.Time) bool {
-	if intervalHours <= 0 {
+// backupDue решает, пора ли делать автоматическую копию: сработал ли
+// слот расписания после точки отсчёта base. Точка отсчёта — время
+// последнего прогона, а если прогонов ещё не было — время запуска
+// процесса: включённое расписание ждёт своего слота, а не делает копию
+// сразу. Пропущенные за время простоя слоты не догоняются пачкой:
+// срабатывает один раз, потом отсчёт идёт от нового прогона.
+func backupDue(now time.Time, sched *cron.Schedule, base time.Time) bool {
+	if sched == nil || base.IsZero() {
 		return false
 	}
-	if last.IsZero() {
-		return true
-	}
-	interval := time.Duration(intervalHours) * time.Hour
-	if now.Sub(last) < interval {
+	next := sched.Next(base)
+	if next.IsZero() {
 		return false
 	}
-	if intervalHours%24 == 0 && now.Hour() != hour {
-		return false
-	}
-	return true
+	return !next.After(now)
 }
 
 // StartBackupSchedule запускает фоновый цикл расписания до отмены ctx.
@@ -872,11 +890,20 @@ func (s *Server) backupTick(ctx context.Context, now time.Time) {
 		return
 	}
 	settings := loadBackupSettings(ctx, st, backupDefaults{Dir: s.cfg.BackupStorage()})
-	var last time.Time
-	if r, ok := loadBackupLastRun(ctx, st); ok {
-		last = r.StartedAt
+	if settings.Schedule == "" {
+		return
 	}
-	if !backupDue(now, settings.IntervalHours, settings.Hour, last) {
+	sched, err := cron.Parse(settings.Schedule)
+	if err != nil {
+		s.log.Warn("резервное копирование: расписание не разобрано", "значение", settings.Schedule, "err", err)
+		return
+	}
+	// Отсчёт — от последнего прогона, а до первого прогона — от запуска.
+	base := s.bootAt
+	if r, ok := loadBackupLastRun(ctx, st); ok {
+		base = r.StartedAt
+	}
+	if !backupDue(now, &sched, base) {
 		return
 	}
 	if !s.backup.begin("copy", nil) {

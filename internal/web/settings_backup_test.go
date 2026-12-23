@@ -17,33 +17,77 @@ import (
 
 	"github.com/iAHTOH/eopds/internal/account/auth"
 	"github.com/iAHTOH/eopds/internal/platform/config"
+	"github.com/iAHTOH/eopds/internal/platform/cron"
 	"github.com/iAHTOH/eopds/internal/service/backup"
 	"github.com/iAHTOH/eopds/internal/store"
 )
 
-// backupDue: расписание автоматических копий.
+// backupDue: расписание автоматических копий по выражению cron.
 func TestBackupDue(t *testing.T) {
 	day := time.Date(2027, 3, 10, 4, 0, 0, 0, time.Local)
+	parsed := func(spec string) *cron.Schedule {
+		sc, err := cron.Parse(spec)
+		if err != nil {
+			t.Fatalf("разбор %q: %v", spec, err)
+		}
+		return &sc
+	}
 	cases := []struct {
-		name     string
-		now      time.Time
-		interval int
-		hour     int
-		last     time.Time
-		want     bool
+		name string
+		now  time.Time
+		spec string
+		base time.Time
+		want bool
 	}{
-		{"выключено", day, 0, 4, time.Time{}, false},
-		{"первый прогон сразу", day, 24, 4, time.Time{}, true},
-		{"суточный: нужный час и интервал", day, 24, 4, day.Add(-25 * time.Hour), true},
-		{"суточный: не тот час", day.Add(2 * time.Hour), 24, 4, day.Add(-24 * time.Hour), false},
-		{"суточный: интервал не прошёл", day, 24, 4, day.Add(-2 * time.Hour), false},
-		{"каждые 6 часов: час не важен", day.Add(30 * time.Minute), 6, 4, day.Add(-7 * time.Hour), true},
-		{"каждые 6 часов: рано", day, 6, 4, day.Add(-5 * time.Hour), false},
+		{"выключено", day, "", day.Add(-time.Hour), false},
+		{"слот наступил", day, "0 4 * * *", day.Add(-24 * time.Hour), true},
+		{"слот ещё не наступил", day.Add(-time.Minute), "0 4 * * *", day.Add(-24 * time.Hour), false},
+		{"первого прогона ждём слот, а не сразу", day.Add(-30 * time.Minute), "0 4 * * *", day.Add(-time.Hour), false},
+		{"через шесть часов", day.Add(2 * time.Hour), "0 */6 * * *", day, true},
+		{"через шесть часов: рано", day.Add(30 * time.Minute), "0 */6 * * *", day, false},
+		{"раз в неделю по воскресеньям", time.Date(2027, 3, 14, 4, 0, 0, 0, time.Local), "0 4 * * 0",
+			time.Date(2027, 3, 7, 4, 0, 0, 0, time.Local), true},
+		{"раз в неделю: не воскресенье", day, "0 4 * * 0", day.Add(-24 * time.Hour), false},
+		{"без точки отсчёта", day, "0 4 * * *", time.Time{}, false},
 	}
 	for _, c := range cases {
-		if got := backupDue(c.now, c.interval, c.hour, c.last); got != c.want {
+		var sched *cron.Schedule
+		if c.spec != "" {
+			sched = parsed(c.spec)
+		}
+		if got := backupDue(c.now, sched, c.base); got != c.want {
 			t.Errorf("%s: backupDue=%v, ожидалось %v", c.name, got, c.want)
 		}
+	}
+}
+
+// Плановый запуск: когда слот расписания наступил, шаг расписания сам
+// запускает копирование в фоне; пока слот не наступил — не запускает.
+func TestBackupTickStartsCopy(t *testing.T) {
+	srv, st, _ := backupTestServer(t)
+	ctx := context.Background()
+	if err := st.SetSetting(ctx, backupScheduleKey, "0 4 * * *", 0); err != nil {
+		t.Fatal(err)
+	}
+	// Процесс запущен в 03:00, прогонов ещё не было: слот 4:00 впереди.
+	srv.bootAt = time.Date(2027, 3, 10, 3, 0, 0, 0, time.Local)
+	srv.backupTick(ctx, time.Date(2027, 3, 10, 3, 59, 0, 0, time.Local))
+	if srv.backup.snapshot().Running {
+		t.Fatal("копия запущена до наступления слота")
+	}
+	// Слот наступил — копия пошла (в фоне), и она плановая.
+	srv.backupTick(ctx, time.Date(2027, 3, 10, 4, 0, 0, 0, time.Local))
+	hdr := map[string]string{"Authorization": "Basic " + basicAuth("root", "password")}
+	view := waitBackupOperation(t, srv, hdr)
+	if view.Error != "" {
+		t.Fatalf("плановая копия с ошибкой: %s", view.Error)
+	}
+	last, ok := loadBackupLastRun(ctx, st)
+	if !ok {
+		t.Fatal("итог планового прогона не записан")
+	}
+	if last.Trigger != "schedule" {
+		t.Errorf("признак запуска: %q, ожидалось schedule", last.Trigger)
 	}
 }
 
@@ -61,11 +105,21 @@ func TestBackupPageRenders(t *testing.T) {
 		`action="/settings/backup/save"`,
 		`action="/settings/backup/run"`,
 		`action="/settings/backup/verify"`,
-		`name="interval_hours"`,
+		`name="schedule"`,
+		`placeholder="0 3 * * *"`,
+		`/help/admin/backup#schedule`,
 		`id="bk-progress"`,
+		// Расписание не задано — так и написано.
+		"Schedule is off.",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("на странице нет %q", want)
+		}
+	}
+	// Двух полей «интервал» и «час» больше нет.
+	for _, gone := range []string{`name="interval_hours"`, `name="hour"`} {
+		if strings.Contains(body, gone) {
+			t.Errorf("на странице осталось поле %q", gone)
 		}
 	}
 	if strings.Contains(body, `name="volume_mb"`) {
@@ -79,10 +133,9 @@ func TestBackupSaveSettings(t *testing.T) {
 	hdr := map[string]string{"Authorization": "Basic " + basicAuth("root", "password")}
 	dir := t.TempDir()
 	w := do(t, srv, http.MethodPost, "/settings/backup/save", url.Values{
-		"dir":            {dir},
-		"password":       {"secret"},
-		"interval_hours": {"24"},
-		"hour":           {"3"},
+		"dir":      {dir},
+		"password": {"secret"},
+		"schedule": {"  0   3 *  *  * "},
 	}, hdr)
 	if w.Code != http.StatusSeeOther {
 		t.Fatalf("код %d", w.Code)
@@ -90,16 +143,56 @@ func TestBackupSaveSettings(t *testing.T) {
 	ctx := context.Background()
 	for key, want := range map[string]string{
 		backupDirKey: dir, backupPasswordKey: "secret",
-		backupIntervalKey: "24", backupHourKey: "3",
+		// Лишние пробелы убраны, выражение сохранено как есть.
+		backupScheduleKey: "0 3 * * *",
 	} {
 		got, err := st.GetSetting(ctx, key)
 		if err != nil || got != want {
 			t.Errorf("настройка %s = %q, ожидалось %q (%v)", key, got, want, err)
 		}
 	}
+	// Страница показывает ближайший запуск по сохранённому расписанию.
+	w = do(t, srv, http.MethodGet, "/settings?sec=backup", nil, hdr)
+	if !strings.Contains(w.Body.String(), "Next copy:") {
+		t.Error("страница не показала ближайшую копию")
+	}
+
+	// Неверное выражение не сохраняется: прежнее расписание на месте, а
+	// плашка говорит, в каком поле ошибка.
+	for _, bad := range []struct{ spec, field string }{
+		{"0 3 * *", "count"},
+		{"60 3 * * *", "minute"},
+		{"0 25 * * *", "hour"},
+		{"0 0 30 2 *", "dom"},
+	} {
+		w = do(t, srv, http.MethodPost, "/settings/backup/save", url.Values{
+			"dir": {dir}, "schedule": {bad.spec},
+		}, hdr)
+		if w.Code != http.StatusSeeOther {
+			t.Fatalf("код %d", w.Code)
+		}
+		loc := w.Header().Get("Location")
+		if !strings.Contains(loc, "bk=schedule_bad") || !strings.Contains(loc, "bkf="+bad.field) {
+			t.Errorf("%q: редирект %q, ожидалась плашка с полем %s", bad.spec, loc, bad.field)
+		}
+		if got, _ := st.GetSetting(ctx, backupScheduleKey); got != "0 3 * * *" {
+			t.Errorf("%q: расписание перезаписано на %q", bad.spec, got)
+		}
+	}
+	// Плашка с ошибкой показывает пояснение поля.
+	w = do(t, srv, http.MethodGet, "/settings?sec=backup&bk=schedule_bad&bkf=minute", nil, hdr)
+	body := w.Body.String()
+	if !strings.Contains(body, "Bad minute field") {
+		t.Error("плашка не поясняет, что ошибка в поле «минуты»")
+	}
+	if !strings.Contains(body, "The schedule could not be parsed") &&
+		!strings.Contains(body, "the expression could not be parsed") {
+		t.Error("плашка не сообщает, что расписание не сохранено")
+	}
+
 	// Пустое поле пароля — «не менять»: шифрование сохраняется.
 	w = do(t, srv, http.MethodPost, "/settings/backup/save", url.Values{
-		"dir": {dir}, "password": {""}, "interval_hours": {"0"}, "hour": {"5"},
+		"dir": {dir}, "password": {""}, "schedule": {""},
 	}, hdr)
 	if w.Code != http.StatusSeeOther {
 		t.Fatalf("код %d", w.Code)
@@ -107,9 +200,17 @@ func TestBackupSaveSettings(t *testing.T) {
 	if got, _ := st.GetSetting(ctx, backupPasswordKey); got != "secret" {
 		t.Errorf("пароль сброшен пустым полем: %q", got)
 	}
+	// Пустое поле расписания — расписание выключено.
+	if got, _ := st.GetSetting(ctx, backupScheduleKey); got != "" {
+		t.Errorf("расписание не выключено пустым полем: %q", got)
+	}
+	w = do(t, srv, http.MethodGet, "/settings?sec=backup", nil, hdr)
+	if !strings.Contains(w.Body.String(), "Schedule is off.") {
+		t.Error("страница не показала, что расписание выключено")
+	}
 	// Явная галочка «убрать пароль» — сбрасывает.
 	do(t, srv, http.MethodPost, "/settings/backup/save", url.Values{
-		"dir": {dir}, "password": {""}, "password_clear": {"1"}, "interval_hours": {"0"}, "hour": {"5"},
+		"dir": {dir}, "password": {""}, "password_clear": {"1"}, "schedule": {""},
 	}, hdr)
 	if got, _ := st.GetSetting(ctx, backupPasswordKey); got != "" {
 		t.Errorf("пароль не сброшен по галочке: %q", got)

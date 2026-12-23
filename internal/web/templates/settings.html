@@ -1222,8 +1222,9 @@
 
 {{$flash := .BackupFlash}}
 {{if $flash}}
-<div class="alert {{if or (eq $flash "saved") (eq $flash "started") (eq $flash "verify_started") (eq $flash "restore_started") (eq $flash "deleted")}}alert-ok{{else if or (eq $flash "busy") (eq $flash "restore_confirm") (eq $flash "restore_no_name") (eq $flash "delete_confirm") (eq $flash "delete_no_name") (eq $flash "delete_missing")}}alert-warn{{else if or (eq $flash "failed") (eq $flash "delete_failed")}}alert-err{{end}}" role="status">
+<div class="alert {{if or (eq $flash "saved") (eq $flash "started") (eq $flash "verify_started") (eq $flash "restore_started") (eq $flash "deleted")}}alert-ok{{else if or (eq $flash "busy") (eq $flash "restore_confirm") (eq $flash "restore_no_name") (eq $flash "delete_confirm") (eq $flash "delete_no_name") (eq $flash "delete_missing") (eq $flash "schedule_bad")}}alert-warn{{else if or (eq $flash "failed") (eq $flash "delete_failed")}}alert-err{{end}}" role="status">
   {{T (printf "bk.flash.%s" $flash)}}
+  {{if and (eq $flash "schedule_bad") .BackupScheduleErrField}}{{T (printf "bk.schedule.err.%s" .BackupScheduleErrField)}}{{end}}
 </div>
 {{end}}
 
@@ -1285,16 +1286,12 @@
     {{end}}
   </div>
   <div class="field">
-    <label class="row"><span>{{T "bk.interval"}}</span>
-      <input type="number" name="interval_hours" min="0" max="720" value="{{.BackupSettings.IntervalHours}}">
+    <label class="row"><span>{{T "bk.schedule"}}</span>
+      <input type="text" name="schedule" value="{{.BackupSettings.Schedule}}" placeholder="0 3 * * *" spellcheck="false" autocomplete="off">
     </label>
-    <p class="muted small">{{T "bk.interval_hint"}}</p>
-  </div>
-  <div class="field">
-    <label class="row"><span>{{T "bk.hour"}}</span>
-      <input type="number" name="hour" min="0" max="23" value="{{.BackupSettings.Hour}}">
-    </label>
-    <p class="muted small">{{T "bk.hour_hint"}}</p>
+    <p class="muted small">{{T "bk.schedule_hint"}}
+      <a href="/help/admin/backup#schedule">{{T "bk.schedule_more"}}</a></p>
+    <p class="muted small">{{if .BackupNext}}{{T "bk.schedule_next"}} {{.BackupNext}}{{else}}{{T "bk.schedule_off"}}{{end}}</p>
   </div>
   <div class="form-actions">
     <button type="submit" class="btn btn-primary">{{T "bk.save"}}</button>

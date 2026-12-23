@@ -43,8 +43,11 @@ func newInstanceID() string {
 }
 
 type Server struct {
-	cfg          config.Config
-	log          *slog.Logger
+	cfg config.Config
+	log *slog.Logger
+	// bootAt — время запуска процесса: от него считается расписание
+	// резервного копирования, пока не было ни одного прогона.
+	bootAt       time.Time
 	mu           sync.RWMutex
 	store        store.Store // nil, пока не установлено/не подключено
 	demoRequests sync.RWMutex
@@ -126,7 +129,7 @@ func New(cfg config.Config, log *slog.Logger) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{cfg: cfg, log: log, pages: make(map[string]*template.Template), i18n: bundle,
+	s := &Server{cfg: cfg, log: log, bootAt: time.Now(), pages: make(map[string]*template.Template), i18n: bundle,
 		scan: newScanState(), clear: newClearState(), backup: newBackupState(), mailCheck: emailcheck.NewChecker(),
 		logs:         newLogState(cfg),
 		autoUpdate:   newAutoUpdateState(),
