@@ -197,6 +197,17 @@ func applyMigrations(ctx context.Context, db *sql.DB, d Dialect, migs []migratio
 		has = true // после первой миграции schema_migrations существует
 	}
 
+	// Версия схемы в app_meta должна совпадать с журналом применённых
+	// миграций: baseline пишет её сам, а последующие файлы об этом не
+	// заботятся. Расхождение лечим здесь — и для только что применённых
+	// миграций, и для установок, где app_meta отстала (например, 0014
+	// применилась, а schema_version осталась 13).
+	if has {
+		if err := syncSchemaVersion(ctx, db, d); err != nil {
+			return count, err
+		}
+	}
+
 	if log != nil {
 		if count == 0 {
 			log.Infof("migrate", "schema up to date (dialect=%s)", d)
@@ -205,6 +216,33 @@ func applyMigrations(ctx context.Context, db *sql.DB, d Dialect, migs []migratio
 		}
 	}
 	return count, nil
+}
+
+// syncSchemaVersion выставляет app_meta.schema_version по наибольшей версии
+// в schema_migrations. Если таблицы app_meta нет (очень старая БД) — ничего
+// не делает.
+func syncSchemaVersion(ctx context.Context, db *sql.DB, d Dialect) error {
+	ok, err := tableExists(ctx, db, d, "app_meta")
+	if err != nil || !ok {
+		return err
+	}
+	var v int
+	if err := db.QueryRowContext(ctx, `SELECT COALESCE(MAX(version), 0) FROM schema_migrations`).Scan(&v); err != nil {
+		return fmt.Errorf("migrate: read max version: %w", err)
+	}
+	if v == 0 {
+		return nil
+	}
+	q := `UPDATE app_meta SET schema_version = $1 WHERE id = 1 AND schema_version < $1`
+	args := []any{v}
+	if d == DialectSQLite {
+		q = `UPDATE app_meta SET schema_version = ? WHERE id = 1 AND schema_version < ?`
+		args = []any{v, v}
+	}
+	if _, err := db.ExecContext(ctx, q, args...); err != nil {
+		return fmt.Errorf("migrate: update schema_version to %d: %w", v, err)
+	}
+	return nil
 }
 
 // checkSquashed отказывается применять набор миграций к БД, которая

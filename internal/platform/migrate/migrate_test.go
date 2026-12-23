@@ -26,8 +26,8 @@ func TestApplyRefusesSquashedSchema(t *testing.T) {
 	if _, err := Apply(ctx, db, DialectSQLite, nopLogger{}); err != nil {
 		t.Fatalf("apply: %v", err)
 	}
-	if _, err := db.ExecContext(ctx, `DELETE FROM schema_migrations WHERE version = 13;
-		INSERT INTO schema_migrations (version, description) VALUES (12, 'library search');`); err != nil {
+	if _, err := db.ExecContext(ctx, `DELETE FROM schema_migrations WHERE version >= 13;
+		INSERT OR IGNORE INTO schema_migrations (version, description) VALUES (12, 'library search');`); err != nil {
 		t.Fatalf("подготовка промежуточной версии: %v", err)
 	}
 
@@ -102,8 +102,12 @@ func TestApplySQLite(t *testing.T) {
 	if err != nil {
 		t.Fatalf("current version: %v", err)
 	}
-	if v != 13 {
-		t.Errorf("schema_version = %d, want 13", v)
+	migs, err := loadMigrations(DialectSQLite)
+	if err != nil {
+		t.Fatalf("load migrations: %v", err)
+	}
+	if want := migs[len(migs)-1].version; v != want {
+		t.Errorf("schema_version = %d, want %d", v, want)
 	}
 
 	// Колонка подтверждения адреса появилась в миграции 9.
@@ -174,5 +178,44 @@ func TestCheckSquashedAllowsLegacyEntries(t *testing.T) {
 	}
 	if err := checkSquashed(old, migs); err == nil {
 		t.Fatal("установка на версии 12 должна получать ошибку схлопывания")
+	}
+}
+
+// app_meta.schema_version идёт за журналом применённых миграций: baseline
+// пишет её сам, а следующие миграции — нет.
+func TestApplySyncsSchemaVersion(t *testing.T) {
+	db := newMemorySQLite(t)
+	ctx := context.Background()
+	migs, err := loadMigrations(DialectSQLite)
+	if err != nil {
+		t.Fatalf("load migrations: %v", err)
+	}
+	last := migs[len(migs)-1].version
+
+	if _, err := Apply(ctx, db, DialectSQLite, nopLogger{}); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	got, err := CurrentVersion(ctx, db, DialectSQLite)
+	if err != nil {
+		t.Fatalf("current version: %v", err)
+	}
+	if got != last {
+		t.Fatalf("schema_version = %d, ожидалось %d", got, last)
+	}
+
+	// Отставшая app_meta (0014 применена, версия осталась 13) выравнивается
+	// следующим запуском без применения миграций.
+	if _, err := db.ExecContext(ctx, `UPDATE app_meta SET schema_version = 13 WHERE id = 1`); err != nil {
+		t.Fatal(err)
+	}
+	n, err := Apply(ctx, db, DialectSQLite, nopLogger{})
+	if err != nil {
+		t.Fatalf("apply #2: %v", err)
+	}
+	if n != 0 {
+		t.Fatalf("применилось миграций: %d, ожидалось 0", n)
+	}
+	if got, _ := CurrentVersion(ctx, db, DialectSQLite); got != last {
+		t.Fatalf("после выравнивания schema_version = %d, ожидалось %d", got, last)
 	}
 }
