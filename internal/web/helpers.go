@@ -176,6 +176,10 @@ func (a loggerAdapter) Infof(module, format string, args ...any) {
 	a.l.Info(module + ": " + fmt.Sprintf(format, args...))
 }
 
+func (a loggerAdapter) Warnf(module, format string, args ...any) {
+	a.l.Warn(module + ": " + fmt.Sprintf(format, args...))
+}
+
 func (a loggerAdapter) Debugf(module, format string, args ...any) {
 	a.l.Debug(module + ": " + fmt.Sprintf(format, args...))
 }

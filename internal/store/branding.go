@@ -55,7 +55,7 @@ func (s *DBStore) GetBranding(ctx context.Context) (Branding, error) {
 
 func (s *DBStore) loadBranding(ctx context.Context) (Branding, error) {
 	q := "SELECT title, tagline, about, logo_type, logo_etag, " +
-		"hero_updated_at, hero_w, hero_h, COALESCE(updated_at, '') FROM branding WHERE id = 1"
+		"hero_updated_at, hero_w, hero_h, " + s.updatedAtText() + " FROM branding WHERE id = 1"
 	var b Branding
 	err := s.db.QueryRowContext(ctx, q).Scan(&b.Title, &b.Tagline, &b.About,
 		&b.LogoType, &b.LogoETag, &b.HeroUpdatedAt, &b.HeroW, &b.HeroH, &b.UpdatedAt)
@@ -108,10 +108,24 @@ func (s *DBStore) SetBrandingHero(ctx context.Context, updatedAt int64, w, h int
 	return nil
 }
 
-// nowExpr — текущее время в формате RFC3339 UTC (диалект-специфично).
+// updatedAtText читает updated_at строкой RFC3339 UTC. В PostgreSQL столбец
+// имеет тип timestamptz: простое COALESCE(updated_at, ”) падает на приведении
+// пустой строки к метке времени, а сырое значение приходит не в том виде,
+// который ждёт шаблон.
+func (s *DBStore) updatedAtText() string {
+	if s.kind == config.DBPostgres {
+		return `COALESCE(to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'), '')`
+	}
+	return `COALESCE(updated_at, '')`
+}
+
+// nowExpr — текущее время UTC для присваивания в updated_at
+// (диалект-специфично): в PostgreSQL столбец типа timestamptz, и текст
+// to_char в него не присваивается («column is of type timestamp with time
+// zone but expression is of type text»), поэтому там просто now().
 func (s *DBStore) nowExpr() string {
 	if s.kind == config.DBPostgres {
-		return `to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')`
+		return `now()`
 	}
 	return `strftime('%Y-%m-%dT%H:%M:%SZ','now')`
 }
