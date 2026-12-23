@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/iAHTOH/eopds/internal/comms/telegram"
 	"github.com/iAHTOH/eopds/internal/store"
@@ -54,4 +55,14 @@ func telegramNotificationsBlocked(err error) bool {
 func telegramRateLimited(err error) bool {
 	var apiErr *telegram.APIError
 	return errors.As(err, &apiErr) && apiErr.Code == http.StatusTooManyRequests
+}
+
+// telegramRetryAfter достаёт из ответа 429 задержку, которую просит
+// Telegram (поле retry_after, в секундах). Ноль — если её не назвали.
+func telegramRetryAfter(err error) time.Duration {
+	var apiErr *telegram.APIError
+	if errors.As(err, &apiErr) {
+		return apiErr.RetryAfter
+	}
+	return 0
 }

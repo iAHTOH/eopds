@@ -33,6 +33,47 @@ func (n chatNotifier) sendText(ctx context.Context, address, text string) error 
 	return n.send(ctx, address, text)
 }
 
+// Ограничение частоты рассылки: на 429 Telegram отвечает retry_after.
+// Сколько раз подряд пробуем одному получателю и сколько максимум ждём
+// внутри одного круга. Если просят подождать дольше, круг прерывается, а
+// следующий тик повторит попытку: держать остальных получателей часами
+// незачем. Меньше секунды не ждём — retry_after в Telegram целый.
+const (
+	chatSendAttempts = 3
+	chatMinRetryWait = time.Second
+	chatMaxRetryWait = 60 * time.Second
+)
+
+// sendChatText отправляет сообщение получателю, дожидаясь снятия
+// ограничения частоты: подождав retry_after, повторяет отправку этому же
+// адресату, не прерывая круг рассылки. Ошибки, кроме 429, возвращаются
+// сразу; последняя ошибка 429 возвращается, если попытки исчерпаны или
+// ждать предложено дольше chatMaxRetryWait.
+func (s *Server) sendChatText(ctx context.Context, delivery chatNotifier, address, text string) error {
+	for attempt := 1; ; attempt++ {
+		err := delivery.sendText(ctx, address, text)
+		if err == nil || !telegramRateLimited(err) || attempt >= chatSendAttempts {
+			return err
+		}
+		wait := telegramRetryAfter(err)
+		if wait < chatMinRetryWait {
+			wait = chatMinRetryWait
+		}
+		if wait > chatMaxRetryWait {
+			return err
+		}
+		s.log.Info("chat: рассылка ждёт снятия ограничения частоты",
+			"channel", delivery.channel, "ждать", wait.String(), "попытка", attempt)
+		timer := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+		}
+	}
+}
+
 func (s *Server) sendChatNotifications(ctx context.Context, st store.Store, delivery chatNotifier) int {
 	base := strings.TrimRight(s.configuredBaseURL(ctx, st), "/")
 	return s.sendChatDMs(ctx, st, delivery, base) + s.sendChatDigests(ctx, st, delivery, base)
@@ -54,7 +95,7 @@ func (s *Server) sendChatDMs(ctx context.Context, st store.Store, delivery chatN
 		if base != "" {
 			text += "\n" + base + "/messages/" + strconv.FormatInt(item.ConversationID, 10)
 		}
-		err := delivery.sendText(ctx, delivery.address(item), text)
+		err := s.sendChatText(ctx, delivery, delivery.address(item), text)
 		if err != nil && !telegramNotificationsBlocked(err) {
 			s.log.Warn("chat: send DM notification", "channel", delivery.channel, "err", err)
 			if telegramRateLimited(err) || errors.Is(err, whatsapp.ErrOffline) {
@@ -113,7 +154,7 @@ func (s *Server) sendChatDigests(ctx context.Context, st store.Store, delivery c
 			if base != "" {
 				text.WriteString("\n" + base + "/library/new")
 			}
-			err := delivery.sendText(ctx, recipient.address, text.String())
+			err := s.sendChatText(ctx, delivery, recipient.address, text.String())
 			if err != nil && !telegramNotificationsBlocked(err) {
 				s.log.Warn("chat: send new books digest", "channel", delivery.channel, "err", err)
 				if telegramRateLimited(err) || errors.Is(err, whatsapp.ErrOffline) {
