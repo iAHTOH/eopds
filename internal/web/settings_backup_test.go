@@ -229,6 +229,19 @@ func TestBackupRunCreatesCopy(t *testing.T) {
 	if strings.Contains(body, ">"+copies[0].Name+"<") {
 		t.Error("в таблице копий видно расширение файла")
 	}
+	// Колонки «Создана» нет: дата и время копии — в имени файла.
+	if strings.Contains(body, ">Created<") {
+		t.Error("в таблице копий осталась колонка «Создана»")
+	}
+	// Число пользователей берётся из шапки копии, а не остаётся нулём.
+	if !strings.Contains(body, "Accounts in the copy") {
+		t.Error("у колонки пользователей нет пояснения")
+	}
+	row := body[strings.Index(body, "<code>"+display+"</code>"):]
+	row = row[:strings.Index(row, "</tr>")]
+	if !strings.Contains(row, "<td>1</td>") {
+		t.Errorf("в строке копии нет числа пользователей (1): %s", row)
+	}
 }
 
 // Восстановление: полка и книга-скелет возвращаются из копии, лишние

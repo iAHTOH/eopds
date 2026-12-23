@@ -1337,10 +1337,9 @@
 <table class="table">
   <thead>
     <tr>
-      <th>{{T "bk.col_name"}}</th>
-      <th>{{T "bk.col_date"}}</th>
-      <th>{{T "bk.col_users"}}</th>
-      <th>{{T "bk.col_books"}}</th>
+      <th title="{{T "bk.col_name_hint"}}">{{T "bk.col_name"}}</th>
+      <th title="{{T "bk.col_users_hint"}}">{{T "bk.col_users"}}</th>
+      <th title="{{T "bk.col_books_hint"}}">{{T "bk.col_books"}}</th>
       <th>{{T "bk.col_size"}}</th>
       <th>{{T "bk.col_enc"}}</th>
       <th>{{T "bk.col_actions"}}</th>
@@ -1350,8 +1349,7 @@
     {{range .BackupCopies}}
     <tr>
       <td><code>{{.Display}}</code>{{if .Err}} <span class="muted small">({{.Err}})</span>{{end}}</td>
-      <td>{{if .Created}}{{.Created}}{{else}}—{{end}}</td>
-      <td>{{.Users}}</td>
+      <td>{{if .Users}}{{.Users}}{{else}}—{{end}}</td>
       <td>{{.Books}}</td>
       <td>{{.Size}}</td>
       <td>{{if .Encrypted}}{{T "bk.yes"}}{{else}}{{T "bk.no"}}{{end}}</td>

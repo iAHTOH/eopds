@@ -342,6 +342,7 @@ func (s *Server) backupData(r *http.Request, data map[string]any, st store.Store
 		row := backupCopyView{
 			Name:      c.Name,
 			Display:   backup.DisplayName(c.Name),
+			Users:     c.Users,
 			Books:     c.Books,
 			Encrypted: c.Encrypted,
 			Readable:  c.Readable,
