@@ -229,6 +229,20 @@ func checkSquashed(applied map[int]bool, migs []migration) error {
 	if !pending {
 		return nil
 	}
+	// Базовая версия набора — первый файл. Если в журнале она уже отмечена,
+	// установка стоит на baseline или новее: остатки старых записей
+	// (версии 1..baseline-1, схлопнутые в baseline) безвредны, применяются
+	// только миграции новее. Ошибка ниже — для установок, которые до
+	// baseline не дошли.
+	baseline := migs[0].version
+	for _, m := range migs {
+		if m.version < baseline {
+			baseline = m.version
+		}
+	}
+	if applied[baseline] {
+		return nil
+	}
 	// Есть что применять, но в БД отмечены версии, которых в наборе больше
 	// нет: значит миграции до них схлопнуты в baseline.
 	squashed := 0

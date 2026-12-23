@@ -154,3 +154,25 @@ func TestApplySQLite(t *testing.T) {
 		t.Errorf("expected second root to violate unique index")
 	}
 }
+
+// Установка, обновлявшаяся поштучными миграциями, хранит в журнале записи
+// 1..baseline-1. После схлопывания это не повод отказывать в обновлении:
+// baseline уже применён, применять нужно только новые миграции.
+func TestCheckSquashedAllowsLegacyEntries(t *testing.T) {
+	migs := []migration{{version: 13, name: "0013_baseline"}, {version: 14, name: "0014_content_key"}}
+	applied := make(map[int]bool)
+	for v := 1; v <= 13; v++ {
+		applied[v] = true
+	}
+	if err := checkSquashed(applied, migs); err != nil {
+		t.Fatalf("установка на baseline 13 не должна считаться схлопнутой: %v", err)
+	}
+	// Установка, не дошедшая до baseline, по-прежнему получает отказ.
+	old := make(map[int]bool)
+	for v := 1; v <= 12; v++ {
+		old[v] = true
+	}
+	if err := checkSquashed(old, migs); err == nil {
+		t.Fatal("установка на версии 12 должна получать ошибку схлопывания")
+	}
+}
