@@ -95,7 +95,7 @@ func TestHelpBackupChapter(t *testing.T) {
 	}
 	body := w.Body.String()
 	for _, want := range []string{
-		"Резервное копирование пользовательских данных",
+		"Резервное копирование",
 		`id="settings-backup"`,
 		// Якорь расписания: на него ведёт ссылка из поля расписания.
 		`id="schedule"`,

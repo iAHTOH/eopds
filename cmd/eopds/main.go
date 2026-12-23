@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
@@ -48,25 +49,29 @@ func run(args []string) error {
 	case "docs-epub":
 		return runDocsEPUB(args[1:])
 	case "-h", "--help", "help":
-		usage()
+		// Справку, о которой попросили, печатаем в stdout: её можно
+		// перенаправить в файл или конвейер. Ошибка уйдёт в stderr.
+		usage(os.Stdout)
 		return nil
 	default:
-		usage()
+		usage(os.Stderr)
 		return fmt.Errorf("неизвестная подкоманда %q", cmd)
 	}
 }
 
-func usage() {
-	fmt.Fprintln(os.Stderr, `Использование: eopds <команда>
+// usage печатает список команд в переданный поток.
+func usage(w io.Writer) {
+	fmt.Fprintln(w, `Использование: eopds <команда>
 
 Команды:
-  serve    HTTP-сервер (портал, OPDS, админка, установка)
-  admin    синоним serve
-  scan     сканер коллекции (--root DIR)
-  backup   резервные копии книг: run, list, verify, restore
+  serve      HTTP-сервер (портал, OPDS, админка, установка)
+  admin      синоним serve
+  scan       сканер коллекции (--root DIR)
+  backup     резервные копии пользовательских данных: run, list, verify, restore
   demo-seed  подготовить эталон SQLite для демостенда
   docs-epub  собрать документацию в один EPUB (для демостенда)
-  version  показать версию`)
+  version    показать версию
+  help       этот список`)
 }
 
 func serve() error {
