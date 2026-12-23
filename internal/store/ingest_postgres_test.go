@@ -25,7 +25,8 @@ func newPostgresImportTestStore(t testing.TB) *DBStore {
 	t.Cleanup(func() { _ = db.Close() })
 	db.SetMaxOpenConns(1)
 	for _, table := range []string{"catalogs", "books", "authors", "genres", "series",
-		"book_authors", "book_genres", "book_series", "book_ratings", "users", "settings", "genre_aliases", "legacy_book_genres"} {
+		"book_authors", "book_genres", "book_series", "book_ratings", "users", "settings", "genre_aliases", "legacy_book_genres",
+		"downloads", "bookmarks", "book_comments", "bookshelf"} {
 		if _, err := db.ExecContext(t.Context(), "CREATE TEMP TABLE "+table+" (LIKE public."+table+" INCLUDING ALL)"); err != nil {
 			t.Fatal(err)
 		}
@@ -47,6 +48,10 @@ func newPostgresImportTestStore(t testing.TB) *DBStore {
 		{"book_series", "series_id", "series"},
 		{"book_ratings", "book_id", "books"},
 		{"book_ratings", "user_id", "users"},
+		{"downloads", "book_id", "books"},
+		{"bookmarks", "book_id", "books"},
+		{"book_comments", "book_id", "books"},
+		{"bookshelf", "book_id", "books"},
 	} {
 		if _, err := db.ExecContext(t.Context(), "ALTER TABLE pg_temp."+fk.table+
 			" ADD FOREIGN KEY ("+fk.column+") REFERENCES pg_temp."+fk.target+"(id)"); err != nil {
@@ -205,5 +210,61 @@ func TestPostgresGroupImportContentKey(t *testing.T) {
 	}
 	if count != 1 {
 		t.Fatalf("ключ k1:one записан у %d книг, ожидалась 1", count)
+	}
+}
+
+// Схлопывание дубликатов на PostgreSQL: INSERT ... SELECT ... ON CONFLICT
+// DO NOTHING и удаление лишней книги в одной транзакции.
+func TestPostgresMergeDuplicateBook(t *testing.T) {
+	st := newPostgresImportTestStore(t)
+	ctx := t.Context()
+	res, err := st.ImportBooks(ctx, []IngestBook{
+		{RelPath: "a", Filename: "one.fb2", Format: "fb2", Title: "One", ContentKey: "k1:aaa"},
+		{RelPath: "b", Filename: "two.fb2", Format: "fb2", Title: "Two", ContentKey: "k1:bbb"},
+	})
+	if err != nil || res.Created != 2 {
+		t.Fatalf("import = %+v, %v", res, err)
+	}
+	var targetID, dupID int64
+	if err := st.db.QueryRowContext(ctx, "SELECT id FROM books WHERE filename = $1", "one.fb2").Scan(&targetID); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.db.QueryRowContext(ctx, "SELECT id FROM books WHERE filename = $1", "two.fb2").Scan(&dupID); err != nil {
+		t.Fatal(err)
+	}
+	// У дубликата есть жанр и скачивание; ключ у него пока пуст.
+	var genreID int64
+	if err := st.db.QueryRowContext(ctx, "SELECT id FROM genres LIMIT 1").Scan(&genreID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.db.ExecContext(ctx, "INSERT INTO book_genres (book_id, genre_id) VALUES ($1, $2)", dupID, genreID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.db.ExecContext(ctx, "INSERT INTO downloads (book_id, user_id, format) VALUES ($1, NULL, 'fb2')", dupID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.db.ExecContext(ctx, "UPDATE books SET content_key = '' WHERE id = $1", dupID); err != nil {
+		t.Fatal(err)
+	}
+
+	dup, err := st.applyContentKey(ctx, dupID, "k1:aaa")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !dup {
+		t.Fatal("ожидалось схлопывание дубликата")
+	}
+	var books, genres, downloads int64
+	if err := st.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM books").Scan(&books); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM book_genres WHERE book_id = $1 AND genre_id = $2", targetID, genreID).Scan(&genres); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM downloads WHERE book_id = $1", targetID).Scan(&downloads); err != nil {
+		t.Fatal(err)
+	}
+	if books != 1 || genres != 1 || downloads != 1 {
+		t.Fatalf("после схлопывания: books=%d genres=%d downloads=%d", books, genres, downloads)
 	}
 }

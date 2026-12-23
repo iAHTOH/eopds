@@ -15,6 +15,7 @@ import (
 
 	"github.com/iAHTOH/eopds/internal/platform/config"
 	"github.com/iAHTOH/eopds/internal/platform/version"
+	"github.com/iAHTOH/eopds/internal/service/contentkeys"
 	"github.com/iAHTOH/eopds/internal/store"
 	"github.com/iAHTOH/eopds/internal/web"
 )
@@ -130,6 +131,25 @@ func serve() error {
 		installed, _ := st.IsInstalled(ctx)
 		if installed {
 			st.StartPageCache()
+			// Ключи содержимого книг (internal/media/contentkey) появились
+			// позже самих книг: у старых записей и у книг из INPX-индекса
+			// они пусты. Досчитываем в фоне, порциями, с паузой, чтобы не
+			// занимать диск; цикл сам завершится, когда считать будет нечего.
+			go func() {
+				stats, err := contentkeys.Run(ctxUpdate, st, contentkeys.Options{
+					Batch:      100,
+					Pause:      500 * time.Millisecond,
+					StartDelay: 30 * time.Second,
+				})
+				if err != nil && !errors.Is(err, context.Canceled) {
+					log.Warn("ключи содержимого", "err", err)
+					return
+				}
+				if err == nil && stats.Processed > 0 {
+					log.Info("ключи содержимого", "ключей", stats.Keyed,
+						"дубликатов", stats.Duplicates, "без файла", stats.Missing, "ошибок", stats.Errors)
+				}
+			}()
 		}
 		if !installed {
 			log.Info("система не установлена — требуется мастер установки")

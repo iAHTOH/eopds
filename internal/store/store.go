@@ -280,6 +280,17 @@ type Store interface {
 	// ClearSystemEvents очищает журнал сообщений системы.
 	ClearSystemEvents(ctx context.Context) error
 
+	// Ключи содержимого книг (internal/media/contentkey): по ним книга
+	// опознаётся после переименования и переезда, и по ним же она
+	// сопоставляется при восстановлении резервной копии.
+	// ContentKeysPending — сколько книг ещё без ключа.
+	ContentKeysPending(ctx context.Context) (int64, error)
+	// BackfillContentKeys считает ключи для книг без ключа (limit > 0
+	// ограничивает число книг за вызов); дубликаты схлопываются.
+	BackfillContentKeys(ctx context.Context, limit int, onProgress func(done, total int)) (ContentKeyStats, error)
+	// EnsureContentKeys досчитывает ключи для указанных книг.
+	EnsureContentKeys(ctx context.Context, ids []int64) (ContentKeyStats, error)
+
 	// Stats возвращает сводную статистику для дашборда.
 	Stats(ctx context.Context) (Stats, error)
 	// ListBooks возвращает страницу книг по фильтру (алфавит/автор/серия/жанр).
