@@ -40,8 +40,8 @@ func TestApplyRestoresBrandingAfterRenumbering(t *testing.T) {
 	if err != nil {
 		t.Fatalf("apply: %v", err)
 	}
-	if n != 2 {
-		t.Errorf("применено миграций %d, ожидались 2 (0015 и 0016)", n)
+	if n != 3 {
+		t.Errorf("применено миграций %d, ожидались 3 (0015, 0016 и 0017)", n)
 	}
 	var warns int
 	for _, w := range log.warns {
@@ -59,8 +59,8 @@ func TestApplyRestoresBrandingAfterRenumbering(t *testing.T) {
 	if rows != 1 {
 		t.Errorf("строка брендирования не создана: %d", rows)
 	}
-	if v, err := CurrentVersion(ctx, db, DialectSQLite); err != nil || v != 16 {
-		t.Errorf("schema_version = %d (%v), ожидалось 16", v, err)
+	if v, err := CurrentVersion(ctx, db, DialectSQLite); err != nil || v != 17 {
+		t.Errorf("schema_version = %d (%v), ожидалось 17", v, err)
 	}
 
 	// Миграция 16 приводит запись журнала к baseline: следующий запуск

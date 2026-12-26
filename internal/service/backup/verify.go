@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"strings"
 
 	"github.com/iAHTOH/eopds/internal/store"
 )
@@ -56,8 +55,8 @@ func Verify(ctx context.Context, dir, password string, onProgress func(done, tot
 			issues = append(issues, Issue{File: c.Name, Level: "warn", Text: fmt.Sprintf("шапка указывает %d книг, в данных %d", meta.Books, data.BookCount())})
 		}
 		for _, f := range data.Files {
-			if strings.HasPrefix(f.Path, "..") || filepath.IsAbs(f.Path) {
-				issues = append(issues, Issue{File: c.Name, Level: "error", Text: "подозрительный путь файла: " + f.Path})
+			if _, ok := snapshotFilePath(f.Path); !ok {
+				issues = append(issues, Issue{File: c.Name, Level: "error", Text: "недопустимый путь файла: " + f.Path})
 			}
 		}
 	}

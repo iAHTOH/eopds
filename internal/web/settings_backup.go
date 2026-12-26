@@ -24,6 +24,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -193,7 +194,7 @@ func (b *backupState) finishVerify(issues []backup.Issue, err error) {
 	defer b.mu.Unlock()
 	b.running = false
 	b.cancel = nil
-	b.issues = issues
+	b.issues = slices.Clone(issues)
 	if err != nil {
 		b.errText = err.Error()
 	}
@@ -220,7 +221,7 @@ func (b *backupState) dropIssue(name string) {
 	if len(b.issues) == 0 {
 		return
 	}
-	kept := b.issues[:0]
+	kept := make([]backup.Issue, 0, len(b.issues))
 	for _, is := range b.issues {
 		if is.File != name {
 			kept = append(kept, is)
@@ -256,14 +257,20 @@ func (b *backupState) snapshot() backupStatusView {
 	b.mu.RLock()
 	defer b.mu.RUnlock()
 	v := backupStatusView{
-		Running:  b.running,
-		Kind:     b.kind,
-		Done:     b.done,
-		Total:    b.total,
-		Error:    b.errText,
-		Result:   b.result,
-		Issues:   b.issues,
-		Restored: b.restored,
+		Running: b.running,
+		Kind:    b.kind,
+		Done:    b.done,
+		Total:   b.total,
+		Error:   b.errText,
+		Issues:  slices.Clone(b.issues),
+	}
+	if b.result != nil {
+		r := *b.result
+		v.Result = &r
+	}
+	if b.restored != nil {
+		r := *b.restored
+		v.Restored = &r
 	}
 	if !b.startedAt.IsZero() {
 		v.StartedAt = b.startedAt.Format(time.RFC3339)

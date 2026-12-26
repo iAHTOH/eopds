@@ -88,6 +88,54 @@ func stripBytes(decl []byte) string {
 	return fixed.String()
 }
 
+// maxUTF16Preamble — сколько сырых байт UTF-16 готовы прочитать в поисках
+// XML-объявления. Старый предел в 300 декодированных символов обрывал
+// длинные объявления (с standalone/атрибутами/пробелами) и оставлял
+// encoding="utf-16", из-за чего encoding/xml декодировал поток дважды.
+const maxUTF16Preamble = 64 << 10
+
+// decodeUTF16Probe переводит префикс UTF-16 в UTF-8 для поиска объявления.
+func decodeUTF16Probe(probe []byte, bigEndian bool) []byte {
+	tr := newUTF16ReaderFromBuffered(bytes.NewReader(probe), bigEndian)
+	decoded, _ := io.ReadAll(tr)
+	return decoded
+}
+
+// readUTF16Preamble читает из src минимальный префикс, достаточный для
+// определения XML-объявления: пока префикс может оказаться началом "<?xml",
+// но закрывающего "?>" ещё нет, читаем дальше (до maxUTF16Preamble).
+// Прочитанные байты возвращаются вызывающему, чтобы не потерять их.
+func readUTF16Preamble(src *bufio.Reader, bigEndian bool) []byte {
+	var probe []byte
+	buf := make([]byte, 512)
+	for len(probe) < maxUTF16Preamble {
+		n, err := src.Read(buf)
+		if n > 0 {
+			probe = append(probe, buf[:n]...)
+			aligned := len(probe) - len(probe)%2
+			decoded := decodeUTF16Probe(probe[:aligned], bigEndian)
+			if len(decoded) == 0 {
+				if err != nil {
+					return probe
+				}
+				continue
+			}
+			if !bytes.HasPrefix(decoded, []byte("<?xml")) {
+				// Префикс уже не может стать "<?xml" — объявления нет.
+				if len(decoded) >= len("<?xml") || !bytes.HasPrefix([]byte("<?xml"), decoded) {
+					return probe
+				}
+			} else if bytes.Contains(decoded, []byte("?>")) {
+				return probe
+			}
+		}
+		if err != nil {
+			return probe
+		}
+	}
+	return probe
+}
+
 // stripUTF16Decl убирает атрибут encoding из XML-объявления UTF-16-потока.
 //
 // Зачем: encoding/xml не доверяет потоку, который ему дали, а верит
@@ -98,20 +146,24 @@ func stripBytes(decl []byte) string {
 //
 // Работает по байтам СЫРОГО потока: голова переводится в UTF-8 тем же
 // транслятором, а исправленное объявление возвращается в исходной
-// кодировке. Читается только преамбула (до "?>"), поэтому дешево.
+// кодировке. Преамбула читается потоково до "?>" (с разумным лимитом),
+// поэтому длинные объявления и комментарии не ломают разбор.
 func stripUTF16Decl(src *bufio.Reader, bigEndian bool) *bufio.Reader {
-	probe, _ := src.Peek(600)
-	if len(probe) < 2 {
-		return src
+	probe := readUTF16Preamble(src, bigEndian)
+	rebuild := func() *bufio.Reader {
+		return bufio.NewReaderSize(io.MultiReader(bytes.NewReader(probe), src), 4096)
 	}
-	tr := newUTF16ReaderFromBuffered(bytes.NewReader(probe), bigEndian)
-	decoded, _ := io.ReadAll(io.LimitReader(tr, 300))
+	aligned := len(probe) - len(probe)%2
+	if aligned < 2 {
+		return rebuild()
+	}
+	decoded := decodeUTF16Probe(probe[:aligned], bigEndian)
 	if !bytes.HasPrefix(decoded, []byte("<?xml")) {
-		return src
+		return rebuild()
 	}
 	end := bytes.Index(decoded, []byte("?>"))
 	if end < 0 || !bytes.Contains(decoded[:end], []byte("encoding")) {
-		return src
+		return rebuild()
 	}
 	// Исправленное объявление — обратно в UTF-16, тем же порядком байтов.
 	fixedUTF8 := stripBytes(decoded[:end]) + "?>"
@@ -126,8 +178,15 @@ func stripUTF16Decl(src *bufio.Reader, bigEndian bool) *bufio.Reader {
 	}
 	// Сколько байт исходного потока занимает старое объявление.
 	oldUnits := utf16.Encode([]rune(string(decoded[:end+2])))
-	_, _ = src.Discard(len(oldUnits) * 2)
-	return bufio.NewReaderSize(io.MultiReader(bytes.NewReader(fixed), src), 4096)
+	consumed := len(oldUnits) * 2
+	if consumed > len(probe) {
+		consumed = len(probe)
+	}
+	return bufio.NewReaderSize(io.MultiReader(
+		bytes.NewReader(fixed),
+		bytes.NewReader(probe[consumed:]),
+		src,
+	), 4096)
 }
 
 // UTF16Reader — потоковый транскодер UTF-16 -> UTF-8.

@@ -220,3 +220,80 @@ func TestDecodeReaderPreservesOtherVersionValues(t *testing.T) {
 		}
 	}
 }
+
+// KOI8-R декодируется через CharsetReader XML и потоковый Reader.
+func TestReaderKOI8R(t *testing.T) {
+	raw := []byte{0xF0, 0xD2, 0xC9, 0xD7, 0xC5, 0xD4} // "Привет" в KOI8-R
+	for _, label := range []string{"koi8-r", "KOI8-R", "koi8r"} {
+		r, err := Reader(label, bytes.NewReader(raw))
+		if err != nil {
+			t.Fatalf("Reader(%q): %v", label, err)
+		}
+		if got := readAll(t, r); got != "Привет" {
+			t.Errorf("Reader(%q) = %q, ожидалось Привет", label, got)
+		}
+	}
+	src := append([]byte(`<?xml version="1.0" encoding="koi8-r"?><FictionBook><book-title>`), raw...)
+	src = append(src, []byte(`</book-title></FictionBook>`)...)
+	dec := xml.NewDecoder(DecodeReader(bytes.NewReader(src)))
+	dec.Strict = false
+	dec.CharsetReader = Reader
+	var book struct {
+		Title string `xml:"book-title"`
+	}
+	if err := dec.Decode(&book); err != nil {
+		t.Fatalf("decode koi8-r: %v", err)
+	}
+	if book.Title != "Привет" {
+		t.Errorf("title = %q, ожидалось Привет", book.Title)
+	}
+}
+
+// Длинное XML-объявление UTF-16 (больше старых 300 символов) не должно
+// оставлять encoding="utf-16" и приводить к двойному декодированию.
+func TestDecodeReaderLongUTF16Declaration(t *testing.T) {
+	decl := `<?xml version="1.0" encoding="utf-16" standalone="yes"` + strings.Repeat(" ", 1500) + `?>`
+	src := decl + `<FictionBook><book-title>Тест</book-title></FictionBook>`
+	for _, be := range []bool{false, true} {
+		for _, withBOM := range []bool{true, false} {
+			raw := encodeUTF16(src, be)
+			if !withBOM {
+				raw = raw[2:]
+			}
+			dec := xml.NewDecoder(DecodeReader(bytes.NewReader(raw)))
+			dec.Strict = false
+			dec.CharsetReader = Reader
+			var book struct {
+				Title string `xml:"book-title"`
+			}
+			if err := dec.Decode(&book); err != nil {
+				t.Fatalf("be=%v bom=%v: %v", be, withBOM, err)
+			}
+			if book.Title != "Тест" {
+				t.Errorf("be=%v bom=%v: title=%q", be, withBOM, book.Title)
+			}
+		}
+	}
+}
+
+// Длинный XML-комментарий после объявления в UTF-16 не ломает определение.
+func TestDecodeReaderLongUTF16Comment(t *testing.T) {
+	src := `<?xml version="1.0" encoding="utf-16"?><!--` +
+		strings.Repeat("комментарий ", 500) +
+		`--><FictionBook><book-title>Тест</book-title></FictionBook>`
+	for _, be := range []bool{false, true} {
+		raw := encodeUTF16(src, be)
+		dec := xml.NewDecoder(DecodeReader(bytes.NewReader(raw)))
+		dec.Strict = false
+		dec.CharsetReader = Reader
+		var book struct {
+			Title string `xml:"book-title"`
+		}
+		if err := dec.Decode(&book); err != nil {
+			t.Fatalf("be=%v: %v", be, err)
+		}
+		if book.Title != "Тест" {
+			t.Errorf("be=%v: title=%q", be, book.Title)
+		}
+	}
+}

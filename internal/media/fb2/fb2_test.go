@@ -1,6 +1,7 @@
 package fb2
 
 import (
+	"bytes"
 	"strings"
 	"testing"
 )
@@ -101,5 +102,30 @@ func TestParseWithoutTranslator(t *testing.T) {
 	}
 	if d.Translator != "" {
 		t.Errorf("Translator = %q, want пусто", d.Translator)
+	}
+}
+
+// FB2 в KOI8-R: метаданные должны декодироваться, а не падать на имени файла.
+func TestParseKOI8R(t *testing.T) {
+	var doc bytes.Buffer
+	doc.WriteString(`<?xml version="1.0" encoding="koi8-r"?><FictionBook><description><title-info>`)
+	doc.WriteString(`<author><first-name>`)
+	doc.Write([]byte{0xE9, 0xD7, 0xC1, 0xCE}) // Иван
+	doc.WriteString(`</first-name><last-name>`)
+	doc.Write([]byte{0xF0, 0xC5, 0xD4, 0xD2, 0xCF, 0xD7}) // Петров
+	doc.WriteString(`</last-name></author><book-title>`)
+	doc.Write([]byte{0xF0, 0xD2, 0xC9, 0xD7, 0xC5, 0xD4}) // Привет
+	doc.WriteString(`</book-title><lang>ru</lang></title-info></description>`)
+	doc.WriteString(`<body><section><p>Текст.</p></section></body></FictionBook>`)
+
+	bd, err := Parse(bytes.NewReader(doc.Bytes()))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if bd.Title != "Привет" {
+		t.Errorf("Title = %q, ожидалось Привет", bd.Title)
+	}
+	if len(bd.Authors) != 1 || bd.Authors[0] != "Иван Петров" {
+		t.Errorf("Authors = %v, ожидалось [Иван Петров]", bd.Authors)
 	}
 }

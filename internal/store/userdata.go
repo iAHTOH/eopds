@@ -100,6 +100,14 @@ func (u *UserData) RowCount() int {
 	return n
 }
 
+// dbQuerier — общий интерфейс *sql.DB и *sql.Tx для операций восстановления.
+type dbQuerier interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+	PrepareContext(ctx context.Context, query string) (*sql.Stmt, error)
+}
+
 // userDataTable описывает пользовательскую таблицу. bookKey — в таблице
 // есть ссылка на книгу (book_id), в копии она заменяется на book_key.
 type userDataTable struct {
@@ -209,7 +217,7 @@ func (s *DBStore) dumpTable(ctx context.Context, t userDataTable) (DataTable, ma
 	// Таблицы может не быть в этой базе: схема разных версий и установок
 	// отличается (например, branding появилась позже). Такую таблицу просто
 	// не выгружаем — восстанавливать в неё нечего.
-	if !s.tableExists(ctx, t.name) {
+	if !s.tableExists(ctx, s.db, t.name) {
 		return dt, nil, nil
 	}
 	rows, err := s.db.QueryContext(ctx, "SELECT * FROM "+t.name)
@@ -432,16 +440,30 @@ func (s *DBStore) RestoreUserData(ctx context.Context, data *UserData) error {
 		return fmt.Errorf("store: версия формата копии %d не поддерживается (нужна %d)",
 			data.FormatVersion, UserDataFormatVersion)
 	}
-	if err := s.wipeUserData(ctx); err != nil {
+
+	// Восстановление заменяет пользовательские таблицы целиком, поэтому
+	// сериализуем его с импортом/сканом и очисткой кэшей.
+	s.prefetchMu.Lock()
+	defer s.prefetchMu.Unlock()
+	s.genreMu.Lock()
+	defer s.genreMu.Unlock()
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("store: restore: begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if err := s.wipeUserData(ctx, tx); err != nil {
 		return err
 	}
-	bookIDs, err := s.resolveRestoreBooks(ctx, data.Books)
+	bookIDs, err := s.resolveRestoreBooks(ctx, tx, data.Books)
 	if err != nil {
 		return err
 	}
 	// Ручные жанры книг из копии заменяют прежний выбор целиком: сначала
 	// помечаем книги и сносим их жанры, потом вставляем жанры снимка.
-	if err := s.prepareManualGenres(ctx, data.Books, bookIDs); err != nil {
+	if err := s.prepareManualGenres(ctx, tx, data.Books, bookIDs); err != nil {
 		return err
 	}
 	for _, t := range userDataTables {
@@ -449,20 +471,25 @@ func (s *DBStore) RestoreUserData(ctx context.Context, data *UserData) error {
 		if dt == nil {
 			continue
 		}
-		if err := s.insertTable(ctx, t, dt, bookIDs); err != nil {
+		if err := s.insertTable(ctx, tx, t, dt, bookIDs); err != nil {
 			return err
 		}
 	}
-	if err := s.insertManualGenres(ctx, data.BookGenres, bookIDs); err != nil {
+	if err := s.insertManualGenres(ctx, tx, data.BookGenres, bookIDs); err != nil {
 		return err
 	}
-	if err := s.insertGenreAliases(ctx, data.GenreAliases); err != nil {
+	if err := s.insertGenreAliases(ctx, tx, data.GenreAliases); err != nil {
 		return err
 	}
-	if err := s.resetSequences(ctx); err != nil {
+	if err := s.resetSequences(ctx, tx); err != nil {
 		return err
 	}
-	// Кэши держат прежние id и прежние настройки.
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("store: restore: commit: %w", err)
+	}
+
+	// Кэши держат прежние id и прежние настройки; сбрасываем только после
+	// успешной фиксации транзакции.
 	s.ResetIngestCaches()
 	s.InvalidateLibraryCache()
 	s.branding.clear()
@@ -475,12 +502,12 @@ func (s *DBStore) RestoreUserData(ctx context.Context, data *UserData) error {
 // resolveRestoreBooks сопоставляет книги снимка с книгами библиотеки:
 // находит их по ключу содержимого или по пути и имени файла, а недостающие
 // заводит скелетами. Возвращает карту «ссылка снимка → id книги».
-func (s *DBStore) resolveRestoreBooks(ctx context.Context, books []SkeletonBook) (map[string]int64, error) {
+func (s *DBStore) resolveRestoreBooks(ctx context.Context, q dbQuerier, books []SkeletonBook) (map[string]int64, error) {
 	ids := make(map[string]int64, len(books))
 	var missing []SkeletonBook
 	for _, b := range books {
 		ref := bookRef(b.ContentKey, b.Path, b.Filename)
-		id, err := s.findBookForRestore(ctx, b)
+		id, err := s.findBookForRestore(ctx, q, b)
 		if err != nil {
 			return nil, err
 		}
@@ -493,7 +520,7 @@ func (s *DBStore) resolveRestoreBooks(ctx context.Context, books []SkeletonBook)
 	if len(missing) == 0 {
 		return ids, nil
 	}
-	created, err := s.insertSkeletons(ctx, missing)
+	created, err := s.insertSkeletons(ctx, q, missing)
 	if err != nil {
 		return nil, err
 	}
@@ -506,11 +533,11 @@ func (s *DBStore) resolveRestoreBooks(ctx context.Context, books []SkeletonBook)
 // findBookForRestore ищет книгу библиотеки, которой соответствует книга
 // снимка: сначала по ключу содержимого, затем по пути и имени файла.
 // 0 — книги нет.
-func (s *DBStore) findBookForRestore(ctx context.Context, b SkeletonBook) (int64, error) {
+func (s *DBStore) findBookForRestore(ctx context.Context, db dbQuerier, b SkeletonBook) (int64, error) {
 	var id int64
 	if b.ContentKey != "" {
 		q := s.bind("SELECT id FROM books WHERE content_key = %s", 1)
-		err := s.db.QueryRowContext(ctx, q, b.ContentKey).Scan(&id)
+		err := db.QueryRowContext(ctx, q, b.ContentKey).Scan(&id)
 		if err == nil {
 			return id, nil
 		}
@@ -520,7 +547,7 @@ func (s *DBStore) findBookForRestore(ctx context.Context, b SkeletonBook) (int64
 	}
 	if b.Filename != "" {
 		q := s.bind("SELECT id FROM books WHERE path = %s AND filename = %s", 2)
-		err := s.db.QueryRowContext(ctx, q, b.Path, b.Filename).Scan(&id)
+		err := db.QueryRowContext(ctx, q, b.Path, b.Filename).Scan(&id)
 		if err == nil {
 			return id, nil
 		}
@@ -533,7 +560,7 @@ func (s *DBStore) findBookForRestore(ctx context.Context, b SkeletonBook) (int64
 
 // prepareManualGenres помечает книги снимка с ручными жанрами и сносит их
 // прежний набор жанров: выбор из копии заменяет его целиком.
-func (s *DBStore) prepareManualGenres(ctx context.Context, books []SkeletonBook, bookIDs map[string]int64) error {
+func (s *DBStore) prepareManualGenres(ctx context.Context, q dbQuerier, books []SkeletonBook, bookIDs map[string]int64) error {
 	seen := make(map[int64]bool)
 	for _, b := range books {
 		if !b.ManualGenres {
@@ -544,10 +571,10 @@ func (s *DBStore) prepareManualGenres(ctx context.Context, books []SkeletonBook,
 			continue
 		}
 		seen[id] = true
-		if _, err := s.db.ExecContext(ctx, "UPDATE books SET genres_manual = 1 WHERE id = "+s.ph(1), id); err != nil {
+		if _, err := q.ExecContext(ctx, "UPDATE books SET genres_manual = 1 WHERE id = "+s.ph(1), id); err != nil {
 			return fmt.Errorf("store: пометка ручных жанров: %w", err)
 		}
-		if _, err := s.db.ExecContext(ctx, "DELETE FROM book_genres WHERE book_id = "+s.ph(1), id); err != nil {
+		if _, err := q.ExecContext(ctx, "DELETE FROM book_genres WHERE book_id = "+s.ph(1), id); err != nil {
 			return fmt.Errorf("store: очистка жанров книги: %w", err)
 		}
 	}
@@ -558,7 +585,7 @@ func (s *DBStore) prepareManualGenres(ctx context.Context, books []SkeletonBook,
 // схема разных установок отличается: снимок может ссылаться на таблицу,
 // которой здесь нет, и содержимое такой таблицы остаётся только в файле
 // копии.
-func (s *DBStore) tableExists(ctx context.Context, name string) bool {
+func (s *DBStore) tableExists(ctx context.Context, db dbQuerier, name string) bool {
 	var q string
 	if s.kind == config.DBPostgres {
 		q = "SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = " + s.ph(1)
@@ -566,7 +593,7 @@ func (s *DBStore) tableExists(ctx context.Context, name string) bool {
 		q = "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = " + s.ph(1)
 	}
 	var one int
-	return s.db.QueryRowContext(ctx, q, name).Scan(&one) == nil
+	return db.QueryRowContext(ctx, q, name).Scan(&one) == nil
 }
 
 // allTables — все таблицы схемы eopds. Нужен только для тестов: снести
@@ -587,20 +614,30 @@ var allTables = []string{
 // wipeAll сносит все таблицы схемы eopds (сама схема пересоздаётся
 // миграциями). Используется тестами для чистой базы.
 func (s *DBStore) wipeAll(ctx context.Context) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("store: wipe all: begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
 	if s.kind == config.DBSQLite {
-		if _, err := s.db.ExecContext(ctx, "PRAGMA foreign_keys = OFF"); err != nil {
-			return fmt.Errorf("store: disable foreign keys: %w", err)
+		// Не отключаем foreign_keys (это состояние соединения из пула):
+		// внутри общей транзакции откладываем проверку до коммита, когда
+		// все зависимые таблицы уже удалены.
+		if _, err := tx.ExecContext(ctx, "PRAGMA defer_foreign_keys = ON"); err != nil {
+			return fmt.Errorf("store: defer foreign keys: %w", err)
 		}
-		defer func() { _, _ = s.db.ExecContext(ctx, "PRAGMA foreign_keys = ON") }()
 	}
 	for _, t := range allTables {
 		q := "DROP TABLE IF EXISTS " + t
 		if s.kind == config.DBPostgres {
 			q += " CASCADE"
 		}
-		if _, err := s.db.ExecContext(ctx, q); err != nil {
+		if _, err := tx.ExecContext(ctx, q); err != nil {
 			return fmt.Errorf("store: drop %s: %w", t, err)
 		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("store: wipe all: commit: %w", err)
 	}
 	return nil
 }
@@ -608,25 +645,18 @@ func (s *DBStore) wipeAll(ctx context.Context) error {
 // wipeUserData сносит пользовательские данные перед заливкой снимка:
 // содержимое таблиц копии, а также сессии и почтовые токены, которые на
 // пользователей ссылаются. Библиотека не трогается.
-func (s *DBStore) wipeUserData(ctx context.Context) error {
-	if s.kind == config.DBSQLite {
-		// Внешние ключи в SQLite включены в DSN: снимаем на время сноса,
-		// чтобы порядок удаления таблиц не имел значения.
-		if _, err := s.db.ExecContext(ctx, "PRAGMA foreign_keys = OFF"); err != nil {
-			return fmt.Errorf("store: disable foreign keys: %w", err)
-		}
-		defer func() { _, _ = s.db.ExecContext(ctx, "PRAGMA foreign_keys = ON") }()
-	}
-	// Порядок обратный порядку вставки: сначала зависимые таблицы.
+func (s *DBStore) wipeUserData(ctx context.Context, q dbQuerier) error {
+	// Внешние ключи остаются включёнными: порядок обратный порядку вставки,
+	// поэтому зависимые таблицы удаляются раньше родительских.
 	names := []string{"sessions", "email_tokens"}
 	for i := len(userDataTables) - 1; i >= 0; i-- {
 		names = append(names, userDataTables[i].name)
 	}
 	for _, t := range names {
-		if !s.tableExists(ctx, t) {
+		if !s.tableExists(ctx, q, t) {
 			continue
 		}
-		if _, err := s.db.ExecContext(ctx, "DELETE FROM "+t); err != nil {
+		if _, err := q.ExecContext(ctx, "DELETE FROM "+t); err != nil {
 			return fmt.Errorf("store: очистка %s: %w", t, err)
 		}
 	}
@@ -634,7 +664,7 @@ func (s *DBStore) wipeUserData(ctx context.Context) error {
 }
 
 // insertSkeletons создаёт книги-скелеты и возвращает карту «ссылка → id».
-func (s *DBStore) insertSkeletons(ctx context.Context, books []SkeletonBook) (map[string]int64, error) {
+func (s *DBStore) insertSkeletons(ctx context.Context, db dbQuerier, books []SkeletonBook) (map[string]int64, error) {
 	ids := make(map[string]int64, len(books))
 	if len(books) == 0 {
 		return ids, nil
@@ -642,13 +672,13 @@ func (s *DBStore) insertSkeletons(ctx context.Context, books []SkeletonBook) (ma
 	// Книги ссылаются на каталог: заводим один общий, содержимое каталогов
 	// восстановится сканированием.
 	q := s.bind("INSERT INTO catalogs (name, path, kind) VALUES (%s, %s, %s)", 3)
-	res, err := s.db.ExecContext(ctx, q, "восстановлено", "/", 0)
+	res, err := db.ExecContext(ctx, q, "восстановлено", "/", 0)
 	if err != nil {
 		return nil, fmt.Errorf("store: restore catalog: %w", err)
 	}
 	catalogID, err := res.LastInsertId()
 	if err != nil || catalogID == 0 {
-		if err := s.db.QueryRowContext(ctx, "SELECT MAX(id) FROM catalogs").Scan(&catalogID); err != nil {
+		if err := db.QueryRowContext(ctx, "SELECT MAX(id) FROM catalogs").Scan(&catalogID); err != nil {
 			return nil, fmt.Errorf("store: restore catalog id: %w", err)
 		}
 	}
@@ -666,7 +696,7 @@ func (s *DBStore) insertSkeletons(ctx context.Context, books []SkeletonBook) (ma
 		if b.ContentKey != "" {
 			var owner int64
 			q := s.bind("SELECT id FROM books WHERE content_key = %s", 1)
-			if err := s.db.QueryRowContext(ctx, q, b.ContentKey).Scan(&owner); err == nil {
+			if err := db.QueryRowContext(ctx, q, b.ContentKey).Scan(&owner); err == nil {
 				ids[ref] = owner
 				continue
 			} else if !errors.Is(err, sql.ErrNoRows) {
@@ -681,13 +711,13 @@ func (s *DBStore) insertSkeletons(ctx context.Context, books []SkeletonBook) (ma
 		if s.kind == config.DBPostgres {
 			q := s.bind(`INSERT INTO books (catalog_id, filename, path, format, size_bytes, content_key, genres_manual, restricted, added_at)
 				VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id`, 9)
-			if err := s.db.QueryRowContext(ctx, q, catalogID, b.Filename, b.Path, b.Format, b.SizeBytes, b.ContentKey, manual, restricted, addedAt).Scan(&id); err != nil {
+			if err := db.QueryRowContext(ctx, q, catalogID, b.Filename, b.Path, b.Format, b.SizeBytes, b.ContentKey, manual, restricted, addedAt).Scan(&id); err != nil {
 				return nil, fmt.Errorf("store: restore book %q: %w", b.Filename, err)
 			}
 		} else {
 			q := s.bind(`INSERT INTO books (catalog_id, filename, path, format, size_bytes, content_key, genres_manual, restricted, added_at)
 				VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)`, 9)
-			res, err := s.db.ExecContext(ctx, q, catalogID, b.Filename, b.Path, b.Format, b.SizeBytes, b.ContentKey, manual, restricted, addedAt.Format("2006-01-02 15:04:05"))
+			res, err := db.ExecContext(ctx, q, catalogID, b.Filename, b.Path, b.Format, b.SizeBytes, b.ContentKey, manual, restricted, addedAt.Format("2006-01-02 15:04:05"))
 			if err != nil {
 				return nil, fmt.Errorf("store: restore book %q: %w", b.Filename, err)
 			}
@@ -701,13 +731,13 @@ func (s *DBStore) insertSkeletons(ctx context.Context, books []SkeletonBook) (ma
 }
 
 // insertTable вставляет таблицу копии, подставляя book_id по ссылке.
-func (s *DBStore) insertTable(ctx context.Context, t userDataTable, dt *DataTable, bookIDs map[string]int64) error {
+func (s *DBStore) insertTable(ctx context.Context, db dbQuerier, t userDataTable, dt *DataTable, bookIDs map[string]int64) error {
 	if len(dt.Rows) == 0 || len(dt.Columns) == 0 {
 		return nil
 	}
 	// Таблицы нет в этой базе (снимок со старой или новой схемы) — писать
 	// некуда, данные такой таблицы остаются только в файле копии.
-	if !s.tableExists(ctx, t.name) {
+	if !s.tableExists(ctx, db, t.name) {
 		return nil
 	}
 	marks := make([]string, len(dt.Columns))
@@ -721,7 +751,7 @@ func (s *DBStore) insertTable(ctx context.Context, t userDataTable, dt *DataTabl
 		}
 	}
 	q := fmt.Sprintf("INSERT INTO %s (%s) VALUES (%s)", t.name, strings.Join(cols, ", "), strings.Join(marks, ", "))
-	stmt, err := s.db.PrepareContext(ctx, q)
+	stmt, err := db.PrepareContext(ctx, q)
 	if err != nil {
 		return fmt.Errorf("store: prepare %s: %w", t.name, err)
 	}
@@ -757,18 +787,18 @@ func (s *DBStore) insertTable(ctx context.Context, t userDataTable, dt *DataTabl
 }
 
 // insertManualGenres восстанавливает ручные жанры книг.
-func (s *DBStore) insertManualGenres(ctx context.Context, refs []BookGenreRef, bookIDs map[string]int64) error {
+func (s *DBStore) insertManualGenres(ctx context.Context, db dbQuerier, refs []BookGenreRef, bookIDs map[string]int64) error {
 	for _, r := range refs {
 		bookID, ok := bookIDs[r.BookKey]
 		if !ok || r.Genre == "" {
 			continue
 		}
-		genreID, err := s.ensureGenre(ctx, r.Genre)
+		genreID, err := s.ensureGenre(ctx, db, r.Genre)
 		if err != nil {
 			return err
 		}
 		q := s.bind("INSERT INTO book_genres (book_id, genre_id) VALUES (%s, %s) ON CONFLICT DO NOTHING", 2)
-		if _, err := s.db.ExecContext(ctx, q, bookID, genreID); err != nil {
+		if _, err := db.ExecContext(ctx, q, bookID, genreID); err != nil {
 			return fmt.Errorf("store: restore book genre: %w", err)
 		}
 	}
@@ -777,10 +807,10 @@ func (s *DBStore) insertManualGenres(ctx context.Context, refs []BookGenreRef, b
 
 // ensureGenre возвращает id жанра по коду, создавая его при отсутствии:
 // сканирование подхватит жанр по коду и обновит его разделы.
-func (s *DBStore) ensureGenre(ctx context.Context, code string) (int64, error) {
+func (s *DBStore) ensureGenre(ctx context.Context, db dbQuerier, code string) (int64, error) {
 	q := s.bind("SELECT id FROM genres WHERE code = %s", 1)
 	var id int64
-	err := s.db.QueryRowContext(ctx, q, code).Scan(&id)
+	err := db.QueryRowContext(ctx, q, code).Scan(&id)
 	if err == nil {
 		return id, nil
 	}
@@ -789,13 +819,13 @@ func (s *DBStore) ensureGenre(ctx context.Context, code string) (int64, error) {
 	}
 	if s.kind == config.DBPostgres {
 		q := s.bind("INSERT INTO genres (code, section, subsection) VALUES (%s, '', '') RETURNING id", 1)
-		if err := s.db.QueryRowContext(ctx, q, code).Scan(&id); err != nil {
+		if err := db.QueryRowContext(ctx, q, code).Scan(&id); err != nil {
 			return 0, fmt.Errorf("store: create genre %q: %w", code, err)
 		}
 		return id, nil
 	}
 	q = s.bind("INSERT INTO genres (code, section, subsection) VALUES (%s, '', '')", 1)
-	res, err := s.db.ExecContext(ctx, q, code)
+	res, err := db.ExecContext(ctx, q, code)
 	if err != nil {
 		return 0, fmt.Errorf("store: create genre %q: %w", code, err)
 	}
@@ -803,17 +833,17 @@ func (s *DBStore) ensureGenre(ctx context.Context, code string) (int64, error) {
 }
 
 // insertGenreAliases восстанавливает привязки групп жанров.
-func (s *DBStore) insertGenreAliases(ctx context.Context, refs []GenreAliasRef) error {
+func (s *DBStore) insertGenreAliases(ctx context.Context, db dbQuerier, refs []GenreAliasRef) error {
 	for _, r := range refs {
 		if r.Alias == "" || r.Genre == "" {
 			continue
 		}
-		id, err := s.ensureGenre(ctx, r.Genre)
+		id, err := s.ensureGenre(ctx, db, r.Genre)
 		if err != nil {
 			return err
 		}
 		q := s.bind("INSERT INTO genre_aliases (code, genre_id) VALUES (%s, %s) ON CONFLICT DO NOTHING", 2)
-		if _, err := s.db.ExecContext(ctx, q, r.Alias, id); err != nil {
+		if _, err := db.ExecContext(ctx, q, r.Alias, id); err != nil {
 			return fmt.Errorf("store: restore genre alias: %w", err)
 		}
 	}
@@ -822,7 +852,7 @@ func (s *DBStore) insertGenreAliases(ctx context.Context, refs []GenreAliasRef) 
 
 // resetSequences сдвигает счётчики identity/serial за вставленные id:
 // иначе первый же INSERT после восстановления упрётся в дубликат ключа.
-func (s *DBStore) resetSequences(ctx context.Context) error {
+func (s *DBStore) resetSequences(ctx context.Context, db dbQuerier) error {
 	if s.kind != config.DBPostgres {
 		return nil // SQLite сам поднимает AUTOINCREMENT до максимума
 	}
@@ -830,21 +860,21 @@ func (s *DBStore) resetSequences(ctx context.Context) error {
 	for _, t := range tables {
 		var hasID int
 		q := "SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = $1 AND column_name = 'id'"
-		if err := s.db.QueryRowContext(ctx, q, t).Scan(&hasID); err != nil {
+		if err := db.QueryRowContext(ctx, q, t).Scan(&hasID); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				continue // у таблицы нет столбца id
 			}
 			return fmt.Errorf("store: columns of %s: %w", t, err)
 		}
 		var seq sql.NullString
-		if err := s.db.QueryRowContext(ctx, "SELECT pg_get_serial_sequence('public.'||$1, 'id')", t).Scan(&seq); err != nil {
+		if err := db.QueryRowContext(ctx, "SELECT pg_get_serial_sequence('public.'||$1, 'id')", t).Scan(&seq); err != nil {
 			return fmt.Errorf("store: sequence of %s: %w", t, err)
 		}
 		if !seq.Valid || seq.String == "" {
 			continue // у таблицы нет identity/serial столбца id
 		}
 		resetQ := fmt.Sprintf("SELECT setval($1, COALESCE((SELECT MAX(id) FROM public.%s), 0) + 1, false)", t)
-		if _, err := s.db.ExecContext(ctx, resetQ, seq.String); err != nil {
+		if _, err := db.ExecContext(ctx, resetQ, seq.String); err != nil {
 			return fmt.Errorf("store: reset sequence %s: %w", t, err)
 		}
 	}

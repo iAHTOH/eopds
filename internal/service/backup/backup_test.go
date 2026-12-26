@@ -328,3 +328,113 @@ func TestIsCopyName(t *testing.T) {
 		t.Errorf("DisplayName: %q", got)
 	}
 }
+
+// Файлы из копии пишутся только в разрешённые каталоги avatars/ и branding/;
+// выход из configDir, обратные слэши и симлинки отклоняются.
+func TestWriteFilesAllowlistAndSymlinks(t *testing.T) {
+	badPaths := []string{
+		"../escape.txt",
+		"covers/evil.txt",
+		"avatars/../escape.txt",
+		"branding/../../escape.txt",
+		"/tmp/escape.txt",
+		`avatars\\evil.txt`,
+		"avatars",
+		"avatars/",
+	}
+	for _, path := range badPaths {
+		dir := t.TempDir()
+		if n, err := writeFiles(dir, []store.SnapshotFile{{Path: path, Data: []byte("x")}}); err == nil {
+			t.Errorf("путь %q принят (записано %d файлов)", path, n)
+		}
+		if _, ok := snapshotFilePath(path); ok {
+			t.Errorf("snapshotFilePath принял опасный путь %q", path)
+		}
+	}
+
+	// Обычные файлы в разрешённых каталогах записываются.
+	good := t.TempDir()
+	files := []store.SnapshotFile{
+		{Path: "avatars/7.png", Data: []byte("PNG")},
+		{Path: "branding/hero.jpg", Data: []byte("JPG")},
+	}
+	if n, err := writeFiles(good, files); err != nil || n != 2 {
+		t.Fatalf("writeFiles хороших файлов: n=%d err=%v", n, err)
+	}
+
+	// Симлинк-каталог avatars/ не позволяет писать наружу.
+	outside := t.TempDir()
+	linkDir := t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(linkDir, "avatars")); err != nil {
+		t.Skipf("symlink недоступен: %v", err)
+	}
+	if _, err := writeFiles(linkDir, []store.SnapshotFile{{Path: "avatars/7.png", Data: []byte("PNG")}}); err == nil {
+		t.Fatal("запись через симлинк-каталог не отклонена")
+	}
+	if _, err := os.Stat(filepath.Join(outside, "7.png")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("файл записан наружу через симлинк-каталог: %v", err)
+	}
+
+	// Симлинк на месте целевого файла не перезаписывает его цель.
+	target := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(target, "avatars"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	outsideFile := filepath.Join(outside, "secret.txt")
+	if err := os.WriteFile(outsideFile, []byte("СЕКРЕТ"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fileLink := filepath.Join(target, "avatars", "7.png")
+	if err := os.Symlink(outsideFile, fileLink); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writeFiles(target, []store.SnapshotFile{{Path: "avatars/7.png", Data: []byte("Новое")}}); err == nil {
+		t.Fatal("запись поверх симлинка не отклонена")
+	}
+	got, err := os.ReadFile(outsideFile)
+	if err != nil || string(got) != "СЕКРЕТ" {
+		t.Fatalf("цель симлинка изменена: %q (%v)", got, err)
+	}
+}
+
+// Недопустимый путь в копии отклоняется до изменения БД.
+func TestRestoreRejectsUnsafeFileBeforeDBA(t *testing.T) {
+	st := openTestStore(t)
+	ctx := context.Background()
+	if _, err := st.CreateRootAdmin(ctx, "root", "hash", "root@example.com"); err != nil {
+		t.Fatalf("create root: %v", err)
+	}
+	data, err := st.UserDataDump(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data.Files = []store.SnapshotFile{{Path: "covers/evil.txt", Data: []byte("x")}}
+	raw, meta, err := encode(data, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	arch, err := packEnvelope(raw, meta.CreatedAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "20270101-000000.eopds")
+	if err := os.WriteFile(path, arch, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err = Restore(ctx, st, RestoreOptions{
+		Path:     path,
+		Dir:      dir,
+		FilesDir: t.TempDir(),
+	}, nil)
+	if err == nil {
+		t.Fatal("Restore принял копию с файлом вне allowlist")
+	}
+	users, err := st.ListUsers(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(users) != 1 || users[0].Username != "root" {
+		t.Fatalf("пользователи изменились до отказа restore: %+v", users)
+	}
+}

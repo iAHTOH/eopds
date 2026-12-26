@@ -55,6 +55,9 @@ func Restore(ctx context.Context, st store.Store, opts RestoreOptions, onStage f
 	if !hasUsers(data) {
 		return res, errors.New("backup: в копии нет пользователей: восстанавливать нечего")
 	}
+	if err := validateFiles(opts.FilesDir, data.Files); err != nil {
+		return res, fmt.Errorf("backup: файлы пользователей: %w", err)
+	}
 
 	if opts.SafetyCopy && opts.Dir != "" {
 		if onStage != nil {

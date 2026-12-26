@@ -511,11 +511,11 @@ func collectFiles(configDir string) ([]store.SnapshotFile, error) {
 			continue // каталога нет — так и должно быть на чистой установке
 		}
 		for _, e := range entries {
-			if e.IsDir() || strings.HasPrefix(e.Name(), ".") {
+			if e.IsDir() || e.Type()&os.ModeSymlink != 0 || strings.HasPrefix(e.Name(), ".") {
 				continue
 			}
 			info, err := e.Info()
-			if err != nil {
+			if err != nil || !info.Mode().IsRegular() {
 				continue
 			}
 			if info.Size() > maxFileBytes {
@@ -536,21 +536,126 @@ func collectFiles(configDir string) ([]store.SnapshotFile, error) {
 	return out, nil
 }
 
+// snapshotFilePath проверяет путь файла из копии: разрешены только
+// относительные пути внутри каталогов avatars/ и branding/ без перехода
+// через .. и без обратных слэшей/нулевых байтов.
+func snapshotFilePath(p string) (string, bool) {
+	if p == "" || strings.ContainsAny(p, "\\\x00") || strings.HasPrefix(p, "/") {
+		return "", false
+	}
+	parts := strings.Split(p, "/")
+	if len(parts) < 2 || (parts[0] != "avatars" && parts[0] != "branding") {
+		return "", false
+	}
+	for _, part := range parts {
+		if part == "" || part == "." || part == ".." {
+			return "", false
+		}
+	}
+	rel := filepath.FromSlash(p)
+	if !filepath.IsLocal(rel) {
+		return "", false
+	}
+	return rel, true
+}
+
+// checkSnapshotTarget проверяет, что ни один существующий компонент пути
+// внутри configDir не является симлинком. При create=true недостающие
+// каталоги создаются по одному с проверкой Lstat.
+func checkSnapshotTarget(configDir, rel string, create bool) (string, error) {
+	if configDir == "" {
+		return "", errors.New("backup: не задан каталог конфигурации")
+	}
+	root, err := filepath.EvalSymlinks(configDir)
+	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			return "", err
+		}
+		if !create {
+			root = filepath.Clean(configDir)
+		} else {
+			if err := os.MkdirAll(configDir, 0o755); err != nil {
+				return "", err
+			}
+			root, err = filepath.EvalSymlinks(configDir)
+			if err != nil {
+				return "", err
+			}
+		}
+	}
+	parts := strings.Split(filepath.ToSlash(rel), "/")
+	cur := root
+	for i, part := range parts {
+		next := filepath.Join(cur, part)
+		last := i == len(parts)-1
+		fi, err := os.Lstat(next)
+		if errors.Is(err, os.ErrNotExist) {
+			if last || !create {
+				cur = next
+				continue
+			}
+			if err := os.Mkdir(next, 0o755); err != nil && !errors.Is(err, os.ErrExist) {
+				return "", err
+			}
+			fi, err = os.Lstat(next)
+			if err != nil {
+				return "", err
+			}
+		} else if err != nil {
+			return "", err
+		}
+		if fi.Mode()&os.ModeSymlink != 0 {
+			return "", fmt.Errorf("backup: путь содержит симлинк: %s", next)
+		}
+		if last {
+			if !fi.Mode().IsRegular() {
+				return "", fmt.Errorf("backup: цель не обычный файл: %s", next)
+			}
+		} else if !fi.IsDir() {
+			return "", fmt.Errorf("backup: компонент пути не каталог: %s", next)
+		}
+		cur = next
+	}
+	return filepath.Join(root, rel), nil
+}
+
+// validateFiles заранее проверяет все пути файлов копии и симлинки в
+// целевом каталоге, чтобы не начать восстановление с заведомо плохим файлом.
+func validateFiles(configDir string, files []store.SnapshotFile) error {
+	if configDir == "" || len(files) == 0 {
+		return nil
+	}
+	for _, f := range files {
+		rel, ok := snapshotFilePath(f.Path)
+		if !ok {
+			return fmt.Errorf("backup: недопустимый путь файла %q", f.Path)
+		}
+		if _, err := checkSnapshotTarget(configDir, rel, false); err != nil {
+			return fmt.Errorf("backup: файл %q: %w", f.Path, err)
+		}
+	}
+	return nil
+}
+
 // writeFiles возвращает пользовательские файлы из копии в каталог
-// конфигурации (одноимённые файлы перезаписываются).
+// конфигурации (одноимённые файлы перезаписываются). Разрешены только
+// каталоги avatars/ и branding/, симлинки в пути запрещены.
 func writeFiles(configDir string, files []store.SnapshotFile) (int, error) {
 	if configDir == "" || len(files) == 0 {
 		return 0, nil
 	}
+	if err := validateFiles(configDir, files); err != nil {
+		return 0, err
+	}
 	written := 0
 	for _, f := range files {
-		rel := filepath.Clean(f.Path)
-		if rel == "." || strings.HasPrefix(rel, "..") || filepath.IsAbs(rel) {
-			continue // подозрительный путь: пишем только внутрь каталога
+		rel, ok := snapshotFilePath(f.Path)
+		if !ok {
+			return written, fmt.Errorf("backup: недопустимый путь файла %q", f.Path)
 		}
-		full := filepath.Join(configDir, rel)
-		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
-			return written, err
+		full, err := checkSnapshotTarget(configDir, rel, true)
+		if err != nil {
+			return written, fmt.Errorf("backup: файл %q: %w", f.Path, err)
 		}
 		if err := writeFileAtomic(full, f.Data); err != nil {
 			return written, err
@@ -561,26 +666,35 @@ func writeFiles(configDir string, files []store.SnapshotFile) (int, error) {
 }
 
 // writeFileAtomic пишет файл через временный: недописанный файл не должен
-// выглядеть как готовая копия.
+// выглядеть как готовая копия. Временный файл создаётся эксклюзивно
+// (O_EXCL) в целевом каталоге и заменяет цель атомарным rename, поэтому
+// существующий симлинк не становится целью записи.
 func writeFileAtomic(path string, data []byte) error {
-	tmp := path + ".tmp"
-	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
+	dir := filepath.Dir(path)
+	f, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-*")
 	if err != nil {
 		return fmt.Errorf("backup: запись копии: %w", err)
 	}
-	if _, err := f.Write(data); err != nil {
+	tmp := f.Name()
+	cleanup := func() {
 		_ = f.Close()
 		_ = os.Remove(tmp)
+	}
+	if err := f.Chmod(0o644); err != nil {
+		cleanup()
+		return fmt.Errorf("backup: права временного файла: %w", err)
+	}
+	if _, err := f.Write(data); err != nil {
+		cleanup()
 		return fmt.Errorf("backup: запись копии: %w", err)
 	}
 	if err := f.Sync(); err != nil {
-		_ = f.Close()
-		_ = os.Remove(tmp)
-		return err
+		cleanup()
+		return fmt.Errorf("backup: запись копии: %w", err)
 	}
 	if err := f.Close(); err != nil {
 		_ = os.Remove(tmp)
-		return err
+		return fmt.Errorf("backup: запись копии: %w", err)
 	}
 	if err := os.Rename(tmp, path); err != nil {
 		_ = os.Remove(tmp)
