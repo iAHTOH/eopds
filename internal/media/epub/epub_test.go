@@ -140,3 +140,54 @@ func TestSanitizeName(t *testing.T) {
 		t.Errorf("sanitizeName = %q", got)
 	}
 }
+
+// Недоверенный MediaType из FB2 не должен ломать OPF и внедрять XML;
+// допускаются только MIME-типы изображений из белого списка.
+func TestOPFMediaTypeWhitelistAndEscaping(t *testing.T) {
+	b := sampleBook()
+	b.Images = []Image{
+		{ID: "bad", MediaType: `image/jpeg" onload="evil`, Data: []byte{0xff, 0xd8, 0xff, 0xd9}},
+		{ID: "html", MediaType: "text/html", Data: []byte("x")},
+		{ID: "params", MediaType: "IMAGE/PNG; charset=binary", Data: []byte("x")},
+		{ID: "quote", MediaType: `image/png" /><item id="evil" href="x" media-type="text/html`, Data: []byte("x")},
+	}
+	data, err := Build(b, Options{})
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	zr := openZip(t, data)
+	opf, _ := readFile(t, zr, "OEBPS/content.opf")
+	if strings.Contains(opf, "onload") || strings.Contains(opf, `id="evil"`) || strings.Contains(opf, "text/html") {
+		t.Fatalf("в OPF просочился недоверенный MIME/разметка:\n%s", opf)
+	}
+	dec := xml.NewDecoder(strings.NewReader(opf))
+	var mediaTypes []string
+	for {
+		tok, err := dec.Token()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatalf("content.opf невалиден: %v\n%s", err, opf)
+		}
+		if se, ok := tok.(xml.StartElement); ok && se.Name.Local == "item" {
+			for _, a := range se.Attr {
+				if a.Name.Local == "media-type" {
+					mediaTypes = append(mediaTypes, a.Value)
+				}
+			}
+		}
+	}
+	seenPNG := false
+	for _, mt := range mediaTypes {
+		if !allowedImageMediaTypes[mt] && !strings.HasPrefix(mt, "application/") && !strings.HasPrefix(mt, "text/css") {
+			t.Fatalf("недопустимый media-type в OPF: %q", mt)
+		}
+		if mt == "image/png" {
+			seenPNG = true
+		}
+	}
+	if !seenPNG {
+		t.Fatalf("image/png; charset=binary должен нормализоваться в image/png: %v", mediaTypes)
+	}
+}

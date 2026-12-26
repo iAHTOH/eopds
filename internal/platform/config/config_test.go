@@ -1,6 +1,8 @@
 package config
 
 import (
+	"net/url"
+	"strings"
 	"testing"
 	"time"
 )
@@ -102,4 +104,74 @@ func TestApplyUpdateEnv(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestPostgresDSNEscapingAndSSLMode(t *testing.T) {
+	cfg := Config{
+		DBHost: "db.example.com", DBPort: 5432, DBName: "my db",
+		DBUser: "u@ser:1", DBPassword: "p@ss:w/ord?p#a%s s",
+	}
+	raw := cfg.PostgresDSN()
+	u, err := url.Parse(raw)
+	if err != nil {
+		t.Fatalf("DSN не разбирается как URL: %v (%s)", err, raw)
+	}
+	if u.Scheme != "postgres" {
+		t.Fatalf("scheme = %q", u.Scheme)
+	}
+	if got := u.User.Username(); got != cfg.DBUser {
+		t.Fatalf("username = %q, want %q", got, cfg.DBUser)
+	}
+	if got, _ := u.User.Password(); got != cfg.DBPassword {
+		t.Fatalf("password = %q, want %q", got, cfg.DBPassword)
+	}
+	if got := strings.TrimPrefix(u.Path, "/"); got != cfg.DBName {
+		t.Fatalf("db name = %q, want %q", got, cfg.DBName)
+	}
+	q := u.Query()
+	if got := q.Get("sslmode"); got != "require" {
+		t.Fatalf("sslmode для удалённого хоста по умолчанию = %q, want require", got)
+	}
+	if q.Get("default_query_exec_mode") != "exec" || q.Get("statement_cache_capacity") != "512" {
+		t.Fatalf("потеряны параметры pgx: %v", q)
+	}
+	if strings.Contains(raw, "?sslmode=disable") || strings.Count(raw, "?") != 1 {
+		t.Fatalf("неожиданный DSN: %s", raw)
+	}
+
+	cfg.DBSSLMode = "verify-full"
+	if got := urlQuery(t, cfg.PostgresDSN(), "sslmode"); got != "verify-full" {
+		t.Fatalf("явный sslmode = %q, want verify-full", got)
+	}
+	cfg.DBSSLMode = ""
+	for _, host := range []string{"localhost", "127.0.0.1", "::1", "/var/run/postgresql"} {
+		cfg.DBHost = host
+		if got := urlQuery(t, cfg.PostgresDSN(), "sslmode"); got != "disable" {
+			t.Fatalf("sslmode для %q = %q, want disable", host, got)
+		}
+	}
+	cfg.DBHost = "db.example.com"
+	cfg.DBSSLMode = "bogus"
+	if got := urlQuery(t, cfg.PostgresDSN(), "sslmode"); got != "require" {
+		t.Fatalf("некорректный sslmode должен откатываться к require, получено %q", got)
+	}
+}
+
+func TestPostgresSSLModeFromEnv(t *testing.T) {
+	t.Setenv("EOPDS_DB_TYPE", "postgres")
+	t.Setenv("EOPDS_DB_SSLMODE", "verify-ca")
+	cfg := Default()
+	cfg.applyEnv()
+	if cfg.DBSSLMode != "verify-ca" {
+		t.Fatalf("DBSSLMode = %q, want verify-ca", cfg.DBSSLMode)
+	}
+}
+
+func urlQuery(t *testing.T, raw, key string) string {
+	t.Helper()
+	u, err := url.Parse(raw)
+	if err != nil {
+		t.Fatalf("parse %q: %v", raw, err)
+	}
+	return u.Query().Get(key)
 }

@@ -220,11 +220,7 @@ func (s *Server) handleLoginSubmit(w http.ResponseWriter, r *http.Request) {
 	if demo := r.PostFormValue("demo_login"); s.cfg.DemoMode && demoAccount(demo) {
 		username, password = demo, demo
 	}
-	next := r.PostFormValue("next")
-	// Разрешаем только локальные пути ("/" и не "//host" — защита от open redirect).
-	if next == "" || next[0] != '/' || strings.HasPrefix(next, "//") {
-		next = "/"
-	}
+	next := safeNextPath(r.PostFormValue("next"))
 
 	st := s.getStore()
 	if st == nil {
@@ -264,6 +260,42 @@ func (s *Server) handleLoginSubmit(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, next, http.StatusSeeOther)
 }
 
+// safeNextPath возвращает безопасный локальный путь для редиректа после
+// входа. Отклоняет внешние URL, protocol-relative (//host), обратные слэши
+// (браузеры трактуют /\host как //host) и управляющие символы.
+func safeNextPath(next string) string {
+	if next == "" {
+		return "/"
+	}
+	if strings.ContainsAny(next, "\\\r\n\x00") {
+		return "/"
+	}
+	if next[0] != '/' || strings.HasPrefix(next, "//") {
+		return "/"
+	}
+	for _, r := range next {
+		if r < 0x20 || r == 0x7f {
+			return "/"
+		}
+	}
+	u, err := url.Parse(next)
+	if err != nil || u.Scheme != "" || u.Host != "" || u.User != nil {
+		return "/"
+	}
+	// После percent-декодирования путь не должен превращаться в //host,
+	// содержать обратный слэш или управляющие символы.
+	if !strings.HasPrefix(u.Path, "/") || strings.HasPrefix(u.Path, "//") ||
+		strings.ContainsAny(u.Path, "\\\r\n\x00") {
+		return "/"
+	}
+	for _, r := range u.Path {
+		if r < 0x20 || r == 0x7f {
+			return "/"
+		}
+	}
+	return next
+}
+
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	if u := currentUser(r); u != nil {
 		s.logEvent(r.Context(), store.EventInfo, "auth.logout", nil)
@@ -282,7 +314,11 @@ func (s *Server) renderLogin(w http.ResponseWriter, r *http.Request, errMsg, use
 	data["Title"] = "login"
 	data["Error"] = errMsg
 	data["Username"] = username
-	data["Next"] = r.URL.Query().Get("next")
+	if next := r.URL.Query().Get("next"); next != "" {
+		data["Next"] = safeNextPath(next)
+	} else {
+		data["Next"] = ""
+	}
 	// Ссылка «Забыли пароль?» — только когда почта настроена и включена.
 	data["MailReady"] = s.mailReady(r.Context())
 	// Сообщение после успешного сброса пароля по ссылке из письма.

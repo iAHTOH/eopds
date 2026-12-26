@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -41,6 +42,7 @@ type Config struct {
 	DBUser     string
 	DBPassword string
 	DBPath     string // для SQLite
+	DBSSLMode  string // sslmode для PostgreSQL: disable/require/verify-full/...
 
 	// Сервер.
 	Addr string // например ":8080"
@@ -113,6 +115,7 @@ type dbFile struct {
 	User     string `json:"user,omitempty"`
 	Password string `json:"password,omitempty"`
 	Path     string `json:"path,omitempty"`
+	SSLMode  string `json:"sslmode,omitempty"`
 }
 
 // Default — значения по умолчанию (соответствуют контракту развёртывания).
@@ -329,6 +332,9 @@ func (c *Config) applyDB(f dbFile) {
 	}
 	c.DBPassword = f.Password
 	c.DBPath = f.Path
+	if f.SSLMode != "" {
+		c.DBSSLMode = f.SSLMode
+	}
 }
 
 // applyEnv заполняет поля БД из ENV (приоритетнее файла).
@@ -353,6 +359,9 @@ func (c *Config) applyEnv() {
 	}
 	if v := os.Getenv("EOPDS_DB_PATH"); v != "" {
 		c.DBPath = v
+	}
+	if v := strings.TrimSpace(os.Getenv("EOPDS_DB_SSLMODE")); v != "" {
+		c.DBSSLMode = v
 	}
 }
 
@@ -433,6 +442,7 @@ func SaveConfigFile(configDir string, cfg Config) error {
 			User:     cfg.DBUser,
 			Password: cfg.DBPassword,
 			Path:     cfg.DBPath,
+			SSLMode:  cfg.DBSSLMode,
 		},
 	}
 	if cfg.Admin.Username != "" {
@@ -485,15 +495,56 @@ func (c Config) validate() error {
 	return nil
 }
 
+// PostgresSSLMode возвращает допустимый sslmode для PostgreSQL. Если
+// настройка не задана (или некорректна), для локальной БД выбирается
+// disable, а для удалённой — require (TLS без проверки сертификата).
+func (c Config) PostgresSSLMode() string {
+	mode := strings.ToLower(strings.TrimSpace(c.DBSSLMode))
+	switch mode {
+	case "disable", "allow", "prefer", "require", "verify-ca", "verify-full":
+		return mode
+	}
+	host := strings.TrimSpace(c.DBHost)
+	if host == "" || strings.EqualFold(host, "localhost") {
+		return "disable"
+	}
+	if strings.HasPrefix(host, "/") {
+		return "disable" // unix-сокет
+	}
+	if h := strings.Trim(host, "[]"); h != "" {
+		if ip := net.ParseIP(h); ip != nil && ip.IsLoopback() {
+			return "disable"
+		}
+	}
+	return "require"
+}
+
 // PostgresDSN строит DSN для jackc/pgx (URL-формат).
+// Логин, пароль и имя БД экранируются через url.URL/url.UserPassword, чтобы
+// спецсимволы (@ : / ? # %) не ломали разбор DSN и не подменяли параметры.
 func (c Config) PostgresDSN() string {
-	hostPort := net.JoinHostPort(c.DBHost, strconv.Itoa(c.DBPort))
+	u := &url.URL{
+		Scheme: "postgres",
+		User:   url.UserPassword(c.DBUser, c.DBPassword),
+		Path:   "/" + c.DBName,
+	}
 	// default_query_exec_mode=exec — pgx отправляет запросы без отдельного
 	// Parse-шага; при массовом импорте (миллионы коротких INSERT/SELECT)
 	// это заметно снижает накладные расходы. statement_cache_capacity=512
 	// покрывает запросы импорта и чтения.
-	return fmt.Sprintf("postgres://%s:%s@%s/%s?sslmode=disable&default_query_exec_mode=exec&statement_cache_capacity=512",
-		c.DBUser, c.DBPassword, hostPort, c.DBName)
+	q := url.Values{}
+	if host := strings.TrimSpace(c.DBHost); strings.HasPrefix(host, "/") {
+		// Unix-сокет передаётся параметром host, а не частью authority URL.
+		q.Set("host", host)
+		q.Set("port", strconv.Itoa(c.DBPort))
+	} else {
+		u.Host = net.JoinHostPort(c.DBHost, strconv.Itoa(c.DBPort))
+	}
+	q.Set("sslmode", c.PostgresSSLMode())
+	q.Set("default_query_exec_mode", "exec")
+	q.Set("statement_cache_capacity", "512")
+	u.RawQuery = q.Encode()
+	return u.String()
 }
 
 // SQLiteDSN строит DSN для modernc.org/sqlite (файл).

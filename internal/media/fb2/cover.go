@@ -5,6 +5,7 @@ import (
 	"encoding/xml"
 	"errors"
 	"io"
+	"mime"
 	"strings"
 
 	"github.com/iAHTOH/eopds/internal/media/charset"
@@ -34,7 +35,11 @@ type Cover struct {
 
 // Ext возвращает расширение файла по Content-Type (без точки).
 func (c Cover) Ext() string {
-	switch strings.ToLower(c.ContentType) {
+	mt := strings.ToLower(strings.TrimSpace(c.ContentType))
+	if parsed, _, err := mime.ParseMediaType(mt); err == nil {
+		mt = strings.ToLower(parsed)
+	}
+	switch mt {
 	case "image/png":
 		return "png"
 	case "image/gif":
@@ -43,6 +48,26 @@ func (c Cover) Ext() string {
 		return "webp"
 	default:
 		return "jpg"
+	}
+}
+
+// normalizeCoverContentType нормализует Content-Type (отбрасывает параметры)
+// и оставляет только известные типы изображений.
+func normalizeCoverContentType(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "image/jpeg"
+	}
+	parsed, _, err := mime.ParseMediaType(raw)
+	if err != nil {
+		return "image/jpeg"
+	}
+	parsed = strings.ToLower(parsed)
+	switch parsed {
+	case "image/jpeg", "image/png", "image/gif", "image/webp", "image/svg+xml":
+		return parsed
+	default:
+		return "image/jpeg"
 	}
 }
 
@@ -207,10 +232,7 @@ func (s *coverScan) decode() (Cover, error) {
 	if err != nil {
 		return Cover{}, err
 	}
-	contentType := s.contentType
-	if contentType == "" {
-		contentType = "image/jpeg"
-	}
+	contentType := normalizeCoverContentType(s.contentType)
 	return Cover{Data: data, ContentType: contentType}, nil
 }
 

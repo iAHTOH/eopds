@@ -146,11 +146,65 @@ func TestResetLinkUsesPublicURL(t *testing.T) {
 	}
 }
 
-// Без публичного адреса ссылка строится по хосту запроса (прежнее поведение).
-func TestResetBaseURLFallsBackToRequestHost(t *testing.T) {
-	srv, _ := newTestServer(t)
-	r := httptest.NewRequest(http.MethodGet, "/reset", nil)
-	if base := srv.requestBaseURL(r); base != "http://example.com" {
-		t.Fatalf("ожидался хост запроса, получен %q", base)
+// Без публичного адреса Host и X-Forwarded-Host запроса игнорируются:
+// ссылки не должны зависеть от подконтрольных клиенту заголовков.
+func TestRequestBaseURLIgnoresRequestHost(t *testing.T) {
+	srv, st := newTestServer(t)
+	ctx := context.Background()
+	r := httptest.NewRequest(http.MethodGet, "http://attacker.example/reset", nil)
+	r.Host = "attacker.example"
+	r.Header.Set("X-Forwarded-Host", "attacker.example")
+	r.Header.Set("X-Forwarded-Proto", "https")
+	if base := srv.requestBaseURL(r); base != "" {
+		t.Fatalf("без публичного адреса ожидалась пустая база, получено %q", base)
+	}
+	if err := st.SetSetting(ctx, settingBaseURL, "https://library.example.com/", 0); err != nil {
+		t.Fatalf("set public url: %v", err)
+	}
+	if base := srv.requestBaseURL(r); base != "https://library.example.com" {
+		t.Fatalf("ожидался настроенный публичный адрес, получено %q", base)
+	}
+}
+
+// Письмо сброса не должно содержать Host из запроса атакующего.
+func TestResetLinkIgnoresRequestHost(t *testing.T) {
+	srv, st := newTestServer(t)
+	ctx := context.Background()
+	rec := newRecordingSender()
+	srv.mail.setSender(rec)
+	srv.mailCheck = newStubChecker(t)
+	srv.resetByEmail.Reset()
+	srv.resetByIP.Reset()
+	hash, _ := auth.HashPassword("password")
+	createUserWithEmail(t, st, "reader", "reader@example.com", hash)
+	if err := st.SaveMailSettings(ctx, store.MailSettings{
+		Enabled: true, Host: "smtp.example.com", Port: 587, Security: "starttls",
+		FromAddr: "lib@example.com",
+	}, 0); err != nil {
+		t.Fatalf("mail settings: %v", err)
+	}
+	csrf := getCSRF(t, srv, "/reset", nil)
+	form := url.Values{"email": {"reader@example.com"}, csrfFormField: {csrf}}
+	r := httptest.NewRequest(http.MethodPost, "http://attacker.example/reset", strings.NewReader(form.Encode()))
+	r.Host = "attacker.example"
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	r.Header.Set("X-Forwarded-Host", "attacker.example")
+	r.Header.Set(csrfHeaderName, csrf)
+	r.AddCookie(csrfCookieHTTP(csrf))
+	w := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(w, r)
+	if w.Code != http.StatusSeeOther {
+		t.Fatalf("reset submit: %d", w.Code)
+	}
+	waitFor(t, 2*time.Second, func() bool { _, ok := rec.last(); return ok })
+	msg, _ := rec.last()
+	if msg.Template != mail.TemplatePasswordReset {
+		t.Fatalf("неожиданное письмо: %+v", msg)
+	}
+	if strings.Contains(msg.Text, "attacker.example") || strings.Contains(msg.HTML, "attacker.example") {
+		t.Fatalf("ссылка содержит Host атакующего:\n%s", msg.Text)
+	}
+	if !strings.Contains(msg.Text, "/reset/confirm?token=") {
+		t.Fatalf("в письме нет ссылки сброса:\n%s", msg.Text)
 	}
 }

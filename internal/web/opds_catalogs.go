@@ -123,7 +123,7 @@ func (s *Server) writeCatalogBooks(w http.ResponseWriter, r *http.Request, st st
 		ID: "urn:eopds:catalog:" + r.URL.Path, Title: catalogName(cat, tr), Updated: nowRFC(),
 		Kind: "acquisition", Start: "/opds",
 		Self:    opds.Link{Rel: opds.RelSelf, Href: withPage(r, page), Type: opds.TypeAcquisition},
-		Entries: booksToEntries(pg.Items, currentUser(r).OPDSFormat),
+		Entries: opdsEntriesFor(pg.Items, currentUser(r)),
 	}
 	feed.Next, feed.Prev = pgNext(r, pg), pgPrev(r, pg)
 	s.writeOPDS(w, r, feed)

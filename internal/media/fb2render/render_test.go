@@ -190,3 +190,19 @@ func TestRenderXHTMLVoidElements(t *testing.T) {
 		}
 	}
 }
+
+// content-type из FB2 не попадает в data URI без валидации и нормализуется.
+func TestRenderImageInvalidMediaTypeFallback(t *testing.T) {
+	body := `<body><section><title><p>Гл</p></title>
+	    <image l:href="#pic"/>
+	    <p>Текст.</p></section>
+	  </body>
+	  <binary id="pic" content-type="image/png&quot; onerror=&quot;x">aGVsbG8=</binary>`
+	res := renderBody(t, body, Options{})
+	if strings.Contains(res.HTML, "onerror") || !strings.Contains(res.HTML, `src="data:image/jpeg;base64,aGVsbG8="`) {
+		t.Fatalf("недоверенный content-type не нормализован:\n%s", res.HTML)
+	}
+	if len(res.Images) != 1 || res.Images[0].MediaType != "image/jpeg" {
+		t.Fatalf("Images: %+v", res.Images)
+	}
+}

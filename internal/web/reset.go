@@ -282,14 +282,13 @@ func (s *Server) handleResetConfirm(w http.ResponseWriter, r *http.Request) {
 		renderErr(tr("login.err.internal"))
 		return
 	}
-	if err := st.SetUserPasswordHash(r.Context(), u.ID, hash); err != nil {
+	if err := st.SetUserPasswordAndRevokeSessions(r.Context(), u.ID, hash, ""); err != nil {
 		s.log.Error("сброс пароля: сохранение", "err", err)
 		renderErr(tr("login.err.internal"))
 		return
 	}
-	// Токен одноразовый; все сессии пользователя отзываются.
+	// Токен одноразовый; все сессии пользователя уже отозваны транзакцией.
 	_ = st.UseEmailToken(r.Context(), tok.ID)
-	_, _ = st.DeleteUserSessionsExcept(r.Context(), u.ID, "")
 
 	s.log.Info("пароль сброшен по почте", "user", u.Username)
 	s.logEvent(r.Context(), store.EventWarn, "mail.password_reset_done", map[string]string{

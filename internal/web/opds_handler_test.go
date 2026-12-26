@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/iAHTOH/eopds/internal/account/auth"
 	"github.com/iAHTOH/eopds/internal/store"
 )
 
@@ -182,5 +183,73 @@ func TestOPDSCatalogFoldersAndOriginalFormats(t *testing.T) {
 	w := do(t, srv, http.MethodGet, fmt.Sprintf("/library/book/%d/download?fmt=pdf", book.BookID), nil, hdr)
 	if w.Code != http.StatusOK || !bytes.Equal(w.Body.Bytes(), original) || w.Header().Get("Content-Type") != "application/pdf" || !strings.Contains(w.Header().Get("Content-Disposition"), "Doc.PDF") {
 		t.Fatalf("original download: %d %v %q", w.Code, w.Header(), w.Body.String())
+	}
+}
+
+// OPDS не раскрывает книги с restricted пользователю без права, а ответы
+// помечены как приватные и с Vary по Accept/Authorization/Cookie.
+func TestOPDSRestrictedFilteringAndCacheHeaders(t *testing.T) {
+	srv, st := newTestServer(t)
+	ctx := context.Background()
+	public, err := st.ImportBook(ctx, store.IngestBook{
+		RelPath: ".", Filename: "public.fb2", Format: "fb2", Title: "OPDSFilter Public",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	restricted, err := st.ImportBook(ctx, store.IngestBook{
+		RelPath: ".", Filename: "restricted.fb2", Format: "fb2", Title: "OPDSFilter Restricted", Restricted: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash, _ := auth.HashPassword("password")
+	readerID := createUserWithEmail(t, st, "reader", "reader@example.com", hash)
+	if _, err := st.(*store.DBStore).DB().ExecContext(ctx, "UPDATE users SET allow_adult = 0 WHERE id = ?", readerID); err != nil {
+		t.Fatal(err)
+	}
+	readerHdr := map[string]string{"Authorization": "Basic " + basicAuth("reader", "password")}
+	adminHeader := adminHdr()
+	restrictedLink := fmt.Sprintf("/library/book/%d/download", restricted.BookID)
+	for _, route := range []string{"/opds/new", "/opds/books", "/opds/search?q=OPDSFilter"} {
+		for _, tc := range []struct {
+			name    string
+			hdr     map[string]string
+			canView bool
+		}{
+			{"reader", readerHdr, false},
+			{"admin", adminHeader, true},
+		} {
+			w := do(t, srv, http.MethodGet, route, nil, tc.hdr)
+			if w.Code != http.StatusOK {
+				t.Fatalf("%s (%s): HTTP %d", route, tc.name, w.Code)
+			}
+			body := w.Body.String()
+			if !strings.Contains(body, "OPDSFilter Public") {
+				t.Fatalf("%s (%s): обычная книга отсутствует в выдаче", route, tc.name)
+			}
+			cc := w.Header().Get("Cache-Control")
+			if !strings.Contains(cc, "private") || (!strings.Contains(cc, "no-store") && !strings.Contains(cc, "no-cache")) {
+				t.Fatalf("%s (%s): Cache-Control = %q", route, tc.name, cc)
+			}
+			vary := w.Header().Get("Vary")
+			for _, item := range []string{"Accept", "Authorization", "Cookie"} {
+				if !strings.Contains(vary, item) {
+					t.Fatalf("%s (%s): Vary = %q, нет %s", route, tc.name, vary, item)
+				}
+			}
+			hasRestricted := strings.Contains(body, "OPDSFilter Restricted")
+			if tc.canView {
+				if !hasRestricted {
+					t.Fatalf("%s (%s): ограниченная книга должна быть видна", route, tc.name)
+				}
+			} else if hasRestricted || strings.Contains(body, restrictedLink) {
+				t.Fatalf("%s (%s): ограниченная книга утекла в OPDS", route, tc.name)
+			}
+		}
+	}
+	publicLink := fmt.Sprintf("/library/book/%d/download", public.BookID)
+	if w := do(t, srv, http.MethodGet, "/opds/new", nil, readerHdr); !strings.Contains(w.Body.String(), publicLink) {
+		t.Fatal("ссылка на обычную книгу должна присутствовать")
 	}
 }

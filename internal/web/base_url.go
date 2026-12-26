@@ -45,9 +45,16 @@ func normalizePublicURL(raw string) (string, error) {
 var errPublicURLBad = errors.New("invalid base URL")
 
 // configuredBaseURL returns the administrator's public address, when set.
+// Адрес берётся только из доверенной конфигурации/настроек и проверяется
+// normalizePublicURL; заголовки запроса (Host, X-Forwarded-Host) не
+// используются, чтобы нельзя было подменить ссылки в письмах.
 func (s *Server) configuredBaseURL(ctx context.Context, st store.Store) string {
 	if s.cfg.DemoMode {
-		return s.cfg.DemoBaseURL
+		v, err := normalizePublicURL(s.cfg.DemoBaseURL)
+		if err != nil {
+			return ""
+		}
+		return v
 	}
 	if st == nil {
 		return ""
@@ -56,23 +63,22 @@ func (s *Server) configuredBaseURL(ctx context.Context, st store.Store) string {
 	if err != nil {
 		return ""
 	}
-	return strings.TrimRight(strings.TrimSpace(v), "/")
+	normalized, err := normalizePublicURL(v)
+	if err != nil {
+		return ""
+	}
+	return normalized
 }
 
-// requestBaseURL falls back to the current request when no address is set.
+// requestBaseURL возвращает публичный базовый адрес для ссылок в письмах и
+// интерфейсе. Если администратор не задал его, возвращается пустая строка:
+// использовать Host из запроса для внешних ссылок небезопасно (Host Header
+// Injection). Вызывающие стороны формируют относительный путь.
 func (s *Server) requestBaseURL(r *http.Request) string {
-	if v := s.configuredBaseURL(r.Context(), s.getStore()); v != "" {
-		return v
+	if r == nil {
+		return ""
 	}
-	scheme := "http"
-	if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
-		scheme = "https"
-	}
-	host := r.Host
-	if host == "" {
-		host = "localhost:8080"
-	}
-	return scheme + "://" + host
+	return s.configuredBaseURL(r.Context(), s.getStore())
 }
 
 func (s *Server) handleSaveBaseURL(w http.ResponseWriter, r *http.Request) {

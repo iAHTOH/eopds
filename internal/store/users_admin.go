@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"strings"
@@ -100,19 +101,70 @@ func (s *DBStore) SetUserPasswordManaged(ctx context.Context, id int64, password
 	if mustChange {
 		mc = s.boolTrue()
 	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("store: set managed password: begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
 	q := fmt.Sprintf("UPDATE users SET password_hash = %s, must_change_password = %s WHERE id = %s AND is_root = %s",
 		s.ph(1), s.ph(2), s.ph(3), s.boolFalse())
-	res, err := s.db.ExecContext(ctx, q, passwordHash, mc, id)
+	res, err := tx.ExecContext(ctx, q, passwordHash, mc, id)
 	if err != nil {
 		return fmt.Errorf("store: set managed password: %w", err)
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return ErrCannotModifyRoot
 	}
-	if _, err := s.DeleteUserSessionsExcept(ctx, id, keepSession); err != nil {
+	if _, err := s.deleteUserSessionsExceptTx(ctx, tx, id, keepSession); err != nil {
 		return err
 	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("store: set managed password: commit: %w", err)
+	}
 	return nil
+}
+
+// SetUserPasswordAndRevokeSessions атомарно меняет хеш пароля (и снимает
+// must_change_password), отзывая остальные сессии пользователя в той же
+// транзакции. Ошибка на любом шаге откатывает и пароль, и сессии.
+func (s *DBStore) SetUserPasswordAndRevokeSessions(ctx context.Context, id int64, passwordHash, keepSession string) error {
+	if passwordHash == "" {
+		return errors.New("store: empty password hash")
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("store: set password: begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	q := fmt.Sprintf("UPDATE users SET password_hash = %s, must_change_password = %s WHERE id = %s",
+		s.ph(1), s.ph(2), s.ph(3))
+	if _, err := tx.ExecContext(ctx, q, passwordHash, s.boolFalse(), id); err != nil {
+		return fmt.Errorf("store: set password: %w", err)
+	}
+	if _, err := s.deleteUserSessionsExceptTx(ctx, tx, id, keepSession); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("store: set password: commit: %w", err)
+	}
+	return nil
+}
+
+func (s *DBStore) deleteUserSessionsExceptTx(ctx context.Context, tx *sql.Tx, userID int64, keepID string) (int64, error) {
+	q := fmt.Sprintf("DELETE FROM sessions WHERE user_id = %s", s.ph(1))
+	args := []any{userID}
+	if keepID != "" {
+		q += fmt.Sprintf(" AND id <> %s", s.ph(2))
+		args = append(args, keepID)
+	}
+	res, err := tx.ExecContext(ctx, q, args...)
+	if err != nil {
+		return 0, fmt.Errorf("store: delete user sessions: %w", err)
+	}
+	n, _ := res.RowsAffected()
+	return n, nil
 }
 
 // ClearMustChangePassword сбрасывает флаг принудительной смены пароля

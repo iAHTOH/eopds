@@ -55,6 +55,10 @@ type Store interface {
 
 	// SetUserPasswordHash обновляет хеш пароля пользователя по id.
 	SetUserPasswordHash(ctx context.Context, id int64, passwordHash string) error
+	// SetUserPasswordAndRevokeSessions атомарно обновляет хеш пароля,
+	// сбрасывает must_change_password и отзывает все сессии пользователя,
+	// кроме keepSession ('' — все).
+	SetUserPasswordAndRevokeSessions(ctx context.Context, id int64, passwordHash, keepSession string) error
 
 	// Управление пользователями (админка). Права проверяет HTTP-слой.
 	// CreateManagedUser — создать пользователя, заведённого админом/модератором

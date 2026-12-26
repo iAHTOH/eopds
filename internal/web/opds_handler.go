@@ -51,7 +51,10 @@ func opdsContentType(f opds.Feed, wantJSON bool) string {
 func (s *Server) writeOPDS(w http.ResponseWriter, r *http.Request, f opds.Feed) {
 	wantJSON := opdsWantJSON(r)
 	w.Header().Set("Content-Type", opdsContentType(f, wantJSON)+"; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-cache")
+	// Ответ зависит от Accept (формат) и профиля пользователя (права на
+	// ограниченные книги, предпочитаемый формат) — запрещаем общий кэш.
+	w.Header().Set("Cache-Control", "private, no-cache, no-store, max-age=0")
+	w.Header().Set("Vary", "Accept, Authorization, Cookie")
 	if wantJSON {
 		if err := opds.JSON(w, f); err != nil {
 			s.log.Error("opds: json encode", "err", err)
@@ -186,7 +189,7 @@ func (s *Server) handleOPDSNew(w http.ResponseWriter, r *http.Request) {
 		Start:   "/opds",
 		Self:    opds.Link{Rel: opds.RelSelf, Href: "/opds/new", Type: opds.TypeAcquisition},
 	}
-	feed.Entries = booksToEntries(pg.Items, currentUser(r).OPDSFormat)
+	feed.Entries = opdsEntriesFor(pg.Items, currentUser(r))
 	feed.Next = pgNext(r, pg)
 	feed.Prev = pgPrev(r, pg)
 	s.writeOPDS(w, r, feed)
@@ -217,7 +220,7 @@ func (s *Server) handleOPDSBooks(w http.ResponseWriter, r *http.Request) {
 		Start:   "/opds",
 		Self:    opds.Link{Rel: opds.RelSelf, Href: "/opds/books", Type: opds.TypeAcquisition},
 	}
-	feed.Entries = booksToEntries(pg.Items, currentUser(r).OPDSFormat)
+	feed.Entries = opdsEntriesFor(pg.Items, currentUser(r))
 	feed.Next = pgNext(r, pg)
 	feed.Prev = pgPrev(r, pg)
 	s.writeOPDS(w, r, feed)
@@ -248,7 +251,7 @@ func (s *Server) handleOPDSSearch(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			s.log.Error("opds: search", "err", err)
 		}
-		feed.Entries = booksToEntries(pg.Items, currentUser(r).OPDSFormat)
+		feed.Entries = opdsEntriesFor(pg.Items, currentUser(r))
 		feed.Next = pgNext(r, pg)
 		feed.Prev = pgPrev(r, pg)
 	}
@@ -368,6 +371,23 @@ func booksToEntries(items []store.LibraryBook, preference string) []opds.Entry {
 		out = append(out, bookEntry(b, preference))
 	}
 	return out
+}
+
+// opdsEntriesFor формирует выдачу OPDS только из книг, доступных
+// пользователю: книги с флагом restricted не попадают в OPDS-ленты (и их
+// ссылки на скачивание не выдаются) пользователям без соответствующего права.
+func opdsEntriesFor(items []store.LibraryBook, u *store.User) []opds.Entry {
+	preference := ""
+	if u != nil {
+		preference = u.OPDSFormat
+	}
+	visible := make([]store.LibraryBook, 0, len(items))
+	for _, b := range items {
+		if mayDownloadBook(u, b) {
+			visible = append(visible, b)
+		}
+	}
+	return booksToEntries(visible, preference)
 }
 
 // pgNext/pgPrev — ссылки пагинации feed (сохраняя имеющиеся query-параметры).

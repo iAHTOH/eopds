@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"fmt"
 	"html"
+	"mime"
 	"strings"
 	"time"
 )
@@ -249,10 +250,9 @@ func opf(b Book, lang, version string, modified time.Time, imgTypes map[string]s
 	i := 0
 	for href, mt := range imgTypes {
 		i++
-		if mt == "" {
-			mt = mimeForExt(href)
-		}
-		manifest.WriteString(fmt.Sprintf(`    <item id="img%d" href="%s" media-type="%s"/>`+"\n", i, href, mt))
+		mt = normalizeImageMediaType(mt, href)
+		manifest.WriteString(fmt.Sprintf(`    <item id="img%d" href="%s" media-type="%s"/>`+"\n",
+			i, xmlEscape(href), xmlEscape(mt)))
 	}
 
 	var authors strings.Builder
@@ -310,6 +310,30 @@ func extForMime(mt string) string {
 	default:
 		return ".jpg"
 	}
+}
+
+var allowedImageMediaTypes = map[string]bool{
+	"image/jpeg":    true,
+	"image/png":     true,
+	"image/gif":     true,
+	"image/webp":    true,
+	"image/svg+xml": true,
+}
+
+// normalizeImageMediaType проверяет MIME-тип по белому списку изображений.
+// Параметры content-type отбрасываются, неизвестные и некорректные значения
+// заменяются типом по расширению (по умолчанию image/jpeg).
+func normalizeImageMediaType(mt, href string) string {
+	mt = strings.TrimSpace(mt)
+	if mt != "" {
+		if parsed, _, err := mime.ParseMediaType(mt); err == nil {
+			parsed = strings.ToLower(parsed)
+			if allowedImageMediaTypes[parsed] {
+				return parsed
+			}
+		}
+	}
+	return mimeForExt(href)
 }
 
 func mimeForExt(href string) string {

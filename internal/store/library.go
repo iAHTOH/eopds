@@ -83,7 +83,7 @@ type LibraryPage struct {
 }
 
 // bookCols задаёт порядок полей книги в списках.
-const bookCols = "b.id, b.title, b.format, b.size_bytes, b.lang, b.docdate, b.annotation, b.path, b.filename"
+const bookCols = "b.id, b.title, b.format, b.size_bytes, b.lang, b.docdate, b.annotation, b.path, b.filename, b.restricted"
 
 type BooksFilter struct {
 	// Letter — фильтр по началу search_title (пусто — без фильтра).
@@ -177,10 +177,12 @@ func (s *DBStore) readBookList(ctx context.Context, rows *sql.Rows) ([]LibraryBo
 	var items []LibraryBook
 	for rows.Next() {
 		var b LibraryBook
+		var restricted int
 		if err := rows.Scan(&b.ID, &b.Title, &b.Format, &b.SizeBytes, &b.Lang, &b.DocDate,
-			&b.Annotation, &b.Path, &b.Filename); err != nil {
+			&b.Annotation, &b.Path, &b.Filename, &restricted); err != nil {
 			return nil, fmt.Errorf("store: scan book list: %w", err)
 		}
+		b.Restricted = restricted != 0
 		items = append(items, b)
 	}
 	if err := rows.Err(); err != nil {
@@ -491,7 +493,7 @@ func (s *DBStore) listNamed(ctx context.Context, table, sortCol, labelCol, joinT
 }
 
 // GetBook возвращает одну книгу со связями по id (ErrNotFound, если нет).
-const detailedBookCols = bookCols + ", b.restricted, b.translator, b.annotation_loaded"
+const detailedBookCols = bookCols + ", b.translator, b.annotation_loaded"
 
 func scanDetailedBook(row interface{ Scan(...any) error }) (LibraryBook, error) {
 	var b LibraryBook

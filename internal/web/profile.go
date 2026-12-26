@@ -364,17 +364,17 @@ func (s *Server) handlePasswordChange(w http.ResponseWriter, r *http.Request) {
 		s.redirect(w, r, "/settings/profile")
 		return
 	}
-	if err := st.SetUserPasswordHash(r.Context(), u.ID, hash); err != nil {
+	// Сохраняем пароль и отзываем все остальные сессии одной транзакцией;
+	// текущая сессия остаётся активной. Флаг must_change_password снимается там же.
+	keepSession := ""
+	if c, err := r.Cookie(sessionCookie); err == nil {
+		keepSession = c.Value
+	}
+	if err := st.SetUserPasswordAndRevokeSessions(r.Context(), u.ID, hash, keepSession); err != nil {
 		s.log.Warn("profile: set password", "err", err)
 		s.flash(w, r, "profile", "err", "profile.err_save")
 		s.redirect(w, r, "/settings/profile")
 		return
-	}
-	// Пароль сменил сам пользователь — флаг принудительной смены снимаем.
-	if u.MustChangePassword {
-		if err := st.ClearMustChangePassword(r.Context(), u.ID); err != nil {
-			s.log.Warn("profile: clear must change", "err", err)
-		}
 	}
 	s.logEventUser(r.Context(), u, store.EventWarn, "profile.password", nil)
 	s.flash(w, r, "profile", "ok", "profile.ok_pw")

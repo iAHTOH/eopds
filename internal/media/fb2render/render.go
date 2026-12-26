@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"mime"
 	"sort"
 	"strings"
 
@@ -170,7 +171,7 @@ func parse(r io.Reader) (*doc, error) {
 					continue // битый binary не критичен
 				}
 				id := attrsMap(t.Attr)["id"]
-				mt := attrsMap(t.Attr)["content-type"]
+				mt := normalizeMediaType(attrsMap(t.Attr)["content-type"])
 				if id != "" {
 					allBin[id] = &binary{id: id, mediaType: mt, data: strings.TrimSpace(data)}
 				}
@@ -224,6 +225,27 @@ func parse(r io.Reader) (*doc, error) {
 		d.body = &node{name: "body"}
 	}
 	return d, nil
+}
+
+var allowedImageMediaTypes = map[string]bool{
+	"image/jpeg":    true,
+	"image/png":     true,
+	"image/gif":     true,
+	"image/webp":    true,
+	"image/svg+xml": true,
+}
+
+// normalizeMediaType разбирает content-type из FB2 и пропускает только
+// безопасные MIME-типы изображений. Неизвестные/некорректные значения
+// заменяются на image/jpeg, чтобы тип не ломал data URI и OPF.
+func normalizeMediaType(mt string) string {
+	if parsed, _, err := mime.ParseMediaType(strings.TrimSpace(mt)); err == nil {
+		parsed = strings.ToLower(parsed)
+		if allowedImageMediaTypes[parsed] {
+			return parsed
+		}
+	}
+	return "image/jpeg"
 }
 
 // localName убирает namespace-префикс (например, "l:href" → "href").
