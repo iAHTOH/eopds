@@ -6,6 +6,7 @@ package inpx
 import (
 	"archive/zip"
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -15,6 +16,19 @@ import (
 	"strings"
 
 	meta "github.com/iAHTOH/eopds/internal/media/metadata"
+)
+
+// Ограничения на распаковку INPX защищают контейнер от zip-bomb/OOM.
+const (
+	maxStructureInfoSize = 1 << 20   // 1 МиБ на structure.info
+	maxInpLineSize       = 1 << 20   // 1 МиБ на одну строку .inp
+	maxInpFileSize       = 512 << 20 // 512 МиБ на весь .inp-файл
+)
+
+var (
+	ErrStructureTooLarge = errors.New("inpx: structure.info too large")
+	ErrEntryTooLarge     = errors.New("inpx: index entry too large")
+	ErrLineTooLong       = errors.New("inpx: line too long")
 )
 
 // Поле — код поля в структуре индекса.
@@ -95,9 +109,12 @@ func DefaultStructure() *Structure { return NewStructure(nil) }
 // Основной формат — по одному коду на строку; вариант с разделителем ";"
 // в одну строку тоже поддерживается (иначе \r попал бы в код поля).
 func ParseStructure(r io.Reader) (*Structure, error) {
-	data, err := io.ReadAll(r)
+	data, err := io.ReadAll(io.LimitReader(r, maxStructureInfoSize+1))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("inpx: read structure.info: %w", err)
+	}
+	if len(data) > maxStructureInfoSize {
+		return nil, ErrStructureTooLarge
 	}
 	text := strings.TrimPrefix(string(data), "\ufeff")
 	var codes []string
@@ -277,6 +294,10 @@ func Open(file string) (*Reader, error) {
 		// Имя внутри архива может содержать каталоги — сравниваем базовое имя.
 		base := strings.ToLower(path.Base(f.Name))
 		if base == "structure.info" {
+			if f.UncompressedSize64 > maxStructureInfoSize {
+				_ = r.Close()
+				return nil, fmt.Errorf("inpx: structure.info: %w", ErrStructureTooLarge)
+			}
 			rc, oerr := f.Open()
 			if oerr != nil {
 				_ = r.Close()
@@ -292,6 +313,10 @@ func Open(file string) (*Reader, error) {
 			continue
 		}
 		if strings.HasSuffix(base, ".inp") {
+			if f.UncompressedSize64 > maxInpFileSize {
+				_ = r.Close()
+				return nil, fmt.Errorf("inpx: %s: %w", f.Name, ErrEntryTooLarge)
+			}
 			r.files = append(r.files, f)
 		}
 	}
@@ -300,13 +325,25 @@ func Open(file string) (*Reader, error) {
 
 // Next возвращает следующую запись индекса. io.EOF — конец архива.
 func (r *Reader) Next() (Entry, error) {
+	return r.NextContext(context.Background())
+}
+
+// NextContext — как Next, но прерывает чтение при отмене контекста.
+func (r *Reader) NextContext(ctx context.Context) (Entry, error) {
 	for {
+		if err := ctx.Err(); err != nil {
+			r.closeCur()
+			return Entry{}, err
+		}
 		if r.br == nil {
 			if r.idx >= len(r.files) {
 				return Entry{}, io.EOF
 			}
 			f := r.files[r.idx]
 			r.idx++
+			if f.UncompressedSize64 > maxInpFileSize {
+				return Entry{}, fmt.Errorf("inpx: %s: %w", f.Name, ErrEntryTooLarge)
+			}
 			rc, err := f.Open()
 			if err != nil {
 				return Entry{}, fmt.Errorf("inpx: open %s: %w", f.Name, err)
@@ -314,12 +351,13 @@ func (r *Reader) Next() (Entry, error) {
 			r.cur = rc
 			// Имя .inp задаёт ZIP-архив с файлами книг (см. Entry.Archive).
 			r.curName = strings.TrimSuffix(path.Base(f.Name), path.Ext(f.Name))
-			r.br = bufio.NewReaderSize(rc, 256*1024)
+			limited := &maxBytesReader{r: rc, remaining: maxInpFileSize}
+			r.br = bufio.NewReaderSize(limited, 256*1024)
 		}
-		line, err := r.br.ReadBytes('\n')
+		line, err := readLineLimited(r.br, maxInpLineSize)
 		if err != nil && !errors.Is(err, io.EOF) {
 			r.closeCur()
-			return Entry{}, err
+			return Entry{}, fmt.Errorf("inpx: %s: %w", r.curName, err)
 		}
 		if len(line) > 0 {
 			line = trimEOL(line)
@@ -332,7 +370,8 @@ func (r *Reader) Next() (Entry, error) {
 			}
 			e, perr := ParseEntry(line, r.st)
 			if perr != nil {
-				return Entry{}, perr
+				r.closeCur()
+				return Entry{}, fmt.Errorf("inpx: %s: %w", r.curName, perr)
 			}
 			e.Archive = r.curName
 			return e, nil
@@ -344,6 +383,53 @@ func (r *Reader) Next() (Entry, error) {
 			}
 			return Entry{}, err
 		}
+	}
+}
+
+// maxBytesReader возвращает ошибку, если поток превышает заданный лимит.
+type maxBytesReader struct {
+	r         io.Reader
+	remaining int64
+	failed    bool
+}
+
+func (l *maxBytesReader) Read(p []byte) (int, error) {
+	if l.failed {
+		return 0, ErrEntryTooLarge
+	}
+	if l.remaining <= 0 {
+		var probe [1]byte
+		n, err := l.r.Read(probe[:])
+		if n > 0 {
+			l.failed = true
+			return 0, ErrEntryTooLarge
+		}
+		return 0, err
+	}
+	if int64(len(p)) > l.remaining {
+		p = p[:l.remaining]
+	}
+	n, err := l.r.Read(p)
+	l.remaining -= int64(n)
+	return n, err
+}
+
+// readLineLimited читает строку до '\n', но не длиннее limit байт.
+func readLineLimited(br *bufio.Reader, limit int) ([]byte, error) {
+	var line []byte
+	for {
+		frag, err := br.ReadSlice('\n')
+		if len(line)+len(frag) > limit {
+			return nil, ErrLineTooLong
+		}
+		line = append(line, frag...)
+		if err == nil {
+			return line, nil
+		}
+		if errors.Is(err, bufio.ErrBufferFull) {
+			continue
+		}
+		return line, err
 	}
 }
 
@@ -401,9 +487,10 @@ func ReadFile(file string, fn func(Entry) error) error {
 	}
 	defer f.Close()
 	st := DefaultStructure()
-	br := bufio.NewReaderSize(f, 256*1024)
+	limited := &maxBytesReader{r: f, remaining: maxInpFileSize}
+	br := bufio.NewReaderSize(limited, 256*1024)
 	for {
-		line, rerr := br.ReadBytes('\n')
+		line, rerr := readLineLimited(br, maxInpLineSize)
 		if len(line) > 0 {
 			if trimmed := trimEOL(line); len(trimmed) > 0 {
 				e, perr := ParseEntry(trimmed, st)

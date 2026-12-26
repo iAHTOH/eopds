@@ -2,6 +2,8 @@ package inpx
 
 import (
 	"archive/zip"
+	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -233,6 +235,52 @@ func TestReaderSkipsBlankLines(t *testing.T) {
 	}
 	if n != 1 {
 		t.Fatalf("read %d entries, want 1", n)
+	}
+}
+
+func TestParseStructureTooLarge(t *testing.T) {
+	_, err := ParseStructure(strings.NewReader(strings.Repeat("A", maxStructureInfoSize+1)))
+	if !errors.Is(err, ErrStructureTooLarge) {
+		t.Fatalf("ожидалась ErrStructureTooLarge, получено %v", err)
+	}
+}
+
+func TestOpenRejectsOversizedStructureInfo(t *testing.T) {
+	p := makeINPX(t, map[string]string{
+		"structure.info": strings.Repeat("A", maxStructureInfoSize+1),
+	})
+	if _, err := Open(p); !errors.Is(err, ErrStructureTooLarge) {
+		t.Fatalf("ожидалась ErrStructureTooLarge, получено %v", err)
+	}
+}
+
+func TestReaderRejectsTooLongLine(t *testing.T) {
+	p := makeINPX(t, map[string]string{
+		"a.inp": strings.Repeat("A", maxInpLineSize+1),
+	})
+	r, err := Open(p)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer r.Close()
+	if _, err := r.Next(); !errors.Is(err, ErrLineTooLong) {
+		t.Fatalf("ожидалась ErrLineTooLong, получено %v", err)
+	}
+}
+
+func TestReaderNextContextCanceled(t *testing.T) {
+	p := makeINPX(t, map[string]string{
+		"a.inp": buildLine("A:", "sf:", "K", "", "", "1", "1", "1", "0", "fb2", "", "ru", "0", ""),
+	})
+	r, err := Open(p)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer r.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := r.NextContext(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("ожидалась context.Canceled, получено %v", err)
 	}
 }
 

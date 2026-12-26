@@ -7,6 +7,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -214,11 +215,9 @@ func Run(opts Options) {
 	jobs := make(chan job, opts.Workers*4)
 
 	// entries — распакованные книги, ожидающие разбора XML.
-	// Размер канала ограничен: при переполнении воркеры чтения
-	// притормаживают, и память не растёт бесконтрольно.
-	// Ёмкость в 2 раза больше числа воркеров: разбор в 150 раз дешевле
-	// чтения, поэтому очередь почти всегда пуста.
-	entries := make(chan zipEntry, opts.Workers*2)
+	// Размер канала ограничен, а объём буферов дополнительно учитывается
+	// глобальным бюджетом памяти zipReadBudget (до разбора и после него).
+	entries := make(chan zipEntry, opts.Workers)
 
 	var wgRead, wgParse sync.WaitGroup
 
@@ -416,6 +415,7 @@ type zipEntry struct {
 	format         string // расширение без точки
 	size           int64  // распакованный размер
 	data           []byte // содержимое книги
+	budgetTokens   int64  // токены zipReadBudget, удерживаемые до конца разбора
 }
 
 func processJob(j job, opts Options, em *emit.Emitter, log *logx.Logger, stats *Stats, entries chan<- zipEntry) {
@@ -570,7 +570,7 @@ func processZip(j job, opts Options, em *emit.Emitter, log *logx.Logger, stats *
 		// readZipEntry читает запись целиком в память; разбирает её уже
 		// другой пул, без I/O.
 		readStart := time.Now()
-		data, rerr := readZipEntry(f)
+		data, tokens, rerr := readZipEntry(ctx, f)
 		addNS(&stats.zipReadNS, time.Since(readStart))
 		if rerr != nil {
 			atomic.AddInt64(&stats.badBooks, 1)
@@ -585,6 +585,7 @@ func processZip(j job, opts Options, em *emit.Emitter, log *logx.Logger, stats *
 			continue
 		}
 		if len(data) == 0 {
+			zipReadBudget.release(tokens)
 			log.Warnf("walk", "skipping empty file %s/%s (0 bytes)", archiveRel, f.Name)
 			em.Write(meta.Record{Kind: meta.KindEmptyFile, RelPath: archiveRel, ArchivePath: archiveRel, Filename: f.Name})
 			continue
@@ -599,8 +600,10 @@ func processZip(j job, opts Options, em *emit.Emitter, log *logx.Logger, stats *
 			format:         format,
 			size:           int64(f.UncompressedSize64),
 			data:           data,
+			budgetTokens:   tokens,
 		}:
 		case <-ctx.Done():
+			zipReadBudget.release(tokens)
 			return
 		}
 	}
@@ -614,6 +617,9 @@ func processZip(j job, opts Options, em *emit.Emitter, log *logx.Logger, stats *
 // разбор XML (0.2 мс на книгу по замеру), поэтому очередь entries
 // почти всегда пуста.
 func parseZipEntry(e zipEntry, opts Options, em *emit.Emitter, log *logx.Logger, stats *Stats) {
+	if e.budgetTokens > 0 {
+		defer zipReadBudget.release(e.budgetTokens)
+	}
 	xmlStart := time.Now()
 	parsed, perr := parseBookBytes(e.data, e.format)
 	addNS(&stats.xmlParseNS, time.Since(xmlStart))
@@ -804,33 +810,107 @@ func unchangedKey(opts Options, key string, info os.FileInfo) bool {
 // много вызовов, слишком крупный — лишнюю память (файлы в архивах до
 // десятков мегабайт). 256 КБ — это 18 вызовов на типичную книгу 4.6 МБ
 // против сотен при чтении по 4 КБ.
-func readZipEntry(f *zip.File) ([]byte, error) {
+func readZipEntry(ctx context.Context, f *zip.File) (data []byte, tokens int64, err error) {
+	if f.UncompressedSize64 > maxZipEntry {
+		return nil, 0, fmt.Errorf("размер записи %d байт превышает предел %d", f.UncompressedSize64, maxZipEntry)
+	}
 	rc, err := f.Open()
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
+	var held int64
 	defer rc.Close()
+	defer func() {
+		if err != nil {
+			zipReadBudget.release(held)
+			tokens = 0
+			data = nil
+		}
+	}()
 
-	// Размер известен из центрального каталога: выделяем сразу, чтобы не
-	// перевыделять буфер по мере роста. Ограничитель maxZipEntry — защита
-	// от битого архива с неверным размером.
-	size := int64(f.UncompressedSize64)
-	if size > maxZipEntry {
-		return nil, fmt.Errorf("размер записи %d байт превышает предел %d", size, maxZipEntry)
+	ensureCap := func(need int) error {
+		if cap(data) >= need {
+			return nil
+		}
+		target := cap(data)
+		if target == 0 {
+			target = 64 << 10
+		}
+		for target < need {
+			if target >= maxZipEntry {
+				target = maxZipEntry
+				break
+			}
+			target *= 2
+			if target > maxZipEntry {
+				target = maxZipEntry
+			}
+		}
+		if target < need || target > maxZipEntry {
+			return fmt.Errorf("размер записи превышает предел %d", maxZipEntry)
+		}
+		desired := zipReadBudget.tokensFor(int64(target))
+		if desired > held {
+			if aerr := zipReadBudget.acquireTokens(ctx, desired-held); aerr != nil {
+				return aerr
+			}
+			held = desired
+		}
+		next := make([]byte, len(data), target)
+		copy(next, data)
+		data = next
+		return nil
 	}
-	var buf bytes.Buffer
-	if size > 0 {
-		// Один байт сверху: если архив соврёт и данных больше, ReadAll
-		// дочитает их сам, а не оборвётся молча.
-		buf.Grow(int(size) + 1)
+
+	for {
+		if cerr := ctx.Err(); cerr != nil {
+			err = cerr
+			return nil, 0, err
+		}
+		if len(data) == cap(data) {
+			if cap(data) >= maxZipEntry {
+				// Достигли предела: проверяем, есть ли ещё данные.
+				var probe [1]byte
+				n, rerr := rc.Read(probe[:])
+				if n > 0 {
+					err = fmt.Errorf("размер записи превышает предел %d", maxZipEntry)
+					return nil, 0, err
+				}
+				if rerr != nil {
+					if errors.Is(rerr, io.EOF) {
+						break
+					}
+					err = rerr
+					return nil, 0, err
+				}
+				continue
+			}
+			need := cap(data) * 2
+			if need < 64<<10 {
+				need = 64 << 10
+			}
+			if need > maxZipEntry {
+				need = maxZipEntry
+			}
+			if gerr := ensureCap(need); gerr != nil {
+				err = gerr
+				return nil, 0, err
+			}
+		}
+
+		n, rerr := rc.Read(data[len(data):cap(data)])
+		if n > 0 {
+			data = data[:len(data)+n]
+		}
+		if rerr != nil {
+			if errors.Is(rerr, io.EOF) {
+				break
+			}
+			err = rerr
+			return nil, 0, err
+		}
 	}
-	if _, err := buf.ReadFrom(io.LimitReader(rc, maxZipEntry+1)); err != nil {
-		return nil, err
-	}
-	if buf.Len() > maxZipEntry {
-		return nil, fmt.Errorf("размер записи превышает предел %d", maxZipEntry)
-	}
-	return buf.Bytes(), nil
+	return data, held, nil
 }
 
 func parseBookBytes(data []byte, format string) (meta.BookData, error) {
@@ -840,10 +920,72 @@ func parseBookBytes(data []byte, format string) (meta.BookData, error) {
 	return bookformat.ReadMetadata(context.Background(), format, bytes.NewReader(data), int64(len(data)))
 }
 
-// maxZipEntry ограничивает размер распаковываемой записи.
-//
-// Реальные FB2 в библиотеке — единицы мегабайт, самые большие сборники
-// доходят до сотен. Предел в 256 МБ отсекает битые архивы, где поле
-// UncompressedSize64 испорчено: иначе один такой файл съел бы всю память
-// контейнера.
-const maxZipEntry = 256 << 20
+// maxZipEntry ограничивает размер распаковываемой записи при сканировании:
+// для извлечения метаданных больше не нужно.
+const maxZipEntry = 64 << 20
+
+// zipMemoryBudget ограничивает суммарный объём одновременно удерживаемых
+// распакованных записей (в чтении, очереди и пуле разборщиков).
+const (
+	zipMemoryBudget = 128 << 20
+	zipBudgetUnit   = 64 << 10
+)
+
+var zipReadBudget = newMemoryBudget(zipMemoryBudget, zipBudgetUnit)
+
+// memoryBudget — взвешенный семафор в токенах фиксированного размера.
+type memoryBudget struct {
+	slots    chan struct{}
+	unit     int64
+	capacity int64
+}
+
+func newMemoryBudget(limit, unit int64) *memoryBudget {
+	if unit <= 0 {
+		unit = 1
+	}
+	if limit < unit {
+		limit = unit
+	}
+	n := (limit + unit - 1) / unit
+	return &memoryBudget{slots: make(chan struct{}, n), unit: unit, capacity: n}
+}
+
+func (b *memoryBudget) tokensFor(bytes int64) int64 {
+	if bytes <= 0 {
+		return 0
+	}
+	return (bytes + b.unit - 1) / b.unit
+}
+
+func (b *memoryBudget) acquireTokens(ctx context.Context, n int64) error {
+	if n <= 0 {
+		return nil
+	}
+	if n > b.capacity {
+		return fmt.Errorf("walk: требуется %d байт, бюджет %d байт", n*b.unit, b.capacity*b.unit)
+	}
+	var acquired int64
+	for acquired < n {
+		select {
+		case b.slots <- struct{}{}:
+			acquired++
+		case <-ctx.Done():
+			for i := int64(0); i < acquired; i++ {
+				<-b.slots
+			}
+			return ctx.Err()
+		}
+	}
+	return nil
+}
+
+func (b *memoryBudget) release(n int64) {
+	for i := int64(0); i < n; i++ {
+		<-b.slots
+	}
+}
+
+func (b *memoryBudget) usedTokens() int64 {
+	return int64(len(b.slots))
+}

@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -250,6 +252,34 @@ func TestBrandingHeroUpload(t *testing.T) {
 	page = do(t, srv, http.MethodGet, "/", nil, nil).Body.String()
 	if !strings.Contains(page, "/static/img/eopds_homelib.webp") {
 		t.Fatal("после сброса должна показываться встроенная картинка")
+	}
+}
+
+// Hero-файл отдаётся без дублирования первых байт и с корректным Content-Length.
+func TestBrandingHeroServedWithoutDuplicatedHeader(t *testing.T) {
+	srv, _ := newTestServer(t)
+	img := pngBytes(t, 120, 60)
+	w := postMultipart(t, srv, "/settings/general/hero", "hero", "hero.png", img, nil)
+	if w.Code != http.StatusSeeOther {
+		t.Fatalf("upload hero: %d %s", w.Code, w.Body.String())
+	}
+	want, err := os.ReadFile(heroPath(filepath.Join(srv.cfg.ConfigDir, "branding")))
+	if err != nil {
+		t.Fatalf("read stored hero: %v", err)
+	}
+	resp := do(t, srv, http.MethodGet, "/branding/hero", nil, nil)
+	if resp.Code != http.StatusOK {
+		t.Fatalf("GET /branding/hero: %d", resp.Code)
+	}
+	got := resp.Body.Bytes()
+	if !bytes.Equal(got, want) {
+		t.Fatalf("тело ответа не совпадает с файлом: got %d байт, want %d", len(got), len(want))
+	}
+	if cl := resp.Header().Get("Content-Length"); cl != strconv.Itoa(len(want)) {
+		t.Fatalf("Content-Length = %q, want %d", cl, len(want))
+	}
+	if _, err := png.DecodeConfig(bytes.NewReader(got)); err != nil {
+		t.Fatalf("ответ не является корректным PNG: %v", err)
 	}
 }
 

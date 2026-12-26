@@ -87,9 +87,8 @@ func (s *DBStore) setLibraryRating(ctx context.Context, tx *sql.Tx, libraryID, b
 	q := fmt.Sprintf(
 		"INSERT INTO book_ratings (book_id, user_id, score) VALUES (%s, %s, %s) "+
 			"ON CONFLICT (book_id, user_id) DO UPDATE SET score = excluded.score, updated_at = %s",
-		s.ph(1), s.ph(2), s.ph(3), s.ph(4))
-	q = s.bind(q, 4)
-	if _, err := tx.ExecContext(ctx, q, bookID, libraryID, score, updated); err != nil {
+		s.ph(1), s.ph(2), s.ph(3), updated)
+	if _, err := tx.ExecContext(ctx, q, bookID, libraryID, score); err != nil {
 		return fmt.Errorf("store: set library rating: %w", err)
 	}
 	return nil

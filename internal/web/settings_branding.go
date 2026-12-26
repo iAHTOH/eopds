@@ -577,18 +577,28 @@ func (s *Server) handleBrandingHeroServe(w http.ResponseWriter, r *http.Request)
 			_, _ = io.Copy(w, f)
 			return
 		}
+		// Если чтение заголовка не удалось, возвращаемся к началу для
+		// штатной отдачи через ServeContent.
+		if _, err := f.Seek(0, io.SeekStart); err != nil {
+			http.NotFound(w, r)
+			return
+		}
 	}
 	http.ServeContent(w, r, "hero.img", time.Time{}, f)
 }
 
-// readHead читает первые n байт, оставляя позицию на прежнем месте.
+// readHead читает первые n байт, оставляя позицию сразу после них:
+// обработчик дописывает заголовок и остаток файла без дублирования.
 func readHead(f *os.File, n int) ([]byte, error) {
 	buf := make([]byte, n)
-	k, err := f.Read(buf)
-	if err != nil && k == 0 {
+	k, err := io.ReadFull(f, buf)
+	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
 		return nil, err
 	}
-	if _, err := f.Seek(0, io.SeekStart); err != nil {
+	if k == 0 {
+		if err == nil {
+			return nil, io.EOF
+		}
 		return nil, err
 	}
 	return buf[:k], nil

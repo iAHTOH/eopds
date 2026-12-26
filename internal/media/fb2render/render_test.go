@@ -2,6 +2,7 @@ package fb2render
 
 import (
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -142,6 +143,29 @@ func TestRenderRejectsNonFB2(t *testing.T) {
 	_, err := Render(strings.NewReader(`<?xml version="1.0"?><html><body>x</body></html>`), Options{})
 	if err == nil {
 		t.Fatal("ожидалась ошибка ErrNotFB2")
+	}
+}
+
+func TestRenderRejectsTooDeepNesting(t *testing.T) {
+	body := `<body>` + strings.Repeat("<div>", maxNestingDepth+10) +
+		"x" + strings.Repeat("</div>", maxNestingDepth+10) + `</body>`
+	_, err := Render(strings.NewReader(fmt.Sprintf(fb2Template, body)), Options{})
+	if !errors.Is(err, ErrTooDeep) {
+		t.Fatalf("ожидалась ErrTooDeep, получено %v", err)
+	}
+}
+
+// Обход рендерера тоже ограничен по глубине, даже если дерево собрано
+// вручную в обход parse.
+func TestRenderManualDeepTreeReturnsErrTooDeep(t *testing.T) {
+	leaf := &node{name: "p", content: []item{{text: "x"}}}
+	cur := leaf
+	for i := 0; i < maxNestingDepth+10; i++ {
+		cur = &node{name: "div", content: []item{{elem: cur}}}
+	}
+	d := &doc{body: &node{name: "body", content: []item{{elem: cur}}}, bin: map[string]*binary{}}
+	if _, err := d.render(Options{}); !errors.Is(err, ErrTooDeep) {
+		t.Fatalf("ожидалась ErrTooDeep, получено %v", err)
 	}
 }
 

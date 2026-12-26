@@ -14,6 +14,19 @@ import (
 // ErrNoCover — в файле нет обложки (нет <coverpage> или <binary>).
 var ErrNoCover = errors.New("fb2: no cover")
 
+var (
+	// ErrCoverTooLarge возвращается, если base64 обложки превышает лимит.
+	ErrCoverTooLarge = errors.New("fb2: cover exceeds size limit")
+	// ErrTooManyBinaries возвращается при чрезмерном числе <binary> до ссылки на обложку.
+	ErrTooManyBinaries = errors.New("fb2: too many binaries before cover reference")
+)
+
+const (
+	maxCoverBase64   = 24 << 20 // максимальный объём base64-текста обложки
+	maxCoverBytes    = 16 << 20 // максимальный размер декодированной обложки
+	maxCoverBinaries = 1024     // максимум <binary> до ссылки на обложку
+)
+
 type Cover struct {
 	Data        []byte
 	ContentType string
@@ -59,6 +72,8 @@ type coverScan struct {
 	inCoverpage     bool
 	inCoverBinary   bool
 	foundBinary     bool
+	done            bool
+	err             error
 }
 
 func scanCoverFile(open func() (io.ReadCloser, error), withMetadata bool, coverID string) (*coverScan, *meta.BookData, error) {
@@ -77,29 +92,43 @@ func scanCoverFile(open func() (io.ReadCloser, error), withMetadata bool, coverI
 			return nil, nil, err
 		}
 		data = &parsed
+		if scan.err != nil {
+			return nil, data, scan.err
+		}
 	}
 
 	foundRoot := data != nil
-	for {
-		token, err := dec.Token()
-		if err != nil {
-			if err != io.EOF && !foundRoot {
-				return nil, data, err
+	if !scan.done {
+		for {
+			token, err := dec.Token()
+			if err != nil {
+				if err != io.EOF && !foundRoot {
+					return nil, data, err
+				}
+				break
 			}
-			break
-		}
-		if elem, ok := token.(xml.StartElement); ok && !foundRoot {
-			if !strings.EqualFold(elem.Name.Local, "fictionbook") {
-				return nil, data, ErrNotFB2
+			if elem, ok := token.(xml.StartElement); ok && !foundRoot {
+				if !strings.EqualFold(elem.Name.Local, "fictionbook") {
+					return nil, data, ErrNotFB2
+				}
+				foundRoot = true
 			}
-			foundRoot = true
+			scan.readToken(token)
+			if scan.err != nil {
+				return nil, data, scan.err
+			}
+			if scan.done {
+				break
+			}
 		}
-		scan.readToken(token)
 	}
 	return scan, data, nil
 }
 
 func (s *coverScan) readToken(token xml.Token) {
+	if s.err != nil {
+		return
+	}
 	switch t := token.(type) {
 	case xml.StartElement:
 		switch strings.ToLower(t.Name.Local) {
@@ -118,6 +147,10 @@ func (s *coverScan) readToken(token xml.Token) {
 		}
 	case xml.CharData:
 		if s.inCoverBinary {
+			if s.base64.Len()+len(t) > maxCoverBase64 {
+				s.err = ErrCoverTooLarge
+				return
+			}
 			s.base64.Write(t)
 		}
 	case xml.EndElement:
@@ -125,7 +158,10 @@ func (s *coverScan) readToken(token xml.Token) {
 		case "coverpage":
 			s.inCoverpage = false
 		case "binary":
-			s.inCoverBinary = false
+			if s.inCoverBinary {
+				s.inCoverBinary = false
+				s.done = true
+			}
 		}
 	}
 }
@@ -150,16 +186,24 @@ func (s *coverScan) startBinary(attrs []xml.Attr) {
 		if s.beforeReference == nil {
 			s.beforeReference = make(map[string]struct{})
 		}
-		s.beforeReference[id] = struct{}{}
+		if _, exists := s.beforeReference[id]; !exists {
+			if len(s.beforeReference) >= maxCoverBinaries {
+				s.err = ErrTooManyBinaries
+				return
+			}
+			s.beforeReference[id] = struct{}{}
+		}
 	}
 }
 
 func (s *coverScan) decode() (Cover, error) {
+	if s.err != nil {
+		return Cover{}, s.err
+	}
 	if s.base64.Len() == 0 {
 		return Cover{}, ErrNoCover
 	}
-	raw := strings.Join(strings.Fields(s.base64.String()), "")
-	data, err := base64.StdEncoding.DecodeString(raw)
+	data, err := decodeCoverBase64(s.base64.String(), maxCoverBytes)
 	if err != nil {
 		return Cover{}, err
 	}
@@ -168,4 +212,45 @@ func (s *coverScan) decode() (Cover, error) {
 		contentType = "image/jpeg"
 	}
 	return Cover{Data: data, ContentType: contentType}, nil
+}
+
+// decodeCoverBase64 потоково удаляет пробельные символы и декодирует base64,
+// не создавая промежуточных копий всей строки. Размер результата ограничен.
+func decodeCoverBase64(raw string, limit int64) ([]byte, error) {
+	dec := base64.NewDecoder(base64.StdEncoding, &base64SpaceReader{s: raw})
+	data, err := io.ReadAll(io.LimitReader(dec, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > limit {
+		return nil, ErrCoverTooLarge
+	}
+	return data, nil
+}
+
+// base64SpaceReader отдаёт байты строки без пробельных символов.
+type base64SpaceReader struct {
+	s string
+	i int
+}
+
+func (r *base64SpaceReader) Read(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	n := 0
+	for n < len(p) && r.i < len(r.s) {
+		b := r.s[r.i]
+		r.i++
+		switch b {
+		case ' ', '\t', '\r', '\n', '\v', '\f':
+			continue
+		}
+		p[n] = b
+		n++
+	}
+	if n == 0 && r.i >= len(r.s) {
+		return 0, io.EOF
+	}
+	return n, nil
 }

@@ -77,6 +77,47 @@ func TestLibraryRatingImported(t *testing.T) {
 	}
 }
 
+// Повторный импорт с другой оценкой обновляет строку (ветка ON CONFLICT),
+// а не передаёт SQL-выражение времени как строковый параметр.
+func TestLibraryRatingUpdatedOnConflict(t *testing.T) {
+	st := newTestStore(t).(*DBStore)
+	ctx := context.Background()
+
+	base := IngestBook{
+		RelPath:  "/lib/x",
+		BookPath: "/lib/x/1.zip",
+		Filename: "1.fb2",
+		Format:   "fb2",
+		Title:    "K",
+		LibRate:  4,
+	}
+	res, err := st.ImportBook(ctx, base)
+	if err != nil {
+		t.Fatalf("import #1: %v", err)
+	}
+	base.LibRate = 8
+	if _, err := st.ImportBook(ctx, base); err != nil {
+		t.Fatalf("import #2: %v", err)
+	}
+
+	libID, err := st.EnsureLibraryUser(ctx)
+	if err != nil {
+		t.Fatalf("ensure library user: %v", err)
+	}
+	var score int
+	var updatedAt string
+	q := "SELECT score, updated_at FROM book_ratings WHERE book_id = ? AND user_id = ?"
+	if err := st.db.QueryRowContext(ctx, q, res.BookID, libID).Scan(&score, &updatedAt); err != nil {
+		t.Fatalf("library rating row: %v", err)
+	}
+	if score != 8 {
+		t.Fatalf("library score = %d, want 8", score)
+	}
+	if updatedAt == "" || updatedAt == "CURRENT_TIMESTAMP" {
+		t.Fatalf("updated_at = %q, ожидалось вычисленное значение времени", updatedAt)
+	}
+}
+
 func TestLibraryRatingClearedWhenZero(t *testing.T) {
 	st := newTestStore(t).(*DBStore)
 	ctx := context.Background()

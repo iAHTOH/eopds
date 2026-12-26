@@ -18,6 +18,20 @@ import (
 // ErrNotFB2 возвращается, если корневой элемент не <FictionBook>.
 var ErrNotFB2 = errors.New("not a FictionBook")
 
+var (
+	// ErrTooDeep возвращается при слишком глубокой вложенности XML.
+	ErrTooDeep = errors.New("fb2render: document nesting too deep")
+	// ErrTooLarge возвращается при превышении лимита числа узлов документа.
+	ErrTooLarge = errors.New("fb2render: document too large")
+)
+
+const (
+	// maxNestingDepth ограничивает глубину дерева и обхода, чтобы глубоко
+	// вложенный FB2 не приводил к переполнению стека или чрезмерной памяти.
+	maxNestingDepth = 128
+	maxNodes        = 1_000_000
+)
+
 // TOCItem — пункт оглавления (заголовок секции первого/второго уровня).
 type TOCItem struct {
 	ID    string
@@ -104,6 +118,7 @@ func parse(r io.Reader) (*doc, error) {
 		allBin    = map[string]*binary{}
 		stack     []*node // путь от корня (корень не входит)
 		foundRoot bool
+		nodeCount int
 	)
 
 	// appendItem добавляет текст/элемент в текущий контейнер.
@@ -160,6 +175,13 @@ func parse(r io.Reader) (*doc, error) {
 					allBin[id] = &binary{id: id, mediaType: mt, data: strings.TrimSpace(data)}
 				}
 				continue
+			}
+			if len(stack) >= maxNestingDepth {
+				return nil, ErrTooDeep
+			}
+			nodeCount++
+			if nodeCount > maxNodes {
+				return nil, ErrTooLarge
 			}
 			n := &node{name: name, attrs: attrsMap(t.Attr)}
 			appendItem(item{elem: n})
@@ -234,23 +256,38 @@ func (n *node) children() []*node {
 }
 
 func (n *node) plainText() string {
+	type frame struct {
+		elem  *node
+		text  string
+		depth int
+	}
 	var sb strings.Builder
-	var walk func(*node)
-	walk = func(x *node) {
-		for _, it := range x.content {
-			if it.elem != nil {
-				walk(it.elem)
-				continue
-			}
-			if s := strings.TrimSpace(it.text); s != "" {
+	stack := []frame{{elem: n}}
+	for len(stack) > 0 {
+		f := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if f.elem == nil {
+			if s := strings.TrimSpace(f.text); s != "" {
 				if sb.Len() > 0 {
 					sb.WriteByte(' ')
 				}
 				sb.WriteString(s)
 			}
+			continue
+		}
+		if f.depth >= maxNestingDepth {
+			// Дерево уже ограничено в parse; защита на случай ручной сборки.
+			continue
+		}
+		for i := len(f.elem.content) - 1; i >= 0; i-- {
+			it := f.elem.content[i]
+			if it.elem != nil {
+				stack = append(stack, frame{elem: it.elem, depth: f.depth + 1})
+			} else {
+				stack = append(stack, frame{text: it.text, depth: f.depth})
+			}
 		}
 	}
-	walk(n)
 	return sb.String()
 }
 
@@ -259,16 +296,22 @@ func (d *doc) render(opt Options) (Result, error) {
 	var toc []TOCItem
 
 	r := &renderer{sb: &sb, d: d, opt: opt, toc: &toc}
+	var initial []renderTask
 	for _, it := range d.body.content {
 		if it.elem != nil {
-			r.renderNode(it.elem, 0)
+			initial = append(initial, renderTask{kind: taskNode, node: it.elem, depth: 1})
 		} else if s := strings.TrimSpace(it.text); s != "" {
-			r.sb.WriteString("<p>" + html.EscapeString(s) + "</p>")
+			initial = append(initial, renderTask{kind: taskLiteral, text: "<p>" + html.EscapeString(s) + "</p>"})
 		}
+	}
+	if err := r.run(initial); err != nil {
+		return Result{}, err
 	}
 
 	if opt.WithNotes && d.notes != nil {
-		r.renderNotes(d.notes)
+		if err := r.renderNotes(d.notes); err != nil {
+			return Result{}, err
+		}
 	}
 
 	// Изображения: декодируем все <binary> (для выноса в файлы EPUB и т.п.).
@@ -310,13 +353,133 @@ type renderer struct {
 	toc *[]TOCItem
 }
 
-func (r *renderer) renderChildren(n *node, level int) {
-	for _, c := range n.children() {
-		r.renderNode(c, level)
-	}
+type renderTaskKind int
+
+const (
+	taskLiteral renderTaskKind = iota
+	taskNode
+	taskInline
+	taskTitle
+)
+
+// renderTask — элемент стека итеративного обхода дерева документа.
+type renderTask struct {
+	kind  renderTaskKind
+	node  *node
+	text  string
+	level int
+	depth int
 }
 
-func (r *renderer) renderNode(n *node, level int) {
+// run выполняет обход дерева без рекурсии. Глубина ограничена, чтобы
+// вложенный документ не мог переполнить стек вызовов.
+func (r *renderer) run(initial []renderTask) error {
+	stack := make([]renderTask, 0, len(initial)+16)
+	pushAll := func(tasks []renderTask) {
+		for i := len(tasks) - 1; i >= 0; i-- {
+			stack = append(stack, tasks[i])
+		}
+	}
+	pushAll(initial)
+
+	for len(stack) > 0 {
+		t := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if t.depth > maxNestingDepth {
+			return ErrTooDeep
+		}
+
+		switch t.kind {
+		case taskLiteral:
+			r.sb.WriteString(t.text)
+		case taskInline:
+			r.runInline(t, pushAll)
+		case taskTitle:
+			r.runTitle(t, pushAll)
+		case taskNode:
+			r.runNode(t, pushAll)
+		}
+	}
+	return nil
+}
+
+func (r *renderer) runInline(t renderTask, pushAll func([]renderTask)) {
+	n := t.node
+	tasks := make([]renderTask, 0, len(n.content)*2)
+	for _, it := range n.content {
+		if it.elem == nil {
+			tasks = append(tasks, renderTask{kind: taskLiteral, text: formatText(it.text)})
+			continue
+		}
+		c := it.elem
+		if tag := inlineTag(c.name); tag != "" {
+			class := ""
+			if c.name == "style" {
+				class = ` class="fb2-style"`
+			}
+			tasks = append(tasks,
+				renderTask{kind: taskLiteral, text: "<" + tag + class + ">"},
+				renderTask{kind: taskInline, node: c, depth: t.depth + 1},
+				renderTask{kind: taskLiteral, text: "</" + tag + ">"},
+			)
+			continue
+		}
+		switch c.name {
+		case "a":
+			open, closeTag := linkTags(c)
+			if open != "" {
+				tasks = append(tasks,
+					renderTask{kind: taskLiteral, text: open},
+					renderTask{kind: taskInline, node: c, depth: t.depth + 1},
+					renderTask{kind: taskLiteral, text: closeTag},
+				)
+			} else {
+				tasks = append(tasks, renderTask{kind: taskInline, node: c, depth: t.depth + 1})
+			}
+		case "image":
+			tasks = append(tasks, renderTask{kind: taskNode, node: c, depth: t.depth + 1})
+		default:
+			tasks = append(tasks, renderTask{kind: taskNode, node: c, level: 0, depth: t.depth + 1})
+		}
+	}
+	pushAll(tasks)
+}
+
+func (r *renderer) runTitle(t renderTask, pushAll func([]renderTask)) {
+	n := t.node
+	level := t.level
+	if level < 1 {
+		level = 1
+	}
+	if level > 6 {
+		level = 6
+	}
+	tag := fmt.Sprintf("h%d", level)
+	r.sb.WriteString("<" + tag + ` class="fb2-title">`)
+
+	tasks := make([]renderTask, 0, len(n.children())*2+1)
+	first := true
+	for _, c := range n.children() {
+		if c.name == "p" || c.name == "subtitle" {
+			if !first {
+				tasks = append(tasks, renderTask{kind: taskLiteral, text: "<br/>"})
+			}
+			tasks = append(tasks, renderTask{kind: taskInline, node: c, depth: t.depth + 1})
+			first = false
+		}
+	}
+	if first {
+		// Нет вложенных <p> — берём весь текст.
+		if s := strings.TrimSpace(n.plainText()); s != "" {
+			tasks = append(tasks, renderTask{kind: taskLiteral, text: html.EscapeString(s)})
+		}
+	}
+	tasks = append(tasks, renderTask{kind: taskLiteral, text: "</" + tag + ">"})
+	pushAll(tasks)
+}
+
+func (r *renderer) runNode(t renderTask, pushAll func([]renderTask)) {
+	n := t.node
 	switch n.name {
 	case "section":
 		title := sectionTitle(n)
@@ -325,73 +488,143 @@ func (r *renderer) renderNode(n *node, level int) {
 			if id == "" {
 				id = fmt.Sprintf("sec-%d", len(*r.toc)+1)
 			}
-			*r.toc = append(*r.toc, TOCItem{ID: id, Title: title, Level: level})
+			*r.toc = append(*r.toc, TOCItem{ID: id, Title: title, Level: t.level})
 			r.sb.WriteString(`<section class="fb2-section" id="` + escapeAttr(id) + `">`)
 		} else {
 			r.sb.WriteString(`<section class="fb2-section">`)
 		}
-		r.renderSectionBody(n, level)
-		r.sb.WriteString("</section>")
+		tasks := make([]renderTask, 0, len(n.content)+1)
+		firstTitleSeen := false
+		for _, it := range n.content {
+			if it.elem == nil {
+				continue
+			}
+			c := it.elem
+			if !firstTitleSeen && c.name == "title" {
+				tasks = append(tasks, renderTask{kind: taskTitle, node: c, level: t.level + 2, depth: t.depth + 1})
+				firstTitleSeen = true
+				continue
+			}
+			tasks = append(tasks, renderTask{kind: taskNode, node: c, level: t.level + 1, depth: t.depth + 1})
+		}
+		tasks = append(tasks, renderTask{kind: taskLiteral, text: "</section>"})
+		pushAll(tasks)
 	case "title":
-		r.renderTitle(n, level+2)
+		pushAll([]renderTask{{kind: taskTitle, node: n, level: t.level + 2, depth: t.depth}})
 	case "subtitle":
 		r.sb.WriteString(`<p class="fb2-subtitle">`)
-		r.writeInline(n)
-		r.sb.WriteString("</p>")
+		pushAll([]renderTask{
+			{kind: taskInline, node: n, depth: t.depth},
+			{kind: taskLiteral, text: "</p>"},
+		})
 	case "p":
 		r.sb.WriteString("<p>")
-		r.writeInline(n)
-		r.sb.WriteString("</p>")
+		pushAll([]renderTask{
+			{kind: taskInline, node: n, depth: t.depth},
+			{kind: taskLiteral, text: "</p>"},
+		})
 	case "empty-line":
 		r.sb.WriteString(`<p class="fb2-empty"></p>`)
 	case "image":
 		r.renderImage(n)
 	case "epigraph":
 		r.sb.WriteString(`<blockquote class="fb2-epigraph">`)
-		r.renderChildren(n, level)
-		r.sb.WriteString("</blockquote>")
+		tasks := make([]renderTask, 0, len(n.children())+1)
+		for _, c := range n.children() {
+			tasks = append(tasks, renderTask{kind: taskNode, node: c, level: t.level, depth: t.depth + 1})
+		}
+		tasks = append(tasks, renderTask{kind: taskLiteral, text: "</blockquote>"})
+		pushAll(tasks)
 	case "cite":
 		r.sb.WriteString(`<blockquote class="fb2-cite">`)
-		r.renderChildren(n, level)
-		r.sb.WriteString("</blockquote>")
+		tasks := make([]renderTask, 0, len(n.children())+1)
+		for _, c := range n.children() {
+			tasks = append(tasks, renderTask{kind: taskNode, node: c, level: t.level, depth: t.depth + 1})
+		}
+		tasks = append(tasks, renderTask{kind: taskLiteral, text: "</blockquote>"})
+		pushAll(tasks)
 	case "poem":
-		r.renderPoem(n)
+		r.sb.WriteString(`<div class="fb2-poem">`)
+		tasks := make([]renderTask, 0, len(n.children())+1)
+		for _, c := range n.children() {
+			if c.name == "title" {
+				tasks = append(tasks, renderTask{kind: taskTitle, node: c, level: 3, depth: t.depth + 1})
+				continue
+			}
+			tasks = append(tasks, renderTask{kind: taskNode, node: c, level: 0, depth: t.depth + 1})
+		}
+		tasks = append(tasks, renderTask{kind: taskLiteral, text: "</div>"})
+		pushAll(tasks)
 	case "stanza":
-		r.renderStanza(n)
+		r.sb.WriteString(`<div class="fb2-stanza">`)
+		tasks := make([]renderTask, 0, len(n.children())*3+1)
+		for _, c := range n.children() {
+			switch c.name {
+			case "v":
+				tasks = append(tasks,
+					renderTask{kind: taskLiteral, text: `<p class="fb2-v">`},
+					renderTask{kind: taskInline, node: c, depth: t.depth + 1},
+					renderTask{kind: taskLiteral, text: "</p>"},
+				)
+			case "title":
+				tasks = append(tasks, renderTask{kind: taskTitle, node: c, level: 4, depth: t.depth + 1})
+			default:
+				tasks = append(tasks, renderTask{kind: taskNode, node: c, level: 0, depth: t.depth + 1})
+			}
+		}
+		tasks = append(tasks, renderTask{kind: taskLiteral, text: "</div>"})
+		pushAll(tasks)
 	case "text-author":
 		r.sb.WriteString(`<p class="fb2-author">`)
-		r.writeInline(n)
-		r.sb.WriteString("</p>")
+		pushAll([]renderTask{
+			{kind: taskInline, node: n, depth: t.depth},
+			{kind: taskLiteral, text: "</p>"},
+		})
 	case "date":
 		r.sb.WriteString(`<p class="fb2-date">`)
-		r.writeInline(n)
-		r.sb.WriteString("</p>")
+		pushAll([]renderTask{
+			{kind: taskInline, node: n, depth: t.depth},
+			{kind: taskLiteral, text: "</p>"},
+		})
 	case "table":
-		r.renderTable(n)
+		tasks := make([]renderTask, 0, len(n.children())*4+1)
+		tasks = append(tasks, renderTask{kind: taskLiteral, text: `<table class="fb2-table">`})
+		for _, row := range n.children() {
+			if row.name != "tr" {
+				continue
+			}
+			tasks = append(tasks, renderTask{kind: taskLiteral, text: "<tr>"})
+			for _, cell := range row.children() {
+				if cell.name != "td" && cell.name != "th" {
+					continue
+				}
+				tag := cell.name
+				tasks = append(tasks, renderTask{kind: taskLiteral, text: "<" + tag + ">"})
+				if hasElems(cell) {
+					tasks = append(tasks, renderTask{kind: taskInline, node: cell, depth: t.depth + 2})
+				} else {
+					tasks = append(tasks, renderTask{
+						kind: taskLiteral,
+						text: html.EscapeString(strings.TrimSpace(cell.plainText())),
+					})
+				}
+				tasks = append(tasks, renderTask{kind: taskLiteral, text: "</" + tag + ">"})
+			}
+			tasks = append(tasks, renderTask{kind: taskLiteral, text: "</tr>"})
+		}
+		tasks = append(tasks, renderTask{kind: taskLiteral, text: "</table>"})
+		pushAll(tasks)
 	default:
 		// Неизвестный контейнер: не теряем содержимое.
 		if hasElems(n) {
-			r.renderChildren(n, level)
+			tasks := make([]renderTask, 0, len(n.children()))
+			for _, c := range n.children() {
+				tasks = append(tasks, renderTask{kind: taskNode, node: c, level: t.level, depth: t.depth + 1})
+			}
+			pushAll(tasks)
 		} else if s := strings.TrimSpace(n.plainText()); s != "" {
 			r.sb.WriteString("<p>" + html.EscapeString(s) + "</p>")
 		}
-	}
-}
-
-// renderSectionBody рендерит содержимое секции, не дублируя её заголовок.
-func (r *renderer) renderSectionBody(n *node, level int) {
-	firstTitleSeen := false
-	for _, it := range n.content {
-		if it.elem == nil {
-			continue
-		}
-		c := it.elem
-		if !firstTitleSeen && c.name == "title" {
-			r.renderTitle(c, level+2)
-			firstTitleSeen = true
-			continue
-		}
-		r.renderNode(c, level+1)
 	}
 }
 
@@ -403,89 +636,6 @@ func sectionTitle(n *node) string {
 		}
 	}
 	return ""
-}
-
-func (r *renderer) renderTitle(n *node, level int) {
-	if level < 1 {
-		level = 1
-	}
-	if level > 6 {
-		level = 6
-	}
-	tag := fmt.Sprintf("h%d", level)
-	r.sb.WriteString("<" + tag + ` class="fb2-title">`)
-	// Содержимое <title> — обычно один или несколько <p>: каждый на строке.
-	first := true
-	for _, c := range n.children() {
-		if c.name == "p" || c.name == "subtitle" {
-			if !first {
-				r.sb.WriteString("<br/>")
-			}
-			r.writeInline(c)
-			first = false
-		}
-	}
-	if first {
-		// Нет вложенных <p> — берём весь текст.
-		if s := strings.TrimSpace(n.plainText()); s != "" {
-			r.sb.WriteString(html.EscapeString(s))
-		}
-	}
-	r.sb.WriteString("</" + tag + ">")
-}
-
-func (r *renderer) renderPoem(n *node) {
-	r.sb.WriteString(`<div class="fb2-poem">`)
-	for _, c := range n.children() {
-		if c.name == "title" {
-			r.renderTitle(c, 3)
-			continue
-		}
-		r.renderNode(c, 0)
-	}
-	r.sb.WriteString("</div>")
-}
-
-func (r *renderer) renderStanza(n *node) {
-	r.sb.WriteString(`<div class="fb2-stanza">`)
-	for _, c := range n.children() {
-		switch c.name {
-		case "v":
-			r.sb.WriteString(`<p class="fb2-v">`)
-			r.writeInline(c)
-			r.sb.WriteString("</p>")
-		case "title":
-			r.renderTitle(c, 4)
-		default:
-			r.renderNode(c, 0)
-		}
-	}
-	r.sb.WriteString("</div>")
-}
-
-func (r *renderer) renderTable(n *node) {
-	r.sb.WriteString(`<table class="fb2-table">`)
-	for _, row := range n.children() {
-		if row.name != "tr" {
-			continue
-		}
-		r.sb.WriteString("<tr>")
-		for _, cell := range row.children() {
-			if cell.name != "td" && cell.name != "th" {
-				continue
-			}
-			tag := cell.name
-			r.sb.WriteString("<" + tag + ">")
-			if hasElems(cell) {
-				r.writeInline(cell)
-			} else {
-				r.sb.WriteString(html.EscapeString(strings.TrimSpace(cell.plainText())))
-			}
-			r.sb.WriteString("</" + tag + ">")
-		}
-		r.sb.WriteString("</tr>")
-	}
-	r.sb.WriteString("</table>")
 }
 
 // renderImage рендерит <image l:href="#id">.
@@ -533,38 +683,9 @@ func inlineTag(name string) string {
 	}
 }
 
-// writeInline записывает смешанный контент (текст и инлайн-теги) по порядку.
-func (r *renderer) writeInline(n *node) {
-	for _, it := range n.content {
-		if it.elem == nil {
-			r.sb.WriteString(formatText(it.text))
-			continue
-		}
-		c := it.elem
-		if tag := inlineTag(c.name); tag != "" {
-			class := ""
-			if c.name == "style" {
-				class = ` class="fb2-style"`
-			}
-			r.sb.WriteString("<" + tag + class + ">")
-			r.writeInline(c)
-			r.sb.WriteString("</" + tag + ">")
-			continue
-		}
-		switch c.name {
-		case "a":
-			r.renderLink(c)
-		case "image":
-			r.renderImage(c)
-		default:
-			// Блочный элемент внутри инлайна — рендерим как блок.
-			r.renderNode(c, 0)
-		}
-	}
-}
-
-// renderLink рендерит <a>. Сноски (type="note") — как внутренние ссылки.
-func (r *renderer) renderLink(n *node) {
+// linkTags возвращает открывающий и закрывающий теги для <a>.
+// Сноски (type="note") — как внутренние ссылки.
+func linkTags(n *node) (open, closeTag string) {
 	href := strings.TrimSpace(n.attrs["href"])
 	kind := strings.ToLower(n.attrs["type"])
 	if strings.HasPrefix(href, "#") {
@@ -573,22 +694,16 @@ func (r *renderer) renderLink(n *node) {
 		if kind == "note" {
 			cls = "fb2-note-ref"
 		}
-		r.sb.WriteString(`<a class="` + cls + `" href="#` + escapeAttr(target) + `">`)
-		r.writeInline(n)
-		r.sb.WriteString("</a>")
-		return
+		return `<a class="` + cls + `" href="#` + escapeAttr(target) + `">`, "</a>"
 	}
 	if strings.HasPrefix(href, "http://") || strings.HasPrefix(href, "https://") {
-		r.sb.WriteString(`<a class="fb2-link" href="` + escapeAttr(href) + `" rel="noopener noreferrer" target="_blank">`)
-		r.writeInline(n)
-		r.sb.WriteString("</a>")
-		return
+		return `<a class="fb2-link" href="` + escapeAttr(href) + `" rel="noopener noreferrer" target="_blank">`, "</a>"
 	}
-	r.writeInline(n)
+	return "", ""
 }
 
 // renderNotes рендерит блок примечаний (<body name="notes">).
-func (r *renderer) renderNotes(n *node) {
+func (r *renderer) renderNotes(n *node) error {
 	type noteRef struct {
 		id   string
 		html string
@@ -601,6 +716,7 @@ func (r *renderer) renderNotes(n *node) {
 		id := c.attrs["id"]
 		var body strings.Builder
 		sub := &renderer{sb: &body, d: r.d, opt: r.opt, toc: r.toc}
+		var tasks []renderTask
 		for _, it := range c.content {
 			if it.elem == nil {
 				continue
@@ -609,12 +725,15 @@ func (r *renderer) renderNotes(n *node) {
 			if it.elem.name == "title" {
 				continue
 			}
-			sub.renderNode(it.elem, 0)
+			tasks = append(tasks, renderTask{kind: taskNode, node: it.elem, depth: 1})
+		}
+		if err := sub.run(tasks); err != nil {
+			return err
 		}
 		notes = append(notes, noteRef{id: id, html: body.String()})
 	}
 	if len(notes) == 0 {
-		return
+		return nil
 	}
 	sort.SliceStable(notes, func(i, j int) bool { return notes[i].id < notes[j].id })
 
@@ -628,6 +747,7 @@ func (r *renderer) renderNotes(n *node) {
 		r.sb.WriteString(`</aside>`)
 	}
 	r.sb.WriteString(`</section>`)
+	return nil
 }
 
 func hasElems(n *node) bool {

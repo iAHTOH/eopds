@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/iAHTOH/eopds/internal/media/bookformat"
 	"github.com/iAHTOH/eopds/internal/media/fb2"
@@ -73,13 +74,19 @@ func (s *DBStore) loadBookCover(ctx context.Context, id int64) (Cover, error) {
 	var c Cover
 	var data *meta.BookData
 	if strings.EqualFold(book.Format, "fb2") {
+		const coverTimeout = 15 * time.Second
+		extractCtx, cancel := context.WithTimeout(ctx, coverTimeout)
 		c, data, err = fb2.ExtractCover(func() (io.ReadCloser, error) {
 			src, err := s.openBookSource(book.Path, book.Filename, book.Format)
 			if err != nil {
 				return nil, err
 			}
-			return coverReader{ReadCloser: src.Reader, ctx: ctx}, nil
+			return coverReader{ReadCloser: src.Reader, ctx: extractCtx}, nil
 		}, needsBookMetadata(&book))
+		if err == nil && extractCtx.Err() != nil {
+			err = extractCtx.Err()
+		}
+		cancel()
 	} else {
 		src, openErr := s.openBookSource(book.Path, book.Filename, book.Format)
 		if openErr != nil {

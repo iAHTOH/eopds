@@ -1,5 +1,9 @@
 # Личные заметки ассистента / локальные артефакты — НЕ в git
 .agent-notes.local
+AUDIT_STAGE1.md
+AUDIT_STAGE2.md
+AUDIT_STAGE3.md
+AUDIT_STAGE4.md
 
 # Конфигурация с секретами (только корневой каталог-дамп, не код!)
 /config/

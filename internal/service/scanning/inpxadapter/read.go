@@ -155,10 +155,13 @@ func readOne(ctx context.Context, abs string, opts Options, res *Result, report 
 			if ctx.Err() != nil {
 				return nil
 			}
-			e, perr := r.Next()
+			e, perr := r.NextContext(ctx)
 			if perr != nil {
 				if errors.Is(perr, io.EOF) {
 					break
+				}
+				if ctx.Err() != nil {
+					return nil
 				}
 				continue // reported in the import pass
 			}
@@ -193,11 +196,14 @@ func readOne(ctx context.Context, abs string, opts Options, res *Result, report 
 		if ctx.Err() != nil {
 			return nil
 		}
-		e, perr := r.Next()
+		e, perr := r.NextContext(ctx)
 		if perr != nil {
 			// Конец индекса: inpx.Next сообщает io.EOF.
 			if errors.Is(perr, io.EOF) {
 				break
+			}
+			if ctx.Err() != nil {
+				return nil
 			}
 			report(abs, perr)
 			continue
