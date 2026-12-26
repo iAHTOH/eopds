@@ -8,6 +8,37 @@ import (
 	"github.com/iAHTOH/eopds/internal/platform/config"
 )
 
+// Зависшие активные статусы OTA от прошлого процесса сбрасываются при
+// старте, а завершённая ошибка (failed) сохраняется для истории попытки.
+func TestResetStaleOTAStatus(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("EOPDS_CONFIG_DIR", dir)
+	for _, phase := range []string{"starting", "pulling", "prepared"} {
+		if err := writeOTAStatus(phase, ""); err != nil {
+			t.Fatalf("writeOTAStatus(%s): %v", phase, err)
+		}
+		if st := readOTAStatus(); !st.active() {
+			t.Fatalf("статус %s должен быть активным: %+v", phase, st)
+		}
+		if err := ResetStaleOTAStatus(); err != nil {
+			t.Fatalf("ResetStaleOTAStatus(%s): %v", phase, err)
+		}
+		if st := readOTAStatus(); st.Phase != "idle" {
+			t.Fatalf("статус %s не сброшен: %+v", phase, st)
+		}
+	}
+
+	if err := writeOTAStatus("failed", "compose up failed"); err != nil {
+		t.Fatal(err)
+	}
+	if err := ResetStaleOTAStatus(); err != nil {
+		t.Fatal(err)
+	}
+	if st := readOTAStatus(); st.Phase != "failed" || st.Message != "compose up failed" {
+		t.Fatalf("failed-статус не должен сбрасываться при старте: %+v", st)
+	}
+}
+
 // Ошибка незавершённого OTA из прошлого запуска не должна появляться в новой сессии процесса.
 func TestUpdatePageOTAStaleFailureNotShown(t *testing.T) {
 	srv := newUpdateTestServer(t, config.DefaultUpdateCheckInterval)

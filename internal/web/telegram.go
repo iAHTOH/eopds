@@ -65,11 +65,19 @@ func (s *Server) replaceTelegramLocked(api telegramAPI, name string) {
 	}
 	ctx, cancel := context.WithCancel(s.telegramCtx)
 	done := make(chan struct{})
-	s.stopTelegram = func() { cancel(); <-done }
-	go func() {
+	if !s.GoBackground(func() {
 		defer close(done)
 		s.runTelegram(ctx, api, name)
-	}()
+	}) {
+		cancel()
+		close(done)
+		s.mu.Lock()
+		s.telegramConfigured = false
+		s.telegramUsername = ""
+		s.mu.Unlock()
+		return
+	}
+	s.stopTelegram = func() { cancel(); <-done }
 }
 
 func (s *Server) runTelegram(ctx context.Context, api telegramAPI, name string) {

@@ -388,6 +388,10 @@ func (s *Server) handleClearLibrary(w http.ResponseWriter, r *http.Request) {
 		uid = u.ID
 	}
 
-	go s.runClearBg(uid, resolveLang(r))
+	lang := resolveLang(r)
+	ctx := s.appContext()
+	if !s.GoBackground(func() { s.runClearBg(ctx, uid, lang) }) {
+		s.clear.finish(store.ClearResult{}, context.Canceled)
+	}
 	http.Redirect(w, r, back, http.StatusSeeOther)
 }

@@ -45,11 +45,17 @@ type RestoreResult struct {
 // onStage вызывается по ходу (может быть nil): safety, wipe, load, files.
 func Restore(ctx context.Context, st store.Store, opts RestoreOptions, onStage func(stage string)) (RestoreResult, error) {
 	var res RestoreResult
+	if err := ctx.Err(); err != nil {
+		return res, err
+	}
 	if opts.Path == "" {
 		return res, errors.New("backup: не указан файл копии")
 	}
 	data, meta, err := Load(opts.Path, opts.Password)
 	if err != nil {
+		return res, err
+	}
+	if err := ctx.Err(); err != nil {
 		return res, err
 	}
 	if !hasUsers(data) {
@@ -82,10 +88,16 @@ func Restore(ctx context.Context, st store.Store, opts RestoreOptions, onStage f
 		}
 	}
 
+	if err := ctx.Err(); err != nil {
+		return res, err
+	}
 	if onStage != nil {
 		onStage("restore")
 	}
 	if err := st.RestoreUserData(ctx, data); err != nil {
+		return res, err
+	}
+	if err := ctx.Err(); err != nil {
 		return res, err
 	}
 	if onStage != nil {

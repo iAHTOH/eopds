@@ -150,7 +150,7 @@ func (s *Server) handleSaveAutoUpdate(w http.ResponseWriter, r *http.Request) {
 
 // StartAutoUpdate запускает фоновый цикл автообновления до отмены ctx.
 func (s *Server) StartAutoUpdate(ctx context.Context) {
-	go func() {
+	s.GoBackground(func() {
 		ticker := time.NewTicker(autoUpdatePollInterval)
 		defer ticker.Stop()
 		for {
@@ -161,7 +161,7 @@ func (s *Server) StartAutoUpdate(ctx context.Context) {
 				s.autoUpdateTick(ctx)
 			}
 		}
-	}()
+	})
 }
 
 // inAutoUpdateWindow сообщает, попадает ли момент времени в ночное окно
@@ -238,18 +238,35 @@ func (s *Server) autoUpdateStep(ctx context.Context, now time.Time) {
 	}
 	s.log.Info("автообновление: применяем", "версия", st.LatestVersion, "docker", ota)
 	if ota {
-		if _, err := s.startDockerOTA(ctx, true); err != nil {
+		version := st.LatestVersion
+		_, err := s.startDockerOTAWithResult(ctx, true, func(phase, message string) {
+			// Результат приходит уже после завершения helper'а: фиксируем
+			// реальный исход (done/failed), а не факт запуска.
+			cbCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+			defer cancel()
+			if phase == "done" {
+				_ = storeOTAAttemptDetail("")
+				s.logEvent(cbCtx, store.EventInfo, eventUpdateApplied,
+					map[string]string{"version": version})
+				return
+			}
+			s.log.Warn("автообновление: OTA завершилась неудачей", "version", version, "error", message)
+			if message != "" {
+				_ = storeOTAAttemptDetail(message)
+			}
+			s.markAutoUpdateFailed(cbCtx, version)
+		})
+		if err != nil {
 			if errors.Is(err, ErrDockerRunning) {
 				return // идёт другая операция обновления (ручная)
 			}
 			s.log.Warn("автообновление: запуск OTA", "err", err)
 			_ = storeOTAAttemptDetail(err.Error())
-			s.markAutoUpdateFailed(ctx, st.LatestVersion)
+			s.markAutoUpdateFailed(ctx, version)
 			return
 		}
-		_ = storeOTAAttemptDetail("")
-		s.logEvent(ctx, store.EventInfo, eventUpdateApplied,
-			map[string]string{"version": st.LatestVersion})
+		// Событие update.applied и очистка прошлой неудачи — только в
+		// callback watchOTA после фактического завершения helper'а.
 		return
 	}
 	if err := upd.Apply(ctx); err != nil {

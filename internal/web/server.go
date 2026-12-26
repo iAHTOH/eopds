@@ -114,6 +114,15 @@ type Server struct {
 
 	// Кеш списка голосов сервера синтеза: адрес -> голоса и время чтения.
 	speechVoices speechVoiceCache
+
+	// appCtx — общий контекст жизненного цикла фоновых задач, отменяемый
+	// при остановке процесса. Защищён mu.
+	appCtx context.Context
+	// bgMu/bgWG учитывают все фоновые goroutine, чтобы при остановке
+	// дождаться их завершения до закрытия БД.
+	bgMu      sync.Mutex
+	bgWG      sync.WaitGroup
+	bgClosing bool
 }
 
 // New создаёт сервер и строит наборы шаблонов.
@@ -194,6 +203,73 @@ func (s *Server) getStore() store.Store {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.store
+}
+
+// SetAppContext задаёт общий контекст жизненного цикла фоновых задач.
+// Должен вызываться один раз при старте процесса (до запуска воркеров).
+func (s *Server) SetAppContext(ctx context.Context) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	s.mu.Lock()
+	s.appCtx = ctx
+	s.mu.Unlock()
+}
+
+// appContext возвращает общий контекст жизненного цикла. Если он не задан
+// (например, в юнит-тестах), используется context.Background().
+func (s *Server) appContext() context.Context {
+	s.mu.RLock()
+	ctx := s.appCtx
+	s.mu.RUnlock()
+	if ctx == nil {
+		return context.Background()
+	}
+	return ctx
+}
+
+// GoBackground запускает фоновую задачу под учётом Server. Возвращает false,
+// если сервер уже остановился и новые фоновые задачи не принимаются.
+func (s *Server) GoBackground(fn func()) bool {
+	s.bgMu.Lock()
+	if s.bgClosing {
+		s.bgMu.Unlock()
+		return false
+	}
+	s.bgWG.Add(1)
+	s.bgMu.Unlock()
+	go func() {
+		defer s.bgWG.Done()
+		fn()
+	}()
+	return true
+}
+
+// backgroundClosing сообщает, что приём новых фоновых задач закрыт.
+func (s *Server) backgroundClosing() bool {
+	s.bgMu.Lock()
+	defer s.bgMu.Unlock()
+	return s.bgClosing
+}
+
+// WaitBackground закрывает приём новых фоновых задач и ждёт завершения уже
+// запущенных. Если ctx отменён раньше, возвращает его ошибку (ожидание можно
+// продолжить повторным вызовом).
+func (s *Server) WaitBackground(ctx context.Context) error {
+	s.bgMu.Lock()
+	s.bgClosing = true
+	s.bgMu.Unlock()
+	done := make(chan struct{})
+	go func() {
+		s.bgWG.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 func (s *Server) Handler() http.Handler {

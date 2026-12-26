@@ -485,7 +485,7 @@ func (s *Server) handleBackupRun(w http.ResponseWriter, r *http.Request) {
 // startBackupCopy запускает копирование в фоне. Мьютекс состояния уже
 // захвачен вызывающим (begin).
 func (s *Server) startBackupCopy(st store.Store, trigger string) {
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(s.appContext())
 	s.backup.mu.Lock()
 	s.backup.cancel = cancel
 	s.backup.mu.Unlock()
@@ -500,7 +500,7 @@ func (s *Server) startBackupCopy(st store.Store, trigger string) {
 		Now:        time.Now().UTC(),
 	}
 	started := time.Now()
-	go func() {
+	if !s.GoBackground(func() {
 		defer cancel()
 		res, err := backup.Create(ctx, st, opts)
 		s.backup.finishCopy(res, err)
@@ -525,8 +525,13 @@ func (s *Server) startBackupCopy(st store.Store, trigger string) {
 				"пользователей", last.Users, "книг", last.Books, "строк", last.Rows,
 				"файлов", last.Files, "trigger", trigger)
 		}
-		storeBackupLastRun(context.Background(), st, last)
-	}()
+		summaryCtx, summaryCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer summaryCancel()
+		storeBackupLastRun(summaryCtx, st, last)
+	}) {
+		cancel()
+		s.backup.finishCopy(backup.Result{}, context.Canceled)
+	}
 }
 
 // countUsersInCopy — число пользователей в готовой копии (для отчёта).
@@ -558,12 +563,12 @@ func (s *Server) handleBackupVerify(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, back+"&bk=busy", http.StatusSeeOther)
 		return
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(s.appContext())
 	s.backup.mu.Lock()
 	s.backup.cancel = cancel
 	s.backup.mu.Unlock()
 	settings := loadBackupSettings(ctx, st, backupDefaults{Dir: s.cfg.BackupStorage()})
-	go func() {
+	if !s.GoBackground(func() {
 		defer cancel()
 		issues, err := backup.Verify(ctx, settings.Dir, settings.Password, func(done, total int) {
 			s.backup.setProgress(done, total)
@@ -574,7 +579,12 @@ func (s *Server) handleBackupVerify(w http.ResponseWriter, r *http.Request) {
 		} else {
 			s.log.Info("проверка копий завершена", "замечаний", len(issues))
 		}
-	}()
+	}) {
+		cancel()
+		s.backup.finishVerify(nil, context.Canceled)
+		http.Redirect(w, r, back+"&bk=failed", http.StatusSeeOther)
+		return
+	}
 	http.Redirect(w, r, back+"&bk=verify_started", http.StatusSeeOther)
 }
 
@@ -614,7 +624,7 @@ func (s *Server) handleBackupRestore(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, back+"&bk=busy", http.StatusSeeOther)
 		return
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(s.appContext())
 	s.backup.mu.Lock()
 	s.backup.cancel = cancel
 	s.backup.mu.Unlock()
@@ -628,7 +638,7 @@ func (s *Server) handleBackupRestore(w http.ResponseWriter, r *http.Request) {
 		Instance:   instanceID,
 		Now:        time.Now().UTC(),
 	}
-	go func() {
+	if !s.GoBackground(func() {
 		defer cancel()
 		res, err := backup.Restore(ctx, st, opts, s.backup.setStage)
 		s.backup.finishRestore(res, err)
@@ -638,7 +648,12 @@ func (s *Server) handleBackupRestore(w http.ResponseWriter, r *http.Request) {
 			s.log.Info("восстановление копии завершено", "файл", name,
 				"пользователей", res.Users, "книг", res.Books, "страховочная", res.Safety)
 		}
-	}()
+	}) {
+		cancel()
+		s.backup.finishRestore(backup.RestoreResult{}, context.Canceled)
+		http.Redirect(w, r, back+"&bk=failed", http.StatusSeeOther)
+		return
+	}
 	http.Redirect(w, r, back+"&bk=restore_started", http.StatusSeeOther)
 }
 
@@ -877,7 +892,7 @@ func backupDue(now time.Time, sched *cron.Schedule, base time.Time) bool {
 // минуту он проверяет расписание резервных копий и расписание сканирования.
 // Оба расписания задаются выражением cron в настройках своих разделов.
 func (s *Server) StartSchedules(ctx context.Context) {
-	go func() {
+	s.GoBackground(func() {
 		ticker := time.NewTicker(time.Minute)
 		defer ticker.Stop()
 		for {
@@ -891,7 +906,7 @@ func (s *Server) StartSchedules(ctx context.Context) {
 				s.scanTick(ctx, now)
 			}
 		}
-	}()
+	})
 }
 
 // backupTick — один шаг расписания.

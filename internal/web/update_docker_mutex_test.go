@@ -42,6 +42,11 @@ func fakeDockerAPI(t *testing.T, createStatus, startStatus int) *httptest.Server
 				}},
 			}
 			_ = json.NewEncoder(w).Encode(cfg)
+		case strings.HasSuffix(p, "/json") && strings.Contains(p, "/containers/helper"):
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"Id":    "helper0000000000000000000000000000000000000000000000000000000000",
+				"State": map[string]any{"Running": true, "Status": "running"},
+			})
 		case strings.HasSuffix(p, "/images/create"):
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write([]byte(`{"status":"Done"}`))
@@ -159,5 +164,89 @@ func TestOTAFailedReasonSurvivesLock(t *testing.T) {
 	}
 	if info, err := os.Stat(dir + "/.ota-status"); err != nil || info.Size() == 0 {
 		t.Fatalf("файл статуса: %v", err)
+	}
+}
+
+// panic в watcher не должен навсегда оставлять otaMu занятым: recover пишет
+// failed-статус, а defer освобождает мьютекс.
+type panicRoundTripper struct{}
+
+func (panicRoundTripper) RoundTrip(*http.Request) (*http.Response, error) {
+	panic("roundtrip panic")
+}
+
+func TestWatchOTAReleasesMutexOnPanic(t *testing.T) {
+	srv := newUpdateTestServer(t, 0)
+	t.Setenv("EOPDS_CONFIG_DIR", srv.cfg.ConfigDir)
+	old := otaWatchInterval
+	otaWatchInterval = time.Millisecond
+	defer func() { otaWatchInterval = old }()
+
+	if err := writeOTAStatus("failed", "init"); err != nil {
+		t.Fatal(err)
+	}
+	c := &dockerClient{
+		client: &http.Client{Transport: panicRoundTripper{}},
+		host:   "http://docker",
+		apiVer: "1.43",
+	}
+	srv.otaMu.Lock()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		srv.watchOTA(c, "helper1", nil)
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("watchOTA не завершился после паники")
+	}
+	if !srv.otaMu.TryLock() {
+		t.Fatal("otaMu остался занят после паники в watchOTA")
+	}
+	srv.otaMu.Unlock()
+	if st := readOTAStatus(); st.Phase != "failed" || !strings.Contains(st.Message, "внутренняя ошибка OTA") {
+		t.Fatalf("после паники ожидался failed-статус, получен %+v", st)
+	}
+}
+
+// watchOTA сообщает реальный итог операции (failed/done) в callback
+// автообновления, а не только факт запуска helper'а.
+func TestWatchOTAReportsFinalOutcome(t *testing.T) {
+	api := fakeDockerAPI(t, http.StatusCreated, http.StatusNoContent)
+	defer api.Close()
+	srv := setupOTATest(t, api)
+	old := otaWatchInterval
+	otaWatchInterval = 10 * time.Millisecond
+	defer func() { otaWatchInterval = old }()
+
+	type outcome struct{ phase, message string }
+	calls := make(chan outcome, 1)
+	if _, err := srv.startDockerOTAWithResult(t.Context(), false, func(phase, message string) {
+		calls <- outcome{phase, message}
+	}); err != nil {
+		t.Fatalf("startDockerOTAWithResult: %v", err)
+	}
+	if err := writeOTAStatus("failed", "compose up failed (rc=1)"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case got := <-calls:
+		if got.phase != "failed" || !strings.Contains(got.message, "compose up failed") {
+			t.Fatalf("callback получил %+v", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("callback не получил результат OTA")
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		if srv.otaMu.TryLock() {
+			srv.otaMu.Unlock()
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("otaMu не освободился после результата OTA")
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 }

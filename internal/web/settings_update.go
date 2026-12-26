@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -29,19 +30,6 @@ import (
 func (s *Server) updateData(r *http.Request, data map[string]any) {
 	ota := readOTAStatus()
 	flash := r.URL.Query().Get("upd")
-
-	// «failed» от прошлого запуска процесса (попытка падала ДО пересоздания,
-	// страницу отдал тот же процесс) — переносим подробную ошибку в
-	// «прошлую попытку» и гасим файл статуса. Иначе после перезапуска с
-	// исправленным кодом висит старая ошибка, будто она случилась сейчас.
-	if ota.Phase == "failed" && flash == "" {
-		if msg := strings.TrimSpace(ota.Message); msg != "" {
-			_ = storeOTAAttemptDetail(msg)
-		}
-		// Файл статуса не перезаписываем (он может быть чужого владельца),
-		// а опираемся на оставшийся «failed» + текст причины: страница
-		// покажет «прошлую попытку» и без записи в файл.
-	}
 
 	st, enabled := s.UpdateStatus()
 	data["UpdEnabled"] = enabled
@@ -85,11 +73,14 @@ func (s *Server) updateData(r *http.Request, data map[string]any) {
 	}
 	// Причина последней неудачи OTA (текст плашки для неуспешных кодов).
 	attempt := readOTAAttemptDetail()
-	// Незавершённая неудачная попытка (status=failed, но это НЕ результат
-	// текущего запроса) — показываем отдельной спокойной строкой «прошлая
-	// попытка». Иначе после перезапуска контейнера с исправленным кодом
-	// пользователь видит старую ошибку старого процесса, будто она только
-	// что произошла. Успешное действие сбрасывает пометку.
+	// «failed» от прошлого запуска процесса показываем спокойной строкой
+	// «прошлая попытка», не записывая файлы из GET-обработчика. Успешное
+	// действие сбрасывает пометку.
+	if ota.Phase == "failed" && flash == "" && strings.TrimSpace(ota.Message) != "" {
+		if strings.TrimSpace(attempt) == "" {
+			attempt = strings.TrimSpace(ota.Message)
+		}
+	}
 	if flash == "" || flash == "applied" || flash == "latest" || flash == "found" {
 		data["UpdOTAAttempt"] = attempt
 	}
@@ -152,6 +143,8 @@ func otaAttemptDetailPath() string {
 }
 
 // storeOTAAttemptDetail сохраняет причину неудачи (пустая строка — сброс).
+// Файл содержит внутренние пути/ошибки Docker, поэтому создаётся атомарно
+// с правами 0600 (как и файлы статуса/журнала helper'а).
 func storeOTAAttemptDetail(msg string) error {
 	p := otaAttemptDetailPath()
 	if strings.TrimSpace(msg) == "" {
@@ -160,7 +153,21 @@ func storeOTAAttemptDetail(msg string) error {
 		}
 		return nil
 	}
-	return os.WriteFile(p, []byte(msg+"\n"), 0o644)
+	f, err := os.CreateTemp(filepath.Dir(p), ".ota-attempt-*")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	defer os.Remove(tmp)
+	if err := f.Chmod(0o600); err != nil {
+		_ = f.Close()
+		return err
+	}
+	_, writeErr := f.WriteString(msg + "\n")
+	if err := errors.Join(writeErr, f.Close()); err != nil {
+		return err
+	}
+	return os.Rename(tmp, p)
 }
 
 func readOTAAttemptDetail() string {

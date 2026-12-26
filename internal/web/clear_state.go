@@ -123,13 +123,12 @@ var clearStageNames = map[string]string{
 }
 
 // runClearBg выполняет очистку библиотеки в фоне, обновляя этапы.
-func (s *Server) runClearBg(uid int64, lang string) {
+func (s *Server) runClearBg(ctx context.Context, uid int64, lang string) {
 	st := s.getStore()
 	if st == nil {
 		s.clear.finish(store.ClearResult{}, nil)
 		return
 	}
-	ctx := context.Background()
 
 	res, err := st.ClearLibraryProgress(ctx, func(stage string) {
 		c := s.clear
@@ -146,10 +145,15 @@ func (s *Server) runClearBg(uid int64, lang string) {
 		return
 	}
 
-	if serr := st.SetSetting(ctx, scanLastKey, "", uid); serr != nil {
+	// Итоговые записи выполняем с собственным ограниченным контекстом:
+	// к моменту завершения очистки общий ctx может быть уже отменён при
+	// остановке, но БД ещё открыта до окончания фоновых задач.
+	summaryCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if serr := st.SetSetting(summaryCtx, scanLastKey, "", uid); serr != nil {
 		s.log.Warn("settings: reset scan summary", "err", serr)
 	}
-	s.logEvent(ctx, store.EventWarn, "lib.clear", map[string]string{
+	s.logEvent(summaryCtx, store.EventWarn, "lib.clear", map[string]string{
 		"books": strconv.FormatInt(res.Books, 10),
 	})
 	s.log.Info("библиотека очищена", "books", res.Books, "authors", res.Authors)

@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -107,44 +108,96 @@ func serve() error {
 		Level: srv.SlogLevelVar(),
 	}))
 
+	// Единый контекст жизненного цикла фоновых задач: отменяется по
+	// SIGINT/SIGTERM (и при любом завершении serve). Все воркеры и фоновые
+	// операции получают его производные, а перед закрытием БД мы ждём их
+	// завершения.
+	appCtx, cancelApp := context.WithCancel(context.Background())
+	defer cancelApp()
+	srv.SetAppContext(appCtx)
+
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+	defer signal.Stop(sigCh)
+	go func() {
+		select {
+		case <-sigCh:
+			// После первого сигнала сбрасываем перехват: повторный SIGINT/
+			// SIGTERM завершит процесс принудительно, если застрял shutdown.
+			signal.Stop(sigCh)
+			signal.Reset(syscall.SIGINT, syscall.SIGTERM)
+			cancelApp()
+		case <-appCtx.Done():
+			signal.Stop(sigCh)
+		}
+	}()
+
+	// Зависший активный статус OTA от предыдущего процесса не должен
+	// блокировать новую операцию или показывать «идёт обновление».
+	if err := web.ResetStaleOTAStatus(); err != nil {
+		log.Warn("OTA: сброс статуса предыдущего запуска", "err", err)
+	}
+
 	// Пытаемся подключиться к БД (если сконфигурирована). Ошибка подключения
 	// не фатальна: сервер поднимется и покажет мастер установки/ошибку.
 	// Делаем несколько попыток — контейнер БД может стартовать параллельно.
-	ctx := context.Background()
 	var st store.Store
 	if config.Configured(cfg) {
-		st, err = openWithRetry(ctx, cfg, log, 15, 2*time.Second)
+		st, err = openWithRetry(appCtx, cfg, log, 15, 2*time.Second)
 	}
-	// Фоновая проверка обновлений: живёт до остановки процесса (ctxUpdate).
-	ctxUpdate, cancelUpdate := context.WithCancel(context.Background())
-	defer cancelUpdate()
+	if st == nil && err != nil && appCtx.Err() != nil {
+		log.Info("запуск остановлен до подключения БД")
+		return nil
+	}
+	var closeOnce sync.Once
+	closeStore := func() error {
+		var closeErr error
+		closeOnce.Do(func() {
+			if st != nil {
+				if err := st.Close(); err != nil {
+					closeErr = err
+					log.Warn("закрытие БД", "err", err)
+				}
+			}
+		})
+		return closeErr
+	}
+	// Страховочный порядок на случай раннего выхода: сначала отмена и
+	// ожидание фоновых задач, только потом закрытие БД.
+	defer func() {
+		cancelApp()
+		waitCtx, waitCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer waitCancel()
+		_ = srv.WaitBackground(waitCtx)
+		_ = closeStore()
+	}()
+
 	if st != nil {
-		defer st.Close()
 		srv.SetStore(st)
 		// Настройки журнала из БД («Настройки → Журнал») поверх ENV/конфига:
 		// то, что выбрал администратор в вебе, переживает перезапуск.
-		if err := srv.LoadLogSettings(ctx); err != nil {
+		if err := srv.LoadLogSettings(appCtx); err != nil {
 			log.Warn("настройки журнала", "err", err)
 		}
 		// Автообновление («Настройки → Обновления»): настройка и версия,
 		// на которой попытка уже падала, — из БД, переживают пересоздание.
-		if err := srv.LoadUpdateSettings(ctx); err != nil {
+		if err := srv.LoadUpdateSettings(appCtx); err != nil {
 			log.Warn("настройки автообновления", "err", err)
 		}
 		log.Info("БД подключена", "type", cfg.DBType, "version", version.String())
 		// Применяем config.json (root-администратор, каталоги сканирования).
-		if err := srv.ApplyConfigOnStart(ctx); err != nil {
+		if err := srv.ApplyConfigOnStart(appCtx); err != nil {
 			log.Warn("применение конфигурации", "err", err)
 		}
-		installed, _ := st.IsInstalled(ctx)
+		installed, _ := st.IsInstalled(appCtx)
 		if installed {
 			st.StartPageCache()
 			// Ключи содержимого книг (internal/media/contentkey) появились
 			// позже самих книг: у старых записей и у книг из INPX-индекса
 			// они пусты. Досчитываем в фоне, порциями, с паузой, чтобы не
 			// занимать диск; цикл сам завершится, когда считать будет нечего.
-			go func() {
-				stats, err := contentkeys.Run(ctxUpdate, st, contentkeys.Options{
+			srv.GoBackground(func() {
+				stats, err := contentkeys.Run(appCtx, st, contentkeys.Options{
 					Batch:      100,
 					Pause:      500 * time.Millisecond,
 					StartDelay: 30 * time.Second,
@@ -157,7 +210,7 @@ func serve() error {
 					log.Info("ключи содержимого", "ключей", stats.Keyed,
 						"дубликатов", stats.Duplicates, "без файла", stats.Missing, "ошибок", stats.Errors)
 				}
-			}()
+			})
 		}
 		if !installed {
 			log.Info("система не установлена — требуется мастер установки")
@@ -166,40 +219,145 @@ func serve() error {
 		log.Info("БД не подключена, откроется мастер установки", "reason", err)
 	}
 	// Апдейтер не зависит от БД: проверка релизов работает и до установки.
-	if !srv.StartUpdater(ctxUpdate) {
+	if !srv.StartUpdater(appCtx) {
 		log.Info("самообновление неактивно", "interval", cfg.UpdateCheckInterval.String())
 	}
 	// Расписания резервного копирования и сканирования библиотеки (разделы
 	// «Настройки → Резервное копирование» и «Настройки → Сканирование»):
 	// выражения cron, проверяются раз в минуту.
-	srv.StartSchedules(ctxUpdate)
+	srv.StartSchedules(appCtx)
 	// Автоустановка обновлений (если включена в «Настройки → Обновления»):
 	// работает в ночном окне, сеть без нужды не трогает.
-	srv.StartAutoUpdate(ctxUpdate)
-	stopTelegram := srv.StartTelegram(ctxUpdate)
-	defer stopTelegram()
-	stopWhatsApp := srv.StartWhatsApp(ctxUpdate)
-	defer stopWhatsApp()
+	srv.StartAutoUpdate(appCtx)
+	stopTelegram := srv.StartTelegram(appCtx)
+	stopWhatsApp := srv.StartWhatsApp(appCtx)
 	// При установке через веб-интерфейс БД появится уже после старта сервера.
-	stopMaintenance := srv.StartMaintenance(ctxUpdate)
-	defer stopMaintenance()
+	stopMaintenance := srv.StartMaintenance(appCtx)
 
-	return runHTTP(cfg, srv, log)
+	stopWorkers := func() {
+		stopTelegram()
+		stopWhatsApp()
+		stopMaintenance()
+	}
+	waitBackground := func() error {
+		return srv.WaitBackground(context.Background())
+	}
+	return runHTTP(appCtx, cancelApp, stopWorkers, waitBackground, closeStore, cfg, srv, log)
 }
 
-func runHTTP(cfg config.Config, srv *web.Server, log *slog.Logger) error {
-	httpSrv := &http.Server{
+const (
+	httpReadHeaderTimeout = 10 * time.Second
+	// ReadTimeout ограничивает чтение запроса (заголовки и тело) в production.
+	httpReadTimeout = 60 * time.Second
+	// WriteTimeout должен позволять длительные скачивания книг/резервных
+	// копий и конвертации, но не быть бесконечным.
+	httpWriteTimeout   = 30 * time.Minute
+	httpIdleTimeout    = 2 * time.Minute
+	httpMaxHeaderBytes = 64 << 10
+	// httpShutdownTimeout — бюджет остановки HTTP меньше стандартного Docker
+	// stop grace (10 с), чтобы осталось время на воркеры и закрытие БД.
+	httpShutdownTimeout = 7 * time.Second
+)
+
+func newHTTPServer(cfg config.Config, handler http.Handler) *http.Server {
+	srv := &http.Server{
 		Addr:              cfg.Addr,
-		Handler:           srv.Handler(),
-		ReadHeaderTimeout: 10 * time.Second,
+		Handler:           handler,
+		ReadHeaderTimeout: httpReadHeaderTimeout,
+		ReadTimeout:       httpReadTimeout,
+		WriteTimeout:      httpWriteTimeout,
+		IdleTimeout:       httpIdleTimeout,
+		MaxHeaderBytes:    httpMaxHeaderBytes,
+	}
+	if cfg.DemoMode {
+		srv.ReadTimeout = 20 * time.Second
+		srv.WriteTimeout = 30 * time.Second
+		srv.IdleTimeout = 30 * time.Second
+		srv.MaxHeaderBytes = 16 << 10
+	}
+	return srv
+}
+
+type shutdownHooks struct {
+	cancel         context.CancelFunc
+	httpShutdown   func(context.Context) error
+	httpClose      func() error
+	stopWorkers    func()
+	waitBackground func() error
+	closeStore     func() error
+}
+
+// shutdownApp отменяет общий контекст, одновременно останавливает HTTP и
+// фоновые воркеры, а закрывает БД только строго после их завершения.
+func shutdownApp(hooks shutdownHooks, httpBudget time.Duration, log *slog.Logger) error {
+	if hooks.cancel != nil {
+		hooks.cancel()
+	}
+	var errs []error
+	if httpBudget <= 0 {
+		httpBudget = httpShutdownTimeout
 	}
 
-	if cfg.DemoMode {
-		httpSrv.ReadTimeout = 20 * time.Second
-		httpSrv.WriteTimeout = 30 * time.Second
-		httpSrv.IdleTimeout = 30 * time.Second
-		httpSrv.MaxHeaderBytes = 16 << 10
+	httpCtx, cancelHTTP := context.WithTimeout(context.Background(), httpBudget)
+	defer cancelHTTP()
+	httpDone := make(chan error, 1)
+	go func() {
+		if hooks.httpShutdown == nil {
+			httpDone <- nil
+			return
+		}
+		httpDone <- hooks.httpShutdown(httpCtx)
+	}()
+
+	bgDone := make(chan error, 1)
+	go func() {
+		if hooks.stopWorkers != nil {
+			hooks.stopWorkers()
+		}
+		if hooks.waitBackground != nil {
+			bgDone <- hooks.waitBackground()
+			return
+		}
+		bgDone <- nil
+	}()
+
+	if err := <-httpDone; err != nil {
+		if hooks.httpClose != nil {
+			if cerr := hooks.httpClose(); cerr != nil && !errors.Is(cerr, http.ErrServerClosed) {
+				errs = append(errs, fmt.Errorf("HTTP close: %w", cerr))
+			}
+		}
+		errs = append(errs, fmt.Errorf("HTTP shutdown: %w", err))
 	}
+
+	timer := time.NewTimer(httpBudget)
+	defer timer.Stop()
+	for {
+		select {
+		case err := <-bgDone:
+			if err != nil {
+				errs = append(errs, fmt.Errorf("ожидание фоновых задач: %w", err))
+			}
+			goto closeStore
+		case <-timer.C:
+			if log != nil {
+				log.Warn("остановка: фоновые задачи всё ещё выполняются")
+			}
+			timer.Reset(httpBudget)
+		}
+	}
+
+closeStore:
+	if hooks.closeStore != nil {
+		if err := hooks.closeStore(); err != nil {
+			errs = append(errs, fmt.Errorf("закрытие БД: %w", err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func runHTTP(ctx context.Context, cancel context.CancelFunc, stopWorkers func(), waitBackground func() error, closeStore func() error, cfg config.Config, srv *web.Server, log *slog.Logger) error {
+	httpSrv := newHTTPServer(cfg, srv.Handler())
 
 	errCh := make(chan error, 1)
 	go func() {
@@ -209,20 +367,26 @@ func runHTTP(cfg config.Config, srv *web.Server, log *slog.Logger) error {
 		}
 	}()
 
-	// Ожидание сигнала завершения или ошибки сервера.
-	sig := make(chan os.Signal, 1)
-	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
-
+	var runErr error
 	select {
 	case err := <-errCh:
-		return err
-	case <-sig:
+		runErr = err
+	case <-ctx.Done():
 		log.Info("остановка по сигналу")
 	}
-
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	return httpSrv.Shutdown(shutdownCtx)
+	shutdownErr := shutdownApp(shutdownHooks{
+		cancel:       cancel,
+		httpShutdown: httpSrv.Shutdown,
+		httpClose:    httpSrv.Close,
+		stopWorkers: func() {
+			if stopWorkers != nil {
+				stopWorkers()
+			}
+		},
+		waitBackground: waitBackground,
+		closeStore:     closeStore,
+	}, httpShutdownTimeout, log)
+	return errors.Join(runErr, shutdownErr)
 }
 
 // openWithRetry пытается открыть БД attempts раз с паузой delay между попытками.

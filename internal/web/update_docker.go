@@ -30,6 +30,18 @@ var ErrDockerRunning = errors.New("admin: docker update already in progress")
 // ErrLocalImage — образ собран локально без репозитория: pull не поможет.
 var ErrLocalImage = errors.New("admin: locally built image without repository")
 
+const (
+	dockerPullTimeout    = 15 * time.Minute
+	dockerCreateTimeout  = 2 * time.Minute
+	dockerStartTimeout   = 2 * time.Minute
+	dockerRemoveTimeout  = 30 * time.Second
+	dockerInspectTimeout = 10 * time.Second
+	otaWatchTimeout      = 10 * time.Minute
+)
+
+// otaWatchInterval — период опроса статуса helper'а (переменная для тестов).
+var otaWatchInterval = 2 * time.Second
+
 type dockerEnv struct {
 	// Project — имя compose-проекта (com.docker.compose.project).
 	Project string
@@ -72,6 +84,10 @@ type dockerContainerInfo struct {
 		Source      string `json:"Source"`
 		Destination string `json:"Destination"`
 	} `json:"Mounts"`
+	State struct {
+		Running bool   `json:"Running"`
+		Status  string `json:"Status"`
+	} `json:"State"`
 }
 
 // dockerClient использует Docker API по Unix-сокету или TCP, заданному в DOCKER_HOST.
@@ -151,7 +167,10 @@ func (c *dockerClient) detectVersion(ctx context.Context) error {
 }
 
 func (c *dockerClient) inspect(ctx context.Context, id string) (*dockerContainerInfo, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.url("/containers/"+id+"/json"), nil)
+	ctx, cancel := context.WithTimeout(ctx, dockerInspectTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
+		c.url("/containers/"+url.PathEscape(id)+"/json"), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -188,9 +207,8 @@ type dockerHostConfig struct {
 }
 
 // Docker Engine не скачивает образ при создании контейнера, поэтому pullImage делает это явно.
-// Вызывающий код может продолжить с локальной копией, если загрузка не удалась.
 func (c *dockerClient) pullImage(ctx context.Context, ref string) error {
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, dockerPullTimeout)
 	defer cancel()
 	q := url.Values{}
 	q.Set("fromImage", ref)
@@ -207,25 +225,72 @@ func (c *dockerClient) pullImage(ctx context.Context, ref string) error {
 		return fmt.Errorf("%w: %v", ErrDockerUnavailable, err)
 	}
 	defer resp.Body.Close()
-	// Ответ — поток прогресса (JSON-кадры); дочитываем и выбрасываем.
-	_, _ = io.Copy(io.Discard, resp.Body)
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("docker pull %s: status %d", ref, resp.StatusCode)
 	}
+	// Docker при ошибке pull нередко возвращает 200 OK с JSON-кадром
+	// {"error":...}/{"errorDetail":{"message":...}} или обрывает поток.
+	// Разбираем весь поток прогресса и считаем успехом только корректный
+	// завершённый поток без ошибок.
+	type pullEvent struct {
+		Error       string          `json:"error"`
+		ErrorDetail json.RawMessage `json:"errorDetail"`
+	}
+	dec := json.NewDecoder(resp.Body)
+	sawEvent := false
+	for {
+		var ev pullEvent
+		if err := dec.Decode(&ev); err != nil {
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			return fmt.Errorf("docker pull %s: чтение ответа: %w", ref, err)
+		}
+		sawEvent = true
+		if msg := pullEventError(ev.Error, ev.ErrorDetail); msg != "" {
+			return fmt.Errorf("docker pull %s: %s", ref, msg)
+		}
+	}
+	if !sawEvent {
+		return fmt.Errorf("docker pull %s: пустой ответ демона", ref)
+	}
 	return nil
+}
+
+func pullEventError(errText string, detail json.RawMessage) string {
+	if s := strings.TrimSpace(errText); s != "" {
+		return s
+	}
+	if len(detail) == 0 || string(detail) == "null" {
+		return ""
+	}
+	var obj struct {
+		Message string `json:"message"`
+	}
+	if json.Unmarshal(detail, &obj) == nil && strings.TrimSpace(obj.Message) != "" {
+		return strings.TrimSpace(obj.Message)
+	}
+	var raw string
+	if json.Unmarshal(detail, &raw) == nil && strings.TrimSpace(raw) != "" {
+		return strings.TrimSpace(raw)
+	}
+	return strings.Trim(strings.TrimSpace(string(detail)), `"`)
 }
 
 // createAndStart запускает helper-контейнер и возвращает его id.
 func (c *dockerClient) createAndStart(ctx context.Context, req *dockerCreateRequest) (string, error) {
 	// Клиент без общего таймаута: на свежем образе create/start включают
-	// создание RW-слоя и распаковку (может занять минуты).
+	// создание RW-слоя и распаковку (может занять минуты). Каждый вызов
+	// ограничен собственным таймаутом операции.
 	client := &http.Client{Transport: c.client.Transport}
 	defer client.CloseIdleConnections()
 	body, err := json.Marshal(req)
 	if err != nil {
 		return "", err
 	}
-	hreq, err := http.NewRequestWithContext(ctx, http.MethodPost,
+	createCtx, cancelCreate := context.WithTimeout(ctx, dockerCreateTimeout)
+	defer cancelCreate()
+	hreq, err := http.NewRequestWithContext(createCtx, http.MethodPost,
 		c.url("/containers/create"), strings.NewReader(string(body)))
 	if err != nil {
 		return "", err
@@ -235,34 +300,43 @@ func (c *dockerClient) createAndStart(ctx context.Context, req *dockerCreateRequ
 	if err != nil {
 		return "", err
 	}
-	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusCreated {
 		var msg struct {
 			Message string `json:"message"`
 		}
 		_ = json.NewDecoder(resp.Body).Decode(&msg)
+		resp.Body.Close()
 		return "", fmt.Errorf("docker create: status %d: %s", resp.StatusCode, msg.Message)
 	}
 	var created struct {
 		ID string `json:"Id"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&created); err != nil {
+	err = json.NewDecoder(resp.Body).Decode(&created)
+	resp.Body.Close()
+	if err != nil {
 		return "", err
 	}
 	if created.ID == "" {
 		return "", errors.New("docker create: empty id")
 	}
-	sreq, err := http.NewRequestWithContext(ctx, http.MethodPost,
-		c.url("/containers/"+created.ID+"/start"), nil)
+	cancelCreate()
+
+	startCtx, cancelStart := context.WithTimeout(ctx, dockerStartTimeout)
+	defer cancelStart()
+	sreq, err := http.NewRequestWithContext(startCtx, http.MethodPost,
+		c.url("/containers/"+url.PathEscape(created.ID)+"/start"), nil)
 	if err != nil {
+		c.removeBestEffort(context.WithoutCancel(ctx), created.ID)
 		return "", err
 	}
 	resp2, err := client.Do(sreq)
 	if err != nil {
+		c.removeBestEffort(context.WithoutCancel(ctx), created.ID)
 		return "", err
 	}
 	resp2.Body.Close()
 	if resp2.StatusCode != http.StatusNoContent && resp2.StatusCode != http.StatusNotModified {
+		c.removeBestEffort(context.WithoutCancel(ctx), created.ID)
 		return "", fmt.Errorf("docker start: status %d", resp2.StatusCode)
 	}
 	return created.ID, nil
@@ -270,8 +344,13 @@ func (c *dockerClient) createAndStart(ctx context.Context, req *dockerCreateRequ
 
 // removeBestEffort удаляет helper-контейнер (если он ещё существует).
 func (c *dockerClient) removeBestEffort(ctx context.Context, id string) {
+	if c == nil || c.client == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, dockerRemoveTimeout)
+	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodDelete,
-		c.url("/containers/"+id+"?force=1"), nil)
+		c.url("/containers/"+url.PathEscape(id)+"?force=1"), nil)
 	if err != nil {
 		return
 	}
@@ -421,7 +500,9 @@ func (e *dockerEnv) helperScript(composeFile, statusPath, logPath string, pull b
 	var b strings.Builder
 	b.WriteString("#!/bin/sh\n")
 	b.WriteString("set -u\n")
-	b.WriteString("umask 022\n")
+	// Файлы статуса и журнала helper'а содержат внутренние пути и ошибки
+	// Docker: не оставляем их доступными другим пользователям хоста.
+	b.WriteString("umask 077\n")
 	b.WriteString("status=" + shellQuote(statusPath) + "\n")
 	b.WriteString("write_status() {\n")
 	b.WriteString("  printf '%s\\n' \"$1\" " + shellQuote(instanceID) + " > \"$status.$$\" && mv -f \"$status.$$\" \"$status\"\n")
@@ -506,6 +587,22 @@ func readOTAStatusWithProgress() otaStatus {
 		st.Download = readOTADownload(logFile)
 	}
 	return st
+}
+
+// ResetStaleOTAStatus сбрасывает зависший активный статус OTA
+// (starting/pulling/prepared) от предыдущего процесса. Вызывается при
+// старте приложения: в только что запущенном процессе активной операции
+// ещё быть не может, а оставшийся статус блокирует UI/новые попытки.
+func ResetStaleOTAStatus() error {
+	st := readOTAStatus()
+	if !st.active() {
+		return nil
+	}
+	statusFile, _ := otaLocalPaths()
+	if err := os.Remove(statusFile); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 // writeOTAStatus replaces the shared file even if the previous helper owned it.
@@ -658,22 +755,31 @@ func (s *Server) dockerOTAEnabled() bool {
 // startDockerOTA запускает OTA: проверяет окружение, создаёт helper и
 // возвращает окружение. Блокировку otaMu снимает watchOTA по завершении.
 func (s *Server) startDockerOTA(ctx context.Context, pull bool) (*dockerEnv, error) {
+	return s.startDockerOTAWithResult(ctx, pull, nil)
+}
+
+func (s *Server) startDockerOTAWithResult(ctx context.Context, pull bool, onResult func(phase, message string)) (*dockerEnv, error) {
 	if !s.otaMu.TryLock() {
 		return nil, ErrDockerRunning
 	}
+	// Владение мьютексом передаётся watchOTA только после успешного запуска;
+	// при ошибке или панике до этого момента defer гарантированно освободит его.
+	unlock := true
+	defer func() {
+		if unlock {
+			s.otaMu.Unlock()
+		}
+	}()
 	c, err := newDockerClient()
 	if err != nil {
-		s.otaMu.Unlock()
 		return nil, err
 	}
 	env, err := loadDockerEnv(ctx, c)
 	if err != nil {
-		s.otaMu.Unlock()
 		return nil, err
 	}
 	// Проверяем имя исходного образа для pull. Метка com.docker.compose.image может хранить digest.
 	if !imageHasRepository(env.Image) {
-		s.otaMu.Unlock()
 		return nil, ErrLocalImage
 	}
 	helperImage := strings.TrimSpace(os.Getenv("EOPDS_UPDATE_DOCKER_IMAGE"))
@@ -687,7 +793,6 @@ func (s *Server) startDockerOTA(ctx context.Context, pull bool) (*dockerEnv, err
 	script := env.helperScript(env.ComposeFile, statusPath, logPath, pull)
 
 	if err := writeOTAStatus("starting", ""); err != nil {
-		s.otaMu.Unlock()
 		return nil, fmt.Errorf("OTA: write status: %w", err)
 	}
 	req := &dockerCreateRequest{
@@ -714,25 +819,26 @@ func (s *Server) startDockerOTA(ctx context.Context, pull bool) (*dockerEnv, err
 		},
 	}
 	// Engine API не скачивает образ при create — тянем helper заранее.
-	// Иначе на хосте без образа получаем «404 No such image: docker:cli».
-	pullErr := c.pullImage(ctx, helperImage)
-	if pullErr != nil {
+	// Ошибку pull не игнорируем: иначе можно запустить helper со старым
+	// локальным образом или принять оборванный поток за успех.
+	if pullErr := c.pullImage(ctx, helperImage); pullErr != nil {
 		s.log.Warn("OTA: загрузка образа helper", "image", helperImage, "err", pullErr)
+		_ = writeOTAStatus("failed", "загрузка образа helper не удалась: "+pullErr.Error())
+		return nil, fmt.Errorf("OTA: загрузка образа helper: %w", pullErr)
 	}
 	helperID, err := c.createAndStart(ctx, req)
 	if err != nil {
-		// Если образ так и не появился локально — причина именно в pull:
-		// отдаём её, иначе пользователь видит только «No such image».
 		reason := err.Error()
-		if pullErr != nil && strings.Contains(err.Error(), "No such image") {
-			reason += " (скачать образ helper не удалось: " + pullErr.Error() + ")"
-		}
-		writeOTAStatus("failed", reason)
-		s.otaMu.Unlock()
+		_ = writeOTAStatus("failed", reason)
 		return nil, errors.New(reason)
 	}
 	s.log.Info("запущен helper обновления", "helper", shortID(helperID), "service", env.Service)
-	go s.watchOTA(c, helperID)
+	unlock = false
+	if !s.GoBackground(func() { s.watchOTA(c, helperID, onResult) }) {
+		unlock = true
+		_ = writeOTAStatus("failed", "остановка приложения")
+		return nil, errors.New("OTA: остановка приложения")
+	}
 	return env, nil
 }
 
@@ -744,33 +850,122 @@ func (s *Server) startDockerOTA(ctx context.Context, pull bool) (*dockerEnv, err
 //   - done — helper завершился (контейнер, возможно, не пересоздавался):
 //     операция окончена.
 //   - failed — ошибка, показываем журнал helper'а.
-func (s *Server) watchOTA(c *dockerClient, helperID string) {
+func (s *Server) watchOTA(c *dockerClient, helperID string, onResult func(phase, message string)) {
 	defer s.otaMu.Unlock()
-	ticker := time.NewTicker(2 * time.Second)
+	notified := false
+	notify := func(phase, message string) {
+		if notified || onResult == nil {
+			return
+		}
+		notified = true
+		func() {
+			defer func() {
+				if r := recover(); r != nil && s.log != nil {
+					s.log.Error("OTA: паника обработчика результата", "panic", r)
+				}
+			}()
+			onResult(phase, message)
+		}()
+	}
+	// Паника внутри watcher не должна навсегда занимать otaMu и оставлять
+	// операцию в активной фазе.
+	defer func() {
+		if r := recover(); r != nil {
+			msg := fmt.Sprintf("внутренняя ошибка OTA: %v", r)
+			if s.log != nil {
+				s.log.Error("OTA: паника наблюдателя", "panic", r)
+			}
+			_ = writeOTAStatus("failed", msg)
+			notify("failed", msg)
+		}
+	}()
+
+	ctx := s.appContext()
+	ticker := time.NewTicker(otaWatchInterval)
 	defer ticker.Stop()
-	deadline := time.Now().Add(10 * time.Minute)
+	deadline := time.Now().Add(otaWatchTimeout)
 	preparedLogged := false
 	for time.Now().Before(deadline) {
-		<-ticker.C
+		select {
+		case <-ctx.Done():
+			if s.log != nil {
+				s.log.Info("OTA: наблюдение остановлено")
+			}
+			return
+		case <-ticker.C:
+		}
 		st := readOTAStatus()
 		switch st.Phase {
+		case "done", "failed":
+			if s.log != nil {
+				s.log.Info("OTA: helper завершён", "phase", st.Phase)
+			}
+			c.removeBestEffort(context.Background(), helperID)
+			notify(st.Phase, st.Message)
+			return
 		case "prepared":
 			// Пересоздание выполняет helper через `up -d`; нас остановит
 			// Docker. Только логируем переход.
-			if !preparedLogged {
+			if !preparedLogged && s.log != nil {
 				s.log.Info("OTA: helper готов пересоздать контейнер, ждём остановки процесса")
 				preparedLogged = true
 			}
-			continue
-		case "done", "failed":
-			s.log.Info("OTA: helper завершён", "phase", st.Phase)
+		}
+		// Если helper умер до записи итогового статуса, не ждём 10 минут.
+		inspectCtx, cancelInspect := context.WithTimeout(ctx, dockerInspectTimeout)
+		info, inspectErr := c.inspect(inspectCtx, helperID)
+		cancelInspect()
+		if inspectErr != nil {
+			if !isDockerNotFound(inspectErr) {
+				continue
+			}
+			// Контейнер уже удалён (AutoRemove) — перечитываем статус: helper
+			// мог успеть записать done/failed перед выходом.
+			if final := readOTAStatus(); final.Phase == "done" || final.Phase == "failed" {
+				c.removeBestEffort(context.Background(), helperID)
+				notify(final.Phase, final.Message)
+				return
+			}
+			msg := "helper завершился, не записав итоговый статус"
+			if s.log != nil {
+				s.log.Warn("OTA: "+msg, "err", inspectErr)
+			}
+			_ = writeOTAStatus("failed", msg)
 			c.removeBestEffort(context.Background(), helperID)
+			notify("failed", msg)
+			return
+		}
+		if !info.State.Running {
+			if final := readOTAStatus(); final.Phase == "done" || final.Phase == "failed" {
+				c.removeBestEffort(context.Background(), helperID)
+				notify(final.Phase, final.Message)
+				return
+			}
+			msg := "helper завершился, не записав итоговый статус"
+			if s.log != nil {
+				s.log.Warn("OTA: " + msg)
+			}
+			_ = writeOTAStatus("failed", msg)
+			c.removeBestEffort(context.Background(), helperID)
+			notify("failed", msg)
 			return
 		}
 	}
-	writeOTAStatus("failed", "превышено время ожидания обновления (10 мин)")
-	s.log.Warn("OTA: таймаут ожидания helper'а")
+	msg := "превышено время ожидания обновления (10 мин)"
+	_ = writeOTAStatus("failed", msg)
+	if s.log != nil {
+		s.log.Warn("OTA: таймаут ожидания helper'а")
+	}
 	c.removeBestEffort(context.Background(), helperID)
+	notify("failed", msg)
+}
+
+func isDockerNotFound(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "status 404") || strings.Contains(msg, "No such container")
 }
 
 func shortID(id string) string {

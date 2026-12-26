@@ -78,11 +78,11 @@ func (m *mailService) limiterFor(key string, limit int, window time.Duration) *r
 // Возвращает id записи журнала (0 — журнал недоступен).
 func (m *mailService) sendAsync(settings mail.Settings, msg mail.Message) int64 {
 	st := m.srv.getStore()
-	if st == nil {
+	if st == nil || m.srv.backgroundClosing() {
 		return 0
 	}
-	ctx := context.WithoutCancel(context.Background())
-	id, err := st.AddMailSent(ctx, store.MailSent{
+	journalCtx, cancel := context.WithTimeout(context.WithoutCancel(m.srv.appContext()), 5*time.Second)
+	id, err := st.AddMailSent(journalCtx, store.MailSent{
 		Recipient: msg.To,
 		Subject:   msg.Subject,
 		Template:  msg.Template,
@@ -90,16 +90,20 @@ func (m *mailService) sendAsync(settings mail.Settings, msg mail.Message) int64 
 		Lang:      msg.Lang,
 		UserID:    msg.UserID,
 	})
+	cancel()
 	if err != nil {
 		m.srv.log.Warn("mail: journal", "err", err)
 	}
-	go m.deliver(id, settings, msg)
+	if !m.srv.GoBackground(func() { m.deliver(id, settings, msg) }) {
+		return 0
+	}
 	return id
 }
 
 // deliver выполняет отправку и обновляет запись журнала.
 func (m *mailService) deliver(id int64, settings mail.Settings, msg mail.Message) {
-	ctx, cancel := context.WithTimeout(context.Background(), m.timeout)
+	// Отправка отменяется общим контекстом приложения при остановке.
+	ctx, cancel := context.WithTimeout(m.srv.appContext(), m.timeout)
 	defer cancel()
 
 	res := m.sender().Send(ctx, settings, msg)
@@ -111,11 +115,16 @@ func (m *mailService) deliver(id int64, settings mail.Settings, msg mail.Message
 		m.srv.log.Info("mail: sent", "to", maskEmail(msg.To), "template", msg.Template)
 	}
 
+	// Журнал обновляем отдельным контекстом: отправка могла занять весь
+	// таймаут или быть отменена при остановке, а запись должна успеть
+	// сохраниться, пока БД ещё открыта.
+	journalCtx, journalCancel := context.WithTimeout(context.WithoutCancel(m.srv.appContext()), 5*time.Second)
+	defer journalCancel()
 	st := m.srv.getStore()
 	if st == nil || id <= 0 {
 		return
 	}
-	if err := st.UpdateMailSent(ctx, id, status, errText, res.MessageID); err != nil {
+	if err := st.UpdateMailSent(journalCtx, id, status, errText, res.MessageID); err != nil {
 		m.srv.log.Warn("mail: journal update", "err", err)
 	}
 
@@ -123,10 +132,10 @@ func (m *mailService) deliver(id int64, settings mail.Settings, msg mail.Message
 	args := map[string]string{"to": maskEmail(msg.To), "template": msg.Template}
 	if res.Err != nil {
 		args["error"] = trimText(res.Err.Error(), 200)
-		m.srv.logEvent(ctx, store.EventWarn, "mail.error", args)
+		m.srv.logEvent(journalCtx, store.EventWarn, "mail.error", args)
 		return
 	}
-	m.srv.logEvent(ctx, store.EventInfo, "mail.sent", args)
+	m.srv.logEvent(journalCtx, store.EventInfo, "mail.sent", args)
 }
 
 // maskEmail скрывает локальную часть адреса для логов: "iv***@mail.ru".

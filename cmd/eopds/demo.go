@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"os/signal"
 	"path/filepath"
+	"syscall"
 	"time"
 
 	"github.com/iAHTOH/eopds/internal/account/auth"
@@ -130,7 +132,9 @@ func openDemoSnapshot(ctx context.Context, cfg config.Config, log *slog.Logger) 
 
 func serveDemo(cfg config.Config) error {
 	log := slog.Default()
-	ctx, cancel := context.WithCancel(context.Background())
+	sigCtx, stopSignals := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stopSignals()
+	ctx, cancel := context.WithCancel(sigCtx)
 	defer cancel()
 
 	if _, err := os.Stat(filepath.Join(cfg.ConfigDir, demoSeedName)); errors.Is(err, os.ErrNotExist) {
@@ -148,6 +152,7 @@ func serveDemo(cfg config.Config) error {
 	if err != nil {
 		return err
 	}
+	srv.SetAppContext(ctx)
 	srv.SetStore(st)
 	st.StartPageCache()
 
@@ -176,7 +181,11 @@ func serveDemo(cfg config.Config) error {
 		}
 	}()
 
-	err = runHTTP(cfg, srv, log)
+	err = runHTTP(ctx, cancel, nil, func() error {
+		// Демо-снапшот закрывает store сам в defer горутины выше.
+		<-done
+		return nil
+	}, func() error { return nil }, cfg, srv, log)
 	cancel()
 	<-done
 	return err

@@ -42,7 +42,9 @@ func (s *Server) StartMaintenance(ctx context.Context) (stop func()) {
 	s.mu.Lock()
 	s.stopMaintenance = cancel
 	s.mu.Unlock()
-	go s.maintenanceLoop(ctx)
+	if !s.GoBackground(func() { s.maintenanceLoop(ctx) }) {
+		cancel()
+	}
 	return cancel
 }
 

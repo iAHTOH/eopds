@@ -105,8 +105,14 @@ func (s *Server) startScan(ctx context.Context, st store.Store, paths []string, 
 		return scanStartNoDirs
 	}
 
+	// Скан живёт на общем контексте приложения: при остановке процесса он
+	// отменяется и дожидается завершения до закрытия БД.
+	baseCtx := s.appContext()
+	if baseCtx.Err() != nil {
+		return scanStartBusy
+	}
 	// Устанавливаем функцию отмены одновременно с признаком запуска.
-	scanCtx, cancel := context.WithCancel(context.Background())
+	scanCtx, cancel := context.WithCancel(baseCtx)
 	if !s.scan.begin(cancel) {
 		cancel()
 		return scanStartBusy
@@ -123,7 +129,13 @@ func (s *Server) startScan(ctx context.Context, st store.Store, paths []string, 
 	}
 	s.log.Info("сканирование запущено (фон)", "roots", roots, "user", uid,
 		"full_rescan", fullRescan, "use_inpx", useINPX, "trigger", trigger)
-	go s.runScanBg(scanCtx, cancel, roots, uid, fullRescan, useINPX, importRestricted)
+	if !s.GoBackground(func() {
+		s.runScanBg(scanCtx, cancel, roots, uid, fullRescan, useINPX, importRestricted)
+	}) {
+		cancel()
+		s.scan.finish(nil)
+		return scanStartBusy
+	}
 	return scanStartOK
 }
 

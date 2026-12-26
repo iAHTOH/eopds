@@ -127,6 +127,9 @@ type Copy struct {
 // Create собирает копию пользовательских данных и пишет её в файл.
 func Create(ctx context.Context, st store.Store, opts Options) (Result, error) {
 	var res Result
+	if err := ctx.Err(); err != nil {
+		return res, err
+	}
 	if opts.Dir == "" {
 		return res, errors.New("backup: не задан каталог хранения копий")
 	}
@@ -135,6 +138,9 @@ func Create(ctx context.Context, st store.Store, opts Options) (Result, error) {
 	}
 	data, err := st.UserDataDump(ctx)
 	if err != nil {
+		return res, err
+	}
+	if err := ctx.Err(); err != nil {
 		return res, err
 	}
 	data.AppVersion = opts.AppVersion
