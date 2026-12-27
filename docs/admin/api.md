@@ -42,7 +42,7 @@ CSRF-токен из формы через `_csrf` или `X-CSRF-Token`.
 | Метод и путь | Доступ и назначение |
 | --- | --- |
 | `GET /library/suggest?q=…&by=title` | Публичные подсказки, ответ `{"items":[…]}`. Другие значения `by` — `author` и `series` |
-| `GET /library/book/{id}/cover` | Публичное изображение, `?size=thumb` для миниатюры, HTTP 404 при отсутствии обложки |
+| `GET /library/book/{id}/cover` | Публичное изображение, `?size=thumb` для миниатюры; при отсутствии обложки отдаётся штатная заглушка (HTTP 200) |
 | `GET /opds/catalogs`, `GET /opds/catalog/{id}`, `GET /opds/catalog/{id}/books` | Дерево каталогов и оригинальные файлы по OPDS 1.2/2.0 |
 | `GET /library/book/{id}/download` | Скачивание после входа и проверки ограничений книги |
 | `POST /settings/genres` | Администратор или модератор, редактирование справочника жанров |

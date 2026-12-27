@@ -723,7 +723,8 @@ func downloadBaseName(b store.LibraryBook) string {
 }
 
 // handleBookCover отдаёт обложку книги (ленивое извлечение из файла + кэш).
-// Если обложки нет — 404 (шаблон подставит заглушку через onerror).
+// Если обложки нет, возвращается штатная заглушка с кодом 200 — это избавляет
+// браузер от ошибок 404 в консоли и не требует лишнего запроса через onerror.
 func (s *Server) handleBookCover(w http.ResponseWriter, r *http.Request) {
 	st := s.getStore()
 	if st == nil {
@@ -739,10 +740,22 @@ func (s *Server) handleBookCover(w http.ResponseWriter, r *http.Request) {
 		cover, err = st.BookCover(r.Context(), id)
 	}
 	if err != nil || len(cover.Data) == 0 {
-		http.NotFound(w, r)
+		serveNoCoverPlaceholder(w, r)
 		return
 	}
 	w.Header().Set("Content-Type", cover.ContentType)
 	w.Header().Set("Cache-Control", "public, max-age=86400")
 	_, _ = w.Write(cover.Data)
+}
+
+// serveNoCoverPlaceholder отдаёт встроенную картинку-заглушку для книг без обложки.
+func serveNoCoverPlaceholder(w http.ResponseWriter, r *http.Request) {
+	a, ok := assets.files["/static/img/eopds_nocover.webp"]
+	if !ok || len(a.data) == 0 {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	w.Header().Set("Content-Type", "image/webp")
+	w.Header().Set("Cache-Control", "public, max-age=86400")
+	_, _ = w.Write(a.data)
 }

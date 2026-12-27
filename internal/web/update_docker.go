@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -63,6 +64,9 @@ type dockerEnv struct {
 	TargetImage string
 	// Env — переменные окружения нашего контейнера.
 	Env map[string]string
+	// OperationID — уникальный идентификатор текущей операции OTA: helper
+	// пишет его в статус, а watcher сверяет перед принятием итога.
+	OperationID string
 }
 
 type dockerVersion struct {
@@ -187,6 +191,83 @@ func (c *dockerClient) inspect(ctx context.Context, id string) (*dockerContainer
 		return nil, err
 	}
 	return &info, nil
+}
+
+// dockerContainerListItem — подмножество /containers/json.
+type dockerContainerListItem struct {
+	ID     string            `json:"Id"`
+	State  string            `json:"State"`
+	Labels map[string]string `json:"Labels"`
+}
+
+// liveOTAHelper ищет запущенный helper-контейнер OTA для указанного
+// контейнера приложения по меткам io.eopds.ota=1 и io.eopds.for=<containerID>.
+func (c *dockerClient) liveOTAHelper(ctx context.Context, containerID string) (string, bool, error) {
+	if c == nil || c.client == nil || containerID == "" {
+		return "", false, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, dockerInspectTimeout)
+	defer cancel()
+	filters, err := json.Marshal(map[string][]string{
+		"label": {"io.eopds.ota=1", "io.eopds.for=" + containerID},
+	})
+	if err != nil {
+		return "", false, err
+	}
+	q := url.Values{}
+	q.Set("all", "1")
+	q.Set("filters", string(filters))
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.url("/containers/json")+"?"+q.Encode(), nil)
+	if err != nil {
+		return "", false, err
+	}
+	resp, err := c.client.Do(req)
+	if err != nil {
+		return "", false, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", false, fmt.Errorf("docker list: status %d", resp.StatusCode)
+	}
+	var items []dockerContainerListItem
+	if err := json.NewDecoder(resp.Body).Decode(&items); err != nil {
+		return "", false, err
+	}
+	for _, it := range items {
+		if it.Labels["io.eopds.ota"] != "1" || it.Labels["io.eopds.for"] != containerID {
+			continue
+		}
+		switch it.State {
+		case "running":
+			return it.ID, true, nil
+		case "":
+			// Некоторые совместимые API не отдают State в списке: уточняем.
+			info, ierr := c.inspect(ctx, it.ID)
+			if ierr == nil && info.State.Running {
+				return it.ID, true, nil
+			}
+		}
+	}
+	return "", false, nil
+}
+
+// findLiveOTAHelper проверяет наличие живого helper'а для нашего контейнера.
+// Недоступный Docker считается отсутствием helper'а (в этом окружении и
+// запустить новую OTA нельзя); прикладные ошибки list API возвращаются.
+func findLiveOTAHelper(ctx context.Context) (string, bool, error) {
+	id, err := selfContainerID()
+	if err != nil {
+		return "", false, nil
+	}
+	c, err := newDockerClient()
+	if err != nil {
+		if errors.Is(err, ErrDockerUnavailable) {
+			slog.Debug("OTA: Docker недоступен при проверке helper'а", "err", err)
+			return "", false, nil
+		}
+		return "", false, err
+	}
+	return c.liveOTAHelper(ctx, id)
 }
 
 type dockerCreateRequest struct {
@@ -497,15 +578,21 @@ func shellQuote(s string) string {
 
 // helperScript использует хостовые пути к Compose, статусу и журналу, доступные через bind mounts.
 func (e *dockerEnv) helperScript(composeFile, statusPath, logPath string, pull bool) string {
+	opID := e.OperationID
+	if opID == "" {
+		opID = instanceID
+	}
 	var b strings.Builder
 	b.WriteString("#!/bin/sh\n")
 	b.WriteString("set -u\n")
-	// Файлы статуса и журнала helper'а содержат внутренние пути и ошибки
-	// Docker: не оставляем их доступными другим пользователям хоста.
-	b.WriteString("umask 077\n")
+	// Helper и приложение работают под разными UID (root и eopds 1000), а
+	// файлы статуса/журнала общие через bind mount. umask 022 оставляет их
+	// читаемыми приложению; umask 077 делал .ota-status недоступным.
+	b.WriteString("umask 022\n")
 	b.WriteString("status=" + shellQuote(statusPath) + "\n")
 	b.WriteString("write_status() {\n")
-	b.WriteString("  printf '%s\\n' \"$1\" " + shellQuote(instanceID) + " > \"$status.$$\" && mv -f \"$status.$$\" \"$status\"\n")
+	// Формат: фаза, origin процесса, пустое сообщение, id операции.
+	b.WriteString("  printf '%s\\n%s\\n\\n%s\\n' \"$1\" " + shellQuote(instanceID) + " " + shellQuote(opID) + " > \"$status.$$\" && mv -f \"$status.$$\" \"$status\"\n")
 	b.WriteString("}\n")
 	b.WriteString("{\n")
 	b.WriteString("  cd " + shellQuote(e.WorkingDir) + " || { write_status failed; exit 1; }\n")
@@ -526,10 +613,14 @@ func (e *dockerEnv) helperScript(composeFile, statusPath, logPath string, pull b
 }
 
 type otaStatus struct {
-	Phase    string       `json:"phase"`
-	Origin   string       `json:"origin_instance,omitempty"`
-	Message  string       `json:"message,omitempty"`
-	Download *otaDownload `json:"download,omitempty"`
+	Phase       string       `json:"phase"`
+	Origin      string       `json:"origin_instance,omitempty"`
+	Message     string       `json:"message,omitempty"`
+	Download    *otaDownload `json:"download,omitempty"`
+	OperationID string       `json:"operation_id,omitempty"`
+	// readErr отделяет ошибку доступа/чтения файла статуса от настоящей
+	// фазы failed: watcher не должен принимать такую ошибку за итог helper'а.
+	readErr error
 }
 
 func (st otaStatus) active() bool {
@@ -552,25 +643,37 @@ func (e *dockerEnv) otaHelperPaths() (string, string) {
 	return e.ConfigHostDir + "/.ota-status", e.ConfigHostDir + "/.ota-helper.log"
 }
 
-// readOTAStatus accepts both the old one-line status and the current status
-// with the instance that launched the update on the second line.
+// readOTAStatus accepts both the old status format and the current one:
+// фаза, origin процесса, сообщение, id операции (четыре строки).
 func readOTAStatus() otaStatus {
 	statusFile, logFile := otaLocalPaths()
 	b, err := os.ReadFile(statusFile)
 	if err != nil {
-		return otaStatus{Phase: "idle"}
+		if errors.Is(err, os.ErrNotExist) {
+			return otaStatus{Phase: "idle"}
+		}
+		slog.Warn("OTA: не удалось прочитать статус", "path", statusFile, "err", err)
+		return otaStatus{
+			Phase:   "failed",
+			Message: "не удалось прочитать статус OTA: " + err.Error(),
+			readErr: err,
+		}
 	}
-	fields := strings.SplitN(strings.TrimSpace(string(b)), "\n", 3)
+	fields := strings.SplitN(strings.TrimSpace(string(b)), "\n", 4)
 	st := otaStatus{Phase: fields[0]}
 	if len(fields) > 1 {
 		st.Origin = strings.TrimSpace(fields[1])
 	}
+	if len(fields) > 3 {
+		st.OperationID = strings.TrimSpace(fields[3])
+	}
 	switch st.Phase {
 	case "starting", "pulling", "prepared", "done":
 	case "failed":
-		if len(fields) == 3 {
+		if len(fields) >= 3 {
 			st.Message = strings.TrimSpace(fields[2])
-		} else {
+		}
+		if st.Message == "" {
 			st.Message = otaLogTail(logFile)
 		}
 	default:
@@ -590,12 +693,25 @@ func readOTAStatusWithProgress() otaStatus {
 }
 
 // ResetStaleOTAStatus сбрасывает зависший активный статус OTA
-// (starting/pulling/prepared) от предыдущего процесса. Вызывается при
-// старте приложения: в только что запущенном процессе активной операции
-// ещё быть не может, а оставшийся статус блокирует UI/новые попытки.
+// (starting/pulling/prepared) от предыдущего процесса. Если helper той
+// операции ещё жив (например, процесс перезапустился во время pull), статус
+// сохраняется: следующий запуск OTA увидит живой helper и не создаст второй.
 func ResetStaleOTAStatus() error {
 	st := readOTAStatus()
 	if !st.active() {
+		return nil
+	}
+	// Проверяем через Docker API: контейнер helper'а живёт отдельно от
+	// приложения и мог пережить перезапуск процесса.
+	ctx, cancel := context.WithTimeout(context.Background(), dockerInspectTimeout)
+	defer cancel()
+	helperID, alive, err := findLiveOTAHelper(ctx)
+	if err != nil {
+		slog.Warn("OTA: проверка активного helper'а", "err", err)
+		return fmt.Errorf("OTA: проверка активного helper'а: %w", err)
+	}
+	if alive {
+		slog.Info("OTA: helper предыдущей операции ещё работает, статус сохранён", "helper", shortID(helperID))
 		return nil
 	}
 	statusFile, _ := otaLocalPaths()
@@ -605,15 +721,24 @@ func ResetStaleOTAStatus() error {
 	return nil
 }
 
-// writeOTAStatus replaces the shared file even if the previous helper owned it.
+// writeOTAStatus записывает статус текущего процесса без id операции
+// (используется для служебных/legacy-записей и тестов).
 func writeOTAStatus(phase, message string) error {
+	return writeOTAStatusFor("", phase, message)
+}
+
+// writeOTAStatusFor заменяет общий файл статуса, сохраняя origin процесса и
+// уникальный идентификатор операции. Сообщение приводится к одной строке:
+// формат файла построчный (фаза, origin, сообщение, id операции).
+func writeOTAStatusFor(opID, phase, message string) error {
 	statusFile, _ := otaLocalPaths()
+	message = strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ").Replace(message)
 	f, err := os.CreateTemp(filepath.Dir(statusFile), ".ota-status-*")
 	if err != nil {
 		return err
 	}
 	defer os.Remove(f.Name())
-	_, writeErr := fmt.Fprintf(f, "%s\n%s\n%s\n", phase, instanceID, message)
+	_, writeErr := fmt.Fprintf(f, "%s\n%s\n%s\n%s\n", phase, instanceID, message, opID)
 	if err := errors.Join(writeErr, f.Close()); err != nil {
 		return err
 	}
@@ -778,6 +903,16 @@ func (s *Server) startDockerOTAWithResult(ctx context.Context, pull bool, onResu
 	if err != nil {
 		return nil, err
 	}
+	// Если helper предыдущей операции ещё работает (например, процесс
+	// перезапустился во время pull), не запускаем второй и не трогаем статус.
+	liveHelper, alive, err := c.liveOTAHelper(ctx, env.ContainerID)
+	if err != nil {
+		return nil, fmt.Errorf("OTA: проверка активного helper'а: %w", err)
+	}
+	if alive {
+		s.log.Warn("OTA: helper уже работает", "helper", shortID(liveHelper))
+		return nil, ErrDockerRunning
+	}
 	// Проверяем имя исходного образа для pull. Метка com.docker.compose.image может хранить digest.
 	if !imageHasRepository(env.Image) {
 		return nil, ErrLocalImage
@@ -786,13 +921,15 @@ func (s *Server) startDockerOTAWithResult(ctx context.Context, pull bool, onResu
 	if helperImage == "" {
 		helperImage = "docker:cli"
 	}
+	opID := newInstanceID()
+	env.OperationID = opID
 	// Helper видит файлы статуса по хостовым путям каталога конфигурации.
 	statusPath, logPath := env.otaHelperPaths()
 	// Каталог проекта монтируется по своему хостовому пути, поэтому
 	// env.ComposeFile, полученный из метки compose, доступен как есть.
 	script := env.helperScript(env.ComposeFile, statusPath, logPath, pull)
 
-	if err := writeOTAStatus("starting", ""); err != nil {
+	if err := writeOTAStatusFor(opID, "starting", ""); err != nil {
 		return nil, fmt.Errorf("OTA: write status: %w", err)
 	}
 	req := &dockerCreateRequest{
@@ -801,6 +938,7 @@ func (s *Server) startDockerOTAWithResult(ctx context.Context, pull bool, onResu
 		Labels: map[string]string{
 			"io.eopds.ota": "1",
 			"io.eopds.for": env.ContainerID,
+			"io.eopds.op":  opID,
 		},
 		AttachStdout: true,
 		AttachStderr: true,
@@ -823,20 +961,20 @@ func (s *Server) startDockerOTAWithResult(ctx context.Context, pull bool, onResu
 	// локальным образом или принять оборванный поток за успех.
 	if pullErr := c.pullImage(ctx, helperImage); pullErr != nil {
 		s.log.Warn("OTA: загрузка образа helper", "image", helperImage, "err", pullErr)
-		_ = writeOTAStatus("failed", "загрузка образа helper не удалась: "+pullErr.Error())
+		_ = writeOTAStatusFor(opID, "failed", "загрузка образа helper не удалась: "+pullErr.Error())
 		return nil, fmt.Errorf("OTA: загрузка образа helper: %w", pullErr)
 	}
 	helperID, err := c.createAndStart(ctx, req)
 	if err != nil {
 		reason := err.Error()
-		_ = writeOTAStatus("failed", reason)
+		_ = writeOTAStatusFor(opID, "failed", reason)
 		return nil, errors.New(reason)
 	}
 	s.log.Info("запущен helper обновления", "helper", shortID(helperID), "service", env.Service)
 	unlock = false
-	if !s.GoBackground(func() { s.watchOTA(c, helperID, onResult) }) {
+	if !s.GoBackground(func() { s.watchOTAWithOperation(c, helperID, opID, onResult) }) {
 		unlock = true
-		_ = writeOTAStatus("failed", "остановка приложения")
+		_ = writeOTAStatusFor(opID, "failed", "остановка приложения")
 		return nil, errors.New("OTA: остановка приложения")
 	}
 	return env, nil
@@ -851,7 +989,30 @@ func (s *Server) startDockerOTAWithResult(ctx context.Context, pull bool, onResu
 //     операция окончена.
 //   - failed — ошибка, показываем журнал helper'а.
 func (s *Server) watchOTA(c *dockerClient, helperID string, onResult func(phase, message string)) {
+	s.watchOTAWithOperation(c, helperID, "", onResult)
+}
+
+// otaStatusForOperation проверяет, что статус записан для нашей операции:
+// origin должен совпадать с текущим процессом, а id операции — с нашим
+// (пустой id допускается для legacy-статусов, записанных writeOTAStatus).
+func otaStatusForOperation(st otaStatus, opID string) bool {
+	if st.readErr != nil || st.Origin != instanceID {
+		return false
+	}
+	if opID == "" {
+		return true
+	}
+	return st.OperationID == "" || st.OperationID == opID
+}
+
+func (s *Server) watchOTAWithOperation(c *dockerClient, helperID, opID string, onResult func(phase, message string)) {
 	defer s.otaMu.Unlock()
+	writeStatus := func(phase, message string) error {
+		if opID != "" {
+			return writeOTAStatusFor(opID, phase, message)
+		}
+		return writeOTAStatus(phase, message)
+	}
 	notified := false
 	notify := func(phase, message string) {
 		if notified || onResult == nil {
@@ -875,7 +1036,7 @@ func (s *Server) watchOTA(c *dockerClient, helperID string, onResult func(phase,
 			if s.log != nil {
 				s.log.Error("OTA: паника наблюдателя", "panic", r)
 			}
-			_ = writeOTAStatus("failed", msg)
+			_ = writeStatus("failed", msg)
 			notify("failed", msg)
 		}
 	}()
@@ -885,6 +1046,7 @@ func (s *Server) watchOTA(c *dockerClient, helperID string, onResult func(phase,
 	defer ticker.Stop()
 	deadline := time.Now().Add(otaWatchTimeout)
 	preparedLogged := false
+	readErrLogged := false
 	for time.Now().Before(deadline) {
 		select {
 		case <-ctx.Done():
@@ -895,20 +1057,34 @@ func (s *Server) watchOTA(c *dockerClient, helperID string, onResult func(phase,
 		case <-ticker.C:
 		}
 		st := readOTAStatus()
-		switch st.Phase {
-		case "done", "failed":
-			if s.log != nil {
-				s.log.Info("OTA: helper завершён", "phase", st.Phase)
+		if st.readErr != nil {
+			if !readErrLogged && s.log != nil {
+				s.log.Warn("OTA: чтение статуса", "err", st.readErr)
+				readErrLogged = true
 			}
-			c.removeBestEffort(context.Background(), helperID)
-			notify(st.Phase, st.Message)
-			return
-		case "prepared":
-			// Пересоздание выполняет helper через `up -d`; нас остановит
-			// Docker. Только логируем переход.
-			if !preparedLogged && s.log != nil {
-				s.log.Info("OTA: helper готов пересоздать контейнер, ждём остановки процесса")
-				preparedLogged = true
+		} else {
+			switch st.Phase {
+			case "done", "failed":
+				if !otaStatusForOperation(st, opID) {
+					if s.log != nil {
+						s.log.Warn("OTA: пропущен статус чужой операции",
+							"phase", st.Phase, "origin", st.Origin, "operation", st.OperationID)
+					}
+					break
+				}
+				if s.log != nil {
+					s.log.Info("OTA: helper завершён", "phase", st.Phase)
+				}
+				c.removeBestEffort(context.Background(), helperID)
+				notify(st.Phase, st.Message)
+				return
+			case "prepared":
+				// Пересоздание выполняет helper через `up -d`; нас остановит
+				// Docker. Только логируем переход.
+				if otaStatusForOperation(st, opID) && !preparedLogged && s.log != nil {
+					s.log.Info("OTA: helper готов пересоздать контейнер, ждём остановки процесса")
+					preparedLogged = true
+				}
 			}
 		}
 		// Если helper умер до записи итогового статуса, не ждём 10 минут.
@@ -921,7 +1097,9 @@ func (s *Server) watchOTA(c *dockerClient, helperID string, onResult func(phase,
 			}
 			// Контейнер уже удалён (AutoRemove) — перечитываем статус: helper
 			// мог успеть записать done/failed перед выходом.
-			if final := readOTAStatus(); final.Phase == "done" || final.Phase == "failed" {
+			if final := readOTAStatus(); final.readErr == nil &&
+				(final.Phase == "done" || final.Phase == "failed") &&
+				otaStatusForOperation(final, opID) {
 				c.removeBestEffort(context.Background(), helperID)
 				notify(final.Phase, final.Message)
 				return
@@ -930,13 +1108,15 @@ func (s *Server) watchOTA(c *dockerClient, helperID string, onResult func(phase,
 			if s.log != nil {
 				s.log.Warn("OTA: "+msg, "err", inspectErr)
 			}
-			_ = writeOTAStatus("failed", msg)
+			_ = writeStatus("failed", msg)
 			c.removeBestEffort(context.Background(), helperID)
 			notify("failed", msg)
 			return
 		}
 		if !info.State.Running {
-			if final := readOTAStatus(); final.Phase == "done" || final.Phase == "failed" {
+			if final := readOTAStatus(); final.readErr == nil &&
+				(final.Phase == "done" || final.Phase == "failed") &&
+				otaStatusForOperation(final, opID) {
 				c.removeBestEffort(context.Background(), helperID)
 				notify(final.Phase, final.Message)
 				return
@@ -945,14 +1125,14 @@ func (s *Server) watchOTA(c *dockerClient, helperID string, onResult func(phase,
 			if s.log != nil {
 				s.log.Warn("OTA: " + msg)
 			}
-			_ = writeOTAStatus("failed", msg)
+			_ = writeStatus("failed", msg)
 			c.removeBestEffort(context.Background(), helperID)
 			notify("failed", msg)
 			return
 		}
 	}
 	msg := "превышено время ожидания обновления (10 мин)"
-	_ = writeOTAStatus("failed", msg)
+	_ = writeStatus("failed", msg)
 	if s.log != nil {
 		s.log.Warn("OTA: таймаут ожидания helper'а")
 	}

@@ -2,6 +2,7 @@ package web
 
 import (
 	"net/http"
+	"os"
 	"strings"
 	"testing"
 
@@ -36,6 +37,31 @@ func TestResetStaleOTAStatus(t *testing.T) {
 	}
 	if st := readOTAStatus(); st.Phase != "failed" || st.Message != "compose up failed" {
 		t.Fatalf("failed-статус не должен сбрасываться при старте: %+v", st)
+	}
+}
+
+// Отсутствие файла статуса — idle, а ошибка доступа к существующему файлу
+// не должна маскироваться под idle.
+func TestReadOTAStatusDistinguishesMissingAndPermission(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("EOPDS_CONFIG_DIR", dir)
+	if st := readOTAStatus(); st.Phase != "idle" || st.readErr != nil {
+		t.Fatalf("без файла статуса ожидался idle: %+v", st)
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("root читает файл с правами 000")
+	}
+	statusFile, _ := otaLocalPaths()
+	if err := os.WriteFile(statusFile, []byte("pulling\norigin\n\nop\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(statusFile, 0); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(statusFile, 0o600)
+	st := readOTAStatus()
+	if st.Phase == "idle" || st.readErr == nil {
+		t.Fatalf("ошибка доступа замаскирована под idle: %+v", st)
 	}
 }
 

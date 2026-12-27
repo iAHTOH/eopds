@@ -814,12 +814,14 @@ func readZipEntry(ctx context.Context, f *zip.File) (data []byte, tokens int64, 
 	if f.UncompressedSize64 > maxZipEntry {
 		return nil, 0, fmt.Errorf("размер записи %d байт превышает предел %d", f.UncompressedSize64, maxZipEntry)
 	}
-	rc, err := f.Open()
-	if err != nil {
-		return nil, 0, err
+	// Резервируем весь заявленный размер записи атомарно ДО открытия файла:
+	// рост буфера с удержанием уже занятых токенов приводил к взаимной
+	// блокировке нескольких воркеров при исчерпании общего бюджета.
+	reserved := zipReadBudget.tokensFor(int64(f.UncompressedSize64))
+	if aerr := zipReadBudget.acquireTokens(ctx, reserved); aerr != nil {
+		return nil, 0, aerr
 	}
-	var held int64
-	defer rc.Close()
+	held := reserved
 	defer func() {
 		if err != nil {
 			zipReadBudget.release(held)
@@ -828,80 +830,22 @@ func readZipEntry(ctx context.Context, f *zip.File) (data []byte, tokens int64, 
 		}
 	}()
 
-	ensureCap := func(need int) error {
-		if cap(data) >= need {
-			return nil
-		}
-		target := cap(data)
-		if target == 0 {
-			target = 64 << 10
-		}
-		for target < need {
-			if target >= maxZipEntry {
-				target = maxZipEntry
-				break
-			}
-			target *= 2
-			if target > maxZipEntry {
-				target = maxZipEntry
-			}
-		}
-		if target < need || target > maxZipEntry {
-			return fmt.Errorf("размер записи превышает предел %d", maxZipEntry)
-		}
-		desired := zipReadBudget.tokensFor(int64(target))
-		if desired > held {
-			if aerr := zipReadBudget.acquireTokens(ctx, desired-held); aerr != nil {
-				return aerr
-			}
-			held = desired
-		}
-		next := make([]byte, len(data), target)
-		copy(next, data)
-		data = next
-		return nil
+	rc, err := f.Open()
+	if err != nil {
+		return nil, 0, err
 	}
+	defer rc.Close()
 
-	for {
+	size := int64(f.UncompressedSize64)
+	buf := make([]byte, int(size))
+	read := 0
+	for read < len(buf) {
 		if cerr := ctx.Err(); cerr != nil {
 			err = cerr
 			return nil, 0, err
 		}
-		if len(data) == cap(data) {
-			if cap(data) >= maxZipEntry {
-				// Достигли предела: проверяем, есть ли ещё данные.
-				var probe [1]byte
-				n, rerr := rc.Read(probe[:])
-				if n > 0 {
-					err = fmt.Errorf("размер записи превышает предел %d", maxZipEntry)
-					return nil, 0, err
-				}
-				if rerr != nil {
-					if errors.Is(rerr, io.EOF) {
-						break
-					}
-					err = rerr
-					return nil, 0, err
-				}
-				continue
-			}
-			need := cap(data) * 2
-			if need < 64<<10 {
-				need = 64 << 10
-			}
-			if need > maxZipEntry {
-				need = maxZipEntry
-			}
-			if gerr := ensureCap(need); gerr != nil {
-				err = gerr
-				return nil, 0, err
-			}
-		}
-
-		n, rerr := rc.Read(data[len(data):cap(data)])
-		if n > 0 {
-			data = data[:len(data)+n]
-		}
+		n, rerr := rc.Read(buf[read:])
+		read += n
 		if rerr != nil {
 			if errors.Is(rerr, io.EOF) {
 				break
@@ -910,7 +854,23 @@ func readZipEntry(ctx context.Context, f *zip.File) (data []byte, tokens int64, 
 			return nil, 0, err
 		}
 	}
-	return data, held, nil
+	if int64(read) != size {
+		err = fmt.Errorf("размер записи %d байт не совпадает с заявленным в заголовке %d", read, size)
+		return nil, 0, err
+	}
+	// Заголовок мог занижать размер: лишний байт в потоке — ошибка, а не
+	// повод перевыделять буфер под удержанными токенами.
+	var probe [1]byte
+	n, perr := rc.Read(probe[:])
+	if n > 0 {
+		err = fmt.Errorf("размер записи превышает заявленный в заголовке %d байт", size)
+		return nil, 0, err
+	}
+	if perr != nil && !errors.Is(perr, io.EOF) {
+		err = perr
+		return nil, 0, err
+	}
+	return buf, held, nil
 }
 
 func parseBookBytes(data []byte, format string) (meta.BookData, error) {
@@ -934,10 +894,14 @@ const (
 var zipReadBudget = newMemoryBudget(zipMemoryBudget, zipBudgetUnit)
 
 // memoryBudget — взвешенный семафор в токенах фиксированного размера.
+// Захват атомарный (all-or-nothing): пока токенов не хватает, запрос не
+// удерживает ни одного токена и ждёт освобождения либо отмены контекста.
 type memoryBudget struct {
-	slots    chan struct{}
+	mu       sync.Mutex
+	used     int64
 	unit     int64
 	capacity int64
+	wake     chan struct{}
 }
 
 func newMemoryBudget(limit, unit int64) *memoryBudget {
@@ -948,7 +912,7 @@ func newMemoryBudget(limit, unit int64) *memoryBudget {
 		limit = unit
 	}
 	n := (limit + unit - 1) / unit
-	return &memoryBudget{slots: make(chan struct{}, n), unit: unit, capacity: n}
+	return &memoryBudget{unit: unit, capacity: n, wake: make(chan struct{})}
 }
 
 func (b *memoryBudget) tokensFor(bytes int64) int64 {
@@ -965,27 +929,42 @@ func (b *memoryBudget) acquireTokens(ctx context.Context, n int64) error {
 	if n > b.capacity {
 		return fmt.Errorf("walk: требуется %d байт, бюджет %d байт", n*b.unit, b.capacity*b.unit)
 	}
-	var acquired int64
-	for acquired < n {
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		b.mu.Lock()
+		if b.used+n <= b.capacity {
+			b.used += n
+			b.mu.Unlock()
+			return nil
+		}
+		wake := b.wake
+		b.mu.Unlock()
 		select {
-		case b.slots <- struct{}{}:
-			acquired++
+		case <-wake:
 		case <-ctx.Done():
-			for i := int64(0); i < acquired; i++ {
-				<-b.slots
-			}
 			return ctx.Err()
 		}
 	}
-	return nil
 }
 
 func (b *memoryBudget) release(n int64) {
-	for i := int64(0); i < n; i++ {
-		<-b.slots
+	if n <= 0 {
+		return
 	}
+	b.mu.Lock()
+	if n > b.used {
+		n = b.used
+	}
+	b.used -= n
+	close(b.wake)
+	b.wake = make(chan struct{})
+	b.mu.Unlock()
 }
 
 func (b *memoryBudget) usedTokens() int64 {
-	return int64(len(b.slots))
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.used
 }

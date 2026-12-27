@@ -4,6 +4,7 @@ AUDIT_STAGE1.md
 AUDIT_STAGE2.md
 AUDIT_STAGE3.md
 AUDIT_STAGE4.md
+web.md
 
 # Конфигурация с секретами (только корневой каталог-дамп, не код!)
 /config/

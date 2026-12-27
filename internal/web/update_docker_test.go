@@ -12,6 +12,7 @@ func TestHelperScript(t *testing.T) {
 		Service:     "eopds-go",
 		ComposeFile: "/root/eopds/docker-compose.hnas.yml",
 		WorkingDir:  "/root/eopds",
+		OperationID: "operation-123",
 	}
 	script := env.helperScript(env.ComposeFile, "/docker/eopds_test/.ota-status", "/docker/eopds_test/.ota-helper.log", true)
 	for _, want := range []string{
@@ -21,10 +22,15 @@ func TestHelperScript(t *testing.T) {
 		"docker compose -f '/root/eopds/docker-compose.hnas.yml' up -d --no-deps 'eopds-go'",
 		"write_status done",
 		"write_status failed",
+		"umask 022",
+		"'operation-123'",
 	} {
 		if !strings.Contains(script, want) {
 			t.Errorf("скрипт не содержит %q:\n%s", want, script)
 		}
+	}
+	if strings.Contains(script, "umask 077") {
+		t.Errorf("helper не должен создавать недоступные приложению файлы:\n%s", script)
 	}
 	// Порядок: prepared пишется ПОСЛЕ pull и ДО up -d. Если писать prepared
 	// раньше pull, watcher оборвёт helper во время скачивания образа.

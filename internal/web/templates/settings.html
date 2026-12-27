@@ -766,7 +766,7 @@
   {{if eq $s.SenderStatus "on"}}<span class="badge badge-admin">{{T "mail.status.on"}}</span>
   {{else if eq $s.SenderStatus "off"}}<span class="badge badge-reader">{{T "mail.status.off"}}</span>
   {{else}}<span class="badge badge-moderator">{{T "mail.status.incomplete"}}</span>{{end}}
-  {{if $s.VerifiedAt}}<span class="badge badge-reader" title="{{$s.VerifyMsg}}">✓ {{T "mail.status.verified"}} {{$s.VerifiedAt}}</span>
+  {{if $s.VerifiedAt}}<span class="badge badge-reader" title="{{$s.VerifyMsg}}">✓ {{printfMsg (T "mail.status.verified") $s.VerifiedAt}}</span>
   {{else}}<span class="badge badge-reader">{{T "mail.status.never"}}</span>{{end}}
 </div>
 
@@ -832,13 +832,13 @@
             formaction="/settings/mail/verify" formmethod="post">{{T "mail.verify"}}</button>
     <button type="submit" class="btn"
             formaction="/settings/mail/test" formmethod="post">{{T "mail.test"}}</button>
-    {{if $s.UpdatedAt}}<span class="muted small">{{T "mail.updated"}} {{$s.UpdatedAt}}</span>{{end}}
+    {{if $s.UpdatedAt}}<span class="muted small">{{printfMsg (T "mail.updated") $s.UpdatedAt}}</span>{{end}}
   </div>
 </form>
 </section>
 
 <h2 class="section-title" id="log">{{T "mail.group_log"}}</h2>
-<p class="muted small">{{T "mail.log_hint"}}</p>
+<p class="muted small">{{printfMsg (T "mail.log_hint") .MailLogLimit}}</p>
 {{if .MailSent}}
 <table class="table">
   <thead><tr>
@@ -868,7 +868,7 @@
   </div>
 </form>
 </section>
-{{template "pw_toggle_script"}}
+{{template "pw_toggle_script" .}}
 {{end}}
 
 {{define "settings_telegram"}}

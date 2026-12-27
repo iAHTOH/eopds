@@ -1,11 +1,14 @@
 package web
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
+
+	"github.com/iAHTOH/eopds/internal/store"
 )
 
 // Заголовки безопасности отдаются всем ответам, а номер для инлайновых
@@ -51,6 +54,39 @@ func TestSecurityHeadersAndNonce(t *testing.T) {
 	}
 	if w.Header().Get("Referrer-Policy") != "same-origin" {
 		t.Error("нет Referrer-Policy: same-origin")
+	}
+}
+
+// Страница читалки получает CSP с blob: в style-src и font-src: Foliate
+// отдаёт внешние CSS и шрифты EPUB через blob:-URL, а iframe наследует
+// политику родителя. Остальные страницы остаются без blob: в этих директивах.
+func TestReaderPageCSPAllowsBlobStylesAndFonts(t *testing.T) {
+	srv, st := newTestServer(t)
+	dir := t.TempDir()
+	book, err := st.ImportBook(t.Context(), store.IngestBook{
+		BookPath: "//" + dir, RelPath: ".", Filename: "novel.epub", Format: "epub", Title: "Novel",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := do(t, srv, http.MethodGet, fmt.Sprintf("/library/book/%d/read", book.BookID), nil, adminHdr())
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET reader: %d", w.Code)
+	}
+	csp := w.Header().Get("Content-Security-Policy")
+	for _, want := range []string{
+		"style-src 'self' 'unsafe-inline' blob:",
+		"font-src 'self' data: blob:",
+	} {
+		if !strings.Contains(csp, want) {
+			t.Errorf("в CSP читалки нет %q: %s", want, csp)
+		}
+	}
+	login := do(t, srv, http.MethodGet, "/login", nil, nil)
+	loginCSP := login.Header().Get("Content-Security-Policy")
+	if strings.Contains(loginCSP, "style-src 'self' 'unsafe-inline' blob:") ||
+		strings.Contains(loginCSP, "font-src 'self' data: blob:") {
+		t.Errorf("CSP обычной страницы не должна разрешать blob: в стилях/шрифтах: %s", loginCSP)
 	}
 }
 

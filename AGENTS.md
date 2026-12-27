@@ -41,6 +41,7 @@ go test -count=1 ./...
 * **Контейнер приложения:** `eopds-go` (порт `8088 -> 8080`, URL: `https://iahtoh.ru`).
 * **Пути внутри контейнера:** `/config` (`/docker/eopds_test`), `/books` (только чтение), `/var/run/docker.sock` (для проверки Docker OTA).
 * **База данных:** PostgreSQL 18.7 (контейнер `pg18`, порт `5433`), база и пользователь `eopds_test`.
+  * **Важно (TLS/sslmode):** начиная с версии `0.1.94` для PostgreSQL на не-loopback хосте `sslmode` по умолчанию выбирается `require`. На стенде `hnas` PostgreSQL работает с `ssl=off`, поэтому без явного `sslmode=disable` в `/docker/eopds_test/config.json` (или `EOPDS_DB_SSLMODE=disable` в окружении контейнера) приложение не подключается к БД (`server refused TLS connection`) и открывает мастер установки `/install`. При изменении стенда/конфигурации проверять это после обновления.
 * **Тестовые учётные данные стенда:**
   * PostgreSQL (`eopds_test`): `Apollon13`
   * Веб-интерфейс и OPDS (`admin`, `moderator`, `reader`): `Qwe!@#123`

@@ -50,17 +50,36 @@ func newCSPNonce() string {
 // connect-src/img-src/media-src/frame-src допускают blob: и data: — на них
 // работает читалка: главы EPUB открываются как blob-документы, картинки и
 // звук книги тоже приходят как blob/data.
+//
+// Для страницы читалки дополнительно разрешены blob: в style-src и font-src:
+// Foliate превращает внешние CSS и шрифты EPUB в blob:-URL, а документ книги
+// внутри iframe наследует CSP родительской страницы. Мета-политика книги
+// (publicationCSP) при этом остаётся ограничительной.
 func contentSecurityPolicy(nonce string) string {
+	return buildContentSecurityPolicy(nonce, false)
+}
+
+func readerContentSecurityPolicy(nonce string) string {
+	return buildContentSecurityPolicy(nonce, true)
+}
+
+func buildContentSecurityPolicy(nonce string, allowBlobAssets bool) string {
 	script := "script-src 'self'"
 	if nonce != "" {
 		script += " 'nonce-" + nonce + "'"
 	}
+	style := "style-src 'self' 'unsafe-inline'"
+	font := "font-src 'self' data:"
+	if allowBlobAssets {
+		style += " blob:"
+		font += " blob:"
+	}
 	return strings.Join([]string{
 		"default-src 'self'",
 		script,
-		"style-src 'self' 'unsafe-inline'",
+		style,
 		"img-src 'self' data: blob:",
-		"font-src 'self' data:",
+		font,
 		"media-src 'self' blob: data:",
 		"connect-src 'self'",
 		"frame-src 'self' blob:",
@@ -71,13 +90,26 @@ func contentSecurityPolicy(nonce string) string {
 	}, "; ")
 }
 
+// isReaderPage сообщает, что запрос открывает страницу читалки книги.
+func isReaderPage(r *http.Request) bool {
+	if r == nil || r.Method != http.MethodGet {
+		return false
+	}
+	p := r.URL.Path
+	return strings.HasPrefix(p, "/library/book/") && strings.HasSuffix(p, "/read")
+}
+
 // withSecurityHeaders раздаёт заголовки безопасности всем ответам (и
 // страницам, и статике) и выдаёт номер для инлайновых скриптов страницы.
 func (s *Server) withSecurityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		nonce := newCSPNonce()
 		h := w.Header()
-		h.Set("Content-Security-Policy", contentSecurityPolicy(nonce))
+		csp := contentSecurityPolicy(nonce)
+		if isReaderPage(r) {
+			csp = readerContentSecurityPolicy(nonce)
+		}
+		h.Set("Content-Security-Policy", csp)
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Referrer-Policy", "same-origin")

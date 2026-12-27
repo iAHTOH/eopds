@@ -4,7 +4,10 @@ import (
 	"archive/zip"
 	"context"
 	"errors"
+	"fmt"
+	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 )
@@ -101,4 +104,92 @@ func TestMemoryBudgetPartialAcquireReleasedOnCancel(t *testing.T) {
 		t.Fatalf("частично захваченные токены не освобождены: used = %d, want 1", got)
 	}
 	b.release(1)
+}
+
+// Четыре воркера читают записи больше 32 МиБ при общем бюджете 128 МиБ.
+// Старый рост буфера с удержанием уже занятых токенов приводил к взаимной
+// блокировке (4×512 токенов + запрос на рост); атомарный резерв запасает
+// полный объём заранее, поэтому читатели завершаются и бюджет освобождён.
+func TestReadZipEntryConcurrentLargeEntriesDoNotDeadlock(t *testing.T) {
+	const size = 32<<20 + 1
+	root := t.TempDir()
+	payload := make([]byte, size)
+	readers := make([]*zip.ReadCloser, 4)
+	for i := range readers {
+		zipPath := filepath.Join(root, fmt.Sprintf("book-%d.zip", i))
+		f, err := os.Create(zipPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		zw := zip.NewWriter(f)
+		w, err := zw.CreateHeader(&zip.FileHeader{Name: "book.fb2", Method: zip.Deflate})
+		if err != nil {
+			f.Close()
+			t.Fatal(err)
+		}
+		if _, err := w.Write(payload); err != nil {
+			f.Close()
+			t.Fatal(err)
+		}
+		if err := zw.Close(); err != nil {
+			f.Close()
+			t.Fatal(err)
+		}
+		if err := f.Close(); err != nil {
+			t.Fatal(err)
+		}
+		zr, err := zip.OpenReader(zipPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		readers[i] = zr
+		defer zr.Close()
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	start := make(chan struct{})
+	errCh := make(chan error, len(readers))
+	var wg sync.WaitGroup
+	for i, zr := range readers {
+		wg.Add(1)
+		go func(i int, zr *zip.ReadCloser) {
+			defer wg.Done()
+			<-start
+			data, tokens, err := readZipEntry(ctx, zr.File[0])
+			if err != nil {
+				errCh <- fmt.Errorf("worker %d: %w", i, err)
+				return
+			}
+			if len(data) != size {
+				errCh <- fmt.Errorf("worker %d: размер = %d, want %d", i, len(data), size)
+				return
+			}
+			// Немного удерживаем токены, чтобы все воркеры гарантированно
+			// столкнулись с ограничением общего бюджета.
+			time.Sleep(30 * time.Millisecond)
+			zipReadBudget.release(tokens)
+			errCh <- nil
+		}(i, zr)
+	}
+	close(start)
+	done := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(20 * time.Second):
+		cancel()
+		t.Fatal("читатели записей >32 МиБ зависли: возможна взаимная блокировка бюджета")
+	}
+	close(errCh)
+	for err := range errCh {
+		if err != nil {
+			t.Error(err)
+		}
+	}
+	if got := zipReadBudget.usedTokens(); got != 0 {
+		t.Fatalf("после чтения бюджет занят: %d токенов", got)
+	}
 }
