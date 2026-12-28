@@ -1,12 +1,11 @@
 package web
 
 import (
+	"errors"
 	"image"
 	_ "image/gif"
 	"image/jpeg"
-	_ "image/jpeg"
 	_ "image/png"
-	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -404,17 +403,16 @@ func (s *Server) handleAvatarUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	file, _, err := r.FormFile("avatar")
+	img, _, err := readUploadedImage(r, "avatar", avatarMaxBytes)
 	if err != nil {
-		s.flash(w, r, "profile", "err", "profile.err_avatar_none")
-		s.redirect(w, r, "/settings/profile")
-		return
-	}
-	defer file.Close()
-
-	img, _, err := image.Decode(io.LimitReader(file, avatarMaxBytes))
-	if err != nil {
-		s.flash(w, r, "profile", "err", "profile.err_avatar_format")
+		key := "profile.err_avatar_format"
+		switch {
+		case errors.Is(err, errImageNone):
+			key = "profile.err_avatar_none"
+		case errors.Is(err, errImageSize):
+			key = "profile.err_avatar_big"
+		}
+		s.flash(w, r, "profile", "err", key)
 		s.redirect(w, r, "/settings/profile")
 		return
 	}

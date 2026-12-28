@@ -14,7 +14,7 @@
   <link rel="stylesheet" href="/static/css/messages.css?v={{assetVersion}}">
   <link rel="stylesheet" href="/static/css/help.css?v={{assetVersion}}">
 </head>
-<body{{if .ReaderMode}} class="reader-page"{{end}}>
+<body{{if .ReaderMode}} class="reader-page"{{else if .Portal}} class="portal"{{end}}>
   {{if .ReaderMode}}<div class="reader-viewport">{{end}}
   {{template "site_top" .}}
 

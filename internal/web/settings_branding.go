@@ -391,13 +391,6 @@ func (s *Server) handleBrandingHero(w http.ResponseWriter, r *http.Request) {
 	s.redirect(w, r, s.brandingBack(r, "hero"))
 }
 
-// Ошибки чтения изображения брендирования.
-var (
-	errImageNone   = errors.New("no file")
-	errImageFormat = errors.New("bad format")
-	errImageSize   = errors.New("too large")
-)
-
 func brandErrKey(err error) string {
 	switch {
 	case errors.Is(err, errImageNone):
@@ -413,22 +406,9 @@ func brandErrKey(err error) string {
 // картинка поддерживаемого формата, и (если maxW > 0) уменьшает её.
 // Возвращает байты готового к сохранению изображения, MIME-тип и размеры.
 func readBrandingImage(r *http.Request, field string, maxBytes int64, maxW int) ([]byte, string, int, int, error) {
-	file, _, err := r.FormFile(field)
+	img, format, err := readUploadedImage(r, field, maxBytes)
 	if err != nil {
-		return nil, "", 0, 0, errImageNone
-	}
-	defer file.Close()
-
-	raw, err := io.ReadAll(io.LimitReader(file, maxBytes+1))
-	if err != nil {
-		return nil, "", 0, 0, errImageFormat
-	}
-	if int64(len(raw)) > maxBytes {
-		return nil, "", 0, 0, errImageSize
-	}
-	img, format, err := image.Decode(bytes.NewReader(raw))
-	if err != nil {
-		return nil, "", 0, 0, errImageFormat
+		return nil, "", 0, 0, err
 	}
 	mime := imageMIME(format)
 	if mime == "" {

@@ -89,6 +89,10 @@ type BooksFilter struct {
 	// Letter — фильтр по началу search_title (пусто — без фильтра).
 	Letter      string
 	ExactLetter bool
+	// TitleContains — буквальная подстрока названия.
+	TitleContains string
+	// CatalogID — книги непосредственно в каталоге (nil — все каталоги).
+	CatalogID *int64
 	// AuthorID — фильтр по автору (0 — без фильтра).
 	AuthorID int64
 	// SeriesID — фильтр по серии (0 — без фильтра).
@@ -97,16 +101,30 @@ type BooksFilter struct {
 	GenreID int64
 	// LangCode — фильтр по языку (0 — все; 1 кириллица, 2 латиница, 3 цифры, 9 прочее).
 	LangCode int
+	// Карточки в веб-каталоге видны всем, а в OPDS нужны только доступные файлы.
+	ExcludeRestricted bool
+	NewestFirst       bool
 }
 
 func (f BooksFilter) where(s *DBStore, args *[]any) string {
 	var conds []string
+	if f.ExcludeRestricted {
+		conds = append(conds, "b.restricted = 0")
+	}
+	if f.CatalogID != nil {
+		*args = append(*args, *f.CatalogID)
+		conds = append(conds, "b.catalog_id = "+s.ph(len(*args)))
+	}
 	if f.LangCode != 0 {
 		*args = append(*args, f.LangCode)
 		conds = append(conds, "b.lang_code = "+s.ph(len(*args)))
 	}
 	if f.Letter != "" {
 		filter := prefixFilter(f.Letter, f.ExactLetter)
+		*args = append(*args, filter.value)
+		conds = append(conds, filter.condition("b.search_title", s.ph(len(*args))))
+	}
+	if filter := nameContains(f.TitleContains); filter.value != "" {
 		*args = append(*args, filter.value)
 		conds = append(conds, filter.condition("b.search_title", s.ph(len(*args))))
 	}
@@ -154,9 +172,13 @@ func (s *DBStore) ListBooks(ctx context.Context, f BooksFilter, page, size int) 
 	limitPh := s.ph(len(args) + 1)
 	offsetPh := s.ph(len(args) + 2)
 	listArgs := append(append([]any{}, args...), size, offset)
+	order := "b.search_title, b.id"
+	if f.NewestFirst {
+		order = "b.id DESC"
+	}
 	listQ := "SELECT " + bookCols + " " +
 		"FROM books b" + where +
-		" ORDER BY b.search_title, b.id LIMIT " + limitPh + " OFFSET " + offsetPh
+		" ORDER BY " + order + " LIMIT " + limitPh + " OFFSET " + offsetPh
 
 	rows, err := s.db.QueryContext(ctx, listQ, listArgs...)
 	if err != nil {
@@ -329,41 +351,10 @@ func (s *DBStore) alphabet(ctx context.Context, q string, args ...any) ([]Alphab
 
 // SearchBooks ищет книги по подстроке в названии (case-insensitive), постранично.
 func (s *DBStore) SearchBooks(ctx context.Context, q string, page, size int) (LibraryPage, error) {
-	q = strings.TrimSpace(strings.ToLower(q))
-	if q == "" {
+	if strings.TrimSpace(q) == "" {
 		return LibraryPage{Page: 1, Size: size}, nil
 	}
-	// Переиспользуем ListBooks с фильтром по подстроке нельзя (там prefix),
-	// поэтому отдельный запрос.
-	if page < 1 {
-		page = 1
-	}
-	if size < 1 {
-		size = 50
-	}
-	if size > 500 {
-		size = 500
-	}
-	like := "%" + q + "%"
-	var total int64
-	if err := s.db.QueryRowContext(ctx,
-		"SELECT COUNT(*) FROM books WHERE search_title LIKE "+s.ph(1), like).Scan(&total); err != nil {
-		return LibraryPage{}, fmt.Errorf("store: search count: %w", err)
-	}
-	offset := (page - 1) * size
-	listQ := "SELECT " + bookCols + " " +
-		"FROM books b WHERE search_title LIKE " + s.ph(1) +
-		" ORDER BY search_title, id LIMIT " + s.ph(2) + " OFFSET " + s.ph(3)
-	rows, err := s.db.QueryContext(ctx, listQ, like, size, offset)
-	if err != nil {
-		return LibraryPage{}, fmt.Errorf("store: search list: %w", err)
-	}
-	items, err := s.readBookList(ctx, rows)
-	if err != nil {
-		return LibraryPage{}, err
-	}
-	pages := int((total + int64(size) - 1) / int64(size))
-	return LibraryPage{Items: items, Total: total, Page: page, Size: size, Pages: pages}, nil
+	return s.ListBooks(ctx, BooksFilter{TitleContains: q}, page, size)
 }
 
 // NamedItem — автор/серия/жанр для списков библиотеки.
@@ -388,7 +379,7 @@ type nameFilter struct {
 	exact bool
 }
 
-var likeEscaper = strings.NewReplacer("!", "!!", "%", "!%", "_", "!_")
+var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 
 func prefixFilter(prefix string, exact bool) nameFilter {
 	key := strings.ToLower(prefix)
@@ -410,7 +401,7 @@ func (f nameFilter) condition(column, arg string) string {
 	if f.exact {
 		return column + " = " + arg
 	}
-	return column + " LIKE " + arg + " ESCAPE '!'"
+	return column + " LIKE " + arg + ` ESCAPE '\'`
 }
 
 func (s *DBStore) SearchAuthors(ctx context.Context, query string, page, size int) ([]NamedItem, int64, error) {
@@ -671,32 +662,7 @@ func (s *DBStore) dialectIsPG() bool {
 // LatestBooks возвращает книги, последние добавленные сверху (id DESC),
 // постранично. Используется блоком «Новые поступления».
 func (s *DBStore) LatestBooks(ctx context.Context, page, size int) (LibraryPage, error) {
-	if page < 1 {
-		page = 1
-	}
-	if size < 1 {
-		size = 50
-	}
-	if size > 500 {
-		size = 500
-	}
-	var total int64
-	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM books").Scan(&total); err != nil {
-		return LibraryPage{}, fmt.Errorf("store: latest books count: %w", err)
-	}
-	offset := (page - 1) * size
-	q := "SELECT " + bookCols + " " +
-		"FROM books b ORDER BY id DESC LIMIT " + s.ph(1) + " OFFSET " + s.ph(2)
-	rows, err := s.db.QueryContext(ctx, q, size, offset)
-	if err != nil {
-		return LibraryPage{}, fmt.Errorf("store: latest books: %w", err)
-	}
-	items, err := s.readBookList(ctx, rows)
-	if err != nil {
-		return LibraryPage{}, err
-	}
-	pages := int((total + int64(size) - 1) / int64(size))
-	return LibraryPage{Items: items, Total: total, Page: page, Size: size, Pages: pages}, nil
+	return s.ListBooks(ctx, BooksFilter{NewestFirst: true}, page, size)
 }
 
 // SaveBookAnnotation сохраняет аннотацию, вычитанную из файла книги, и

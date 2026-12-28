@@ -5,24 +5,24 @@
   /* Системные контролы (меню выбора файла, скроллбары) — в светлом виде. */
   color-scheme: light;
 
-  --bg: #f6f3ee;
-  --header-bg: #fffaf5;
+  --bg: #f6f7f9;
+  --header-bg: #fff;
   --card: #ffffff;
   --input-bg: #ffffff;
 
-  --text: #3a2c20;
-  --muted: #8a7a63;
-  --brand: #d94d16;
+  --text: #202731;
+  --muted: #596372;
+  --brand: #a94211;
 
-  --border: #e3d9cc;
-  --accent: #d94d16;
-  --accent-hover: #b83d0c;
+  --border: #d8dce2;
+  --accent: #ac4310;
+  --accent-hover: #883309;
   --btn-text: #ffffff;
   --focus-ring: rgba(217, 77, 22, .22);
 
   --hover-bg: rgba(0,0,0,.04);
   --active-bg: rgba(217,77,22,.10);
-  --hint-bg: #faf3ea;
+  --hint-bg: #eef0f4;
   --alert-bg: #fdecea;
   --alert-border: #f5c2b8;
   --alert-text: #a3280f;

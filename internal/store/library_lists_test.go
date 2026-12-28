@@ -1,10 +1,53 @@
 package store
 
 import (
+	"fmt"
 	"testing"
 
 	meta "github.com/iAHTOH/eopds/internal/media/metadata"
 )
+
+func TestBookSearchLiteralPatterns(t *testing.T) {
+	t.Run("sqlite", func(t *testing.T) { checkBookSearchLiteralPatterns(t, newTestStore(t)) })
+	t.Run("postgres", func(t *testing.T) { checkBookSearchLiteralPatterns(t, newPostgresImportTestStore(t)) })
+}
+
+func checkBookSearchLiteralPatterns(t *testing.T, st Store) {
+	t.Helper()
+	ctx := t.Context()
+	const percent, underscore, slash = "Скидка 100% на книги", "Код A_B", `Путь C:\books`
+	for i, b := range []struct{ title, author, series string }{
+		{percent, underscore, slash},
+		{underscore, slash, percent},
+		{slash, percent, underscore},
+		{"1000 AXB C:books", "1000 AXB C:books", "1000 AXB C:books"},
+	} {
+		_, err := st.ImportBook(ctx, IngestBook{RelPath: ".", Filename: fmt.Sprintf("%d.fb2", i), Format: "fb2",
+			Title: b.title, Authors: []string{b.author}, SeriesTitle: b.series})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct{ query, title, author, series string }{
+		{"%", percent, slash, underscore},
+		{"100%", percent, slash, underscore},
+		{"_", underscore, percent, slash},
+		{" a_b ", underscore, percent, slash},
+		{`\`, slash, underscore, percent},
+		{`C:\books`, slash, underscore, percent},
+	} {
+		pg, err := st.SearchBooks(ctx, tc.query, 1, 10)
+		if err != nil || pg.Total != 1 || len(pg.Items) != 1 || pg.Items[0].Title != tc.title {
+			t.Errorf("SearchBooks(%q): всего %d, получено %d, ожидалась %q, ошибка: %v", tc.query, pg.Total, len(pg.Items), tc.title, err)
+		}
+		for by, want := range map[string]string{"title": tc.title, "author": tc.author, "series": tc.series} {
+			books, err := st.SuggestBooks(ctx, tc.query, by, 5)
+			if err != nil || len(books) != 1 || books[0].Title != want {
+				t.Errorf("SuggestBooks(%q, %s): получено %d, ожидалась %q, ошибка: %v", tc.query, by, len(books), want, err)
+			}
+		}
+	}
+}
 
 func TestLibraryListsLoadSharedFieldsAndRelations(t *testing.T) {
 	st := newTestStore(t)

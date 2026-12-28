@@ -40,6 +40,31 @@ func TestMobileNavigationRolesAndSingleSearch(t *testing.T) {
 	assertMenu(map[string]string{"Authorization": "Basic " + basicAuth("root", "password")}, true)
 }
 
+func TestSettingsUserRegistrationDate(t *testing.T) {
+	srv, _ := newTestServer(t)
+	headers := map[string]string{"Authorization": "Basic " + basicAuth("root", "password")}
+	page := do(t, srv, http.MethodGet, "/settings?sec=users&lang=ru", nil, headers).Body.String()
+	if !regexp.MustCompile(`<time datetime="[^"]+">\d{2}\.\d{2}\.\d{4} \d{2}:\d{2}</time>`).MatchString(page) {
+		t.Error("в списке пользователей нет читаемой даты регистрации")
+	}
+}
+
+func TestSettingsMenuSkipsEmptySections(t *testing.T) {
+	srv, _ := newTestServer(t)
+	headers := map[string]string{"Authorization": "Basic " + basicAuth("root", "password")}
+	for _, path := range []string{"/settings", "/settings?sec=requests", "/settings?sec=invites"} {
+		w := do(t, srv, http.MethodGet, path, nil, headers)
+		page := w.Body.String()
+		if w.Code != http.StatusOK || !strings.Contains(page, `action="/settings/users/invite"`) ||
+			!strings.Contains(page, `href="/settings?sec=users" class="settings-nav-item active"`) {
+			t.Errorf("%s: недоступно управление пользователями", path)
+		}
+		if strings.Contains(page, `href="/settings?sec=requests"`) || strings.Contains(page, `href="/settings?sec=invites"`) {
+			t.Errorf("%s: меню содержит ссылки на заглушки", path)
+		}
+	}
+}
+
 func TestSearchFormRoutesBySelectedType(t *testing.T) {
 	srv, _ := newTestServer(t)
 	const query = "Альфа & Бета"
@@ -159,6 +184,41 @@ func TestAlphabetFiltersUseOnlyFirstCharacterAndReachTheList(t *testing.T) {
 				t.Fatalf("underscore must be literal: %v", literal)
 			}
 		})
+	}
+}
+
+func TestSeriesSearchIgnoresAlphabetAndKeepsMode(t *testing.T) {
+	srv, st := newTestServer(t)
+	_, err := st.ImportBook(t.Context(), store.IngestBook{
+		RelPath: ".", Filename: "world.fb2", Format: "fb2", Title: "Океан", SeriesTitle: "Мир вокруг нас",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := do(t, srv, http.MethodGet, "/library/search?by=series&q="+url.QueryEscape("Мир"), nil, nil)
+	for _, filter := range []string{"0", "1", "2", "3", "9"} {
+		res := do(t, srv, http.MethodGet, w.Header().Get("Location"), nil, map[string]string{"Cookie": "lang_num=" + filter})
+		page := res.Body.String()
+		if !strings.Contains(page, `>Мир вокруг нас</a>`) || !strings.Contains(page, `name="q" value="Мир"`) ||
+			!regexp.MustCompile(`<option value="series"[^>]* selected`).MatchString(page) {
+			t.Errorf("фильтр %s: потеряна серия, запрос или режим поиска", filter)
+		}
+	}
+}
+
+func TestUILanguagePreservesExplicitAlphabet(t *testing.T) {
+	srv, st := newTestServer(t)
+	for _, title := range []string{"Ocean", "Океан"} {
+		if _, err := st.ImportBook(t.Context(), store.IngestBook{
+			RelPath: ".", Filename: title + ".fb2", Format: "fb2", Title: title,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w := do(t, srv, http.MethodGet, "/library/books?alphabet=2&lang=ru", nil, map[string]string{"Cookie": "lang_num=1"})
+	page := w.Body.String()
+	if !strings.Contains(page, `<html lang="ru">`) || !strings.Contains(page, `class="book-title">O</a>`) || strings.Contains(page, `class="book-title">О</a>`) {
+		t.Error("смена языка интерфейса сбросила латинский указатель")
 	}
 }
 

@@ -11,7 +11,11 @@ func TestUpdatesPageLayout(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read template: %v", err)
 	}
-	html := string(h)
+	_, tail, ok := strings.Cut(string(h), `{{define "settings_updates"}}`)
+	if !ok {
+		t.Fatal("нет шаблона раздела обновлений")
+	}
+	html, _, _ := strings.Cut(tail, `{{define "`)
 	for _, want := range []string{
 		`<button type="button" class="btn" id="upd-notes-toggle"`,
 		`aria-controls="upd-notes" aria-expanded="false"`,
@@ -23,7 +27,7 @@ func TestUpdatesPageLayout(t *testing.T) {
 			t.Fatalf("в шаблоне нет %q", want)
 		}
 	}
-	if strings.Contains(html, "<details class=\"upd-notes\">") || strings.Contains(html, "<summary>") {
+	if strings.Contains(html, "<details") || strings.Contains(html, "<summary") {
 		t.Fatal("панель не должна быть <details>/<summary>: нужна обычная кнопка")
 	}
 

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 )
 
 // Catalog — узел каталога (папка или zip). Kind: 0=dir, 1=zip, 2=inpx.
@@ -96,62 +95,34 @@ func (s *DBStore) ListChildCatalogs(ctx context.Context, parentID int64) ([]Cata
 // ListBooksInCatalog возвращает книги, лежащие непосредственно в узле
 // (catalog_id = id), постранично, по алфавиту названия.
 func (s *DBStore) ListBooksInCatalog(ctx context.Context, catalogID int64, page, size int) (LibraryPage, error) {
-	if page < 1 {
-		page = 1
-	}
-	if size < 1 {
-		size = 50
-	}
-	if size > 500 {
-		size = 500
-	}
-	var total int64
-	if err := s.db.QueryRowContext(ctx,
-		"SELECT COUNT(*) FROM books WHERE catalog_id = "+s.ph(1), catalogID).Scan(&total); err != nil {
-		return LibraryPage{}, fmt.Errorf("store: catalog books count: %w", err)
-	}
-	offset := (page - 1) * size
-	q := "SELECT " + bookCols + " " +
-		"FROM books b WHERE catalog_id = " + s.ph(1) +
-		" ORDER BY search_title, id LIMIT " + s.ph(2) + " OFFSET " + s.ph(3)
-	rows, err := s.db.QueryContext(ctx, q, catalogID, size, offset)
-	if err != nil {
-		return LibraryPage{}, fmt.Errorf("store: catalog books: %w", err)
-	}
-	items, err := s.readBookList(ctx, rows)
-	if err != nil {
-		return LibraryPage{}, err
-	}
-	pages := int((total + int64(size) - 1) / int64(size))
-	return LibraryPage{Items: items, Total: total, Page: page, Size: size, Pages: pages}, nil
+	return s.ListBooks(ctx, BooksFilter{CatalogID: &catalogID}, page, size)
 }
 
 // SuggestBooks — быстрый поиск книг для автоподсказок (минимум полей).
 // by: "title" (по названию), "author" (по автору), "series" (по серии).
 // Возвращает до limit книг с авторами и аннотацией.
 func (s *DBStore) SuggestBooks(ctx context.Context, q, by string, limit int) ([]LibraryBook, error) {
-	q = strings.TrimSpace(strings.ToLower(q))
-	if q == "" {
+	filter := nameContains(q)
+	if filter.value == "" {
 		return nil, nil
 	}
 	if limit <= 0 || limit > 20 {
 		limit = 5
 	}
-	like := "%" + q + "%"
 	var where string
 	switch by {
 	case "author":
 		where = "EXISTS (SELECT 1 FROM book_authors ba JOIN authors a ON a.id = ba.author_id " +
-			"WHERE ba.book_id = b.id AND a.search_full_name LIKE " + s.ph(1) + ")"
+			"WHERE ba.book_id = b.id AND " + filter.condition("a.search_full_name", s.ph(1)) + ")"
 	case "series":
 		where = "EXISTS (SELECT 1 FROM book_series bs JOIN series se ON se.id = bs.series_id " +
-			"WHERE bs.book_id = b.id AND se.search_title LIKE " + s.ph(1) + ")"
+			"WHERE bs.book_id = b.id AND " + filter.condition("se.search_title", s.ph(1)) + ")"
 	default: // title
-		where = "b.search_title LIKE " + s.ph(1)
+		where = filter.condition("b.search_title", s.ph(1))
 	}
 	sqlText := "SELECT " + bookCols + " " +
 		"FROM books b WHERE " + where + " ORDER BY b.search_title, b.id LIMIT " + s.ph(2)
-	rows, err := s.db.QueryContext(ctx, sqlText, like, limit)
+	rows, err := s.db.QueryContext(ctx, sqlText, filter.value, limit)
 	if err != nil {
 		return nil, fmt.Errorf("store: suggest books: %w", err)
 	}

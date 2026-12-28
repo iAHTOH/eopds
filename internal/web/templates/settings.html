@@ -24,8 +24,6 @@
     {{template "settings_backup" .}}
     {{else if eq .Sec "log"}}
     {{template "settings_log" .}}
-    {{else if or (eq .Sec "invites") (eq .Sec "requests")}}
-    {{template "settings_stub" .}}
     {{else}}
     {{template "settings_general" .}}
     {{end}}
@@ -61,9 +59,9 @@
 {{end}}
 
 {{if .CanManage}}
-<h2 class="section-title" id="add">{{T "users.add"}}</h2>
+<details class="user-form" id="add">
+<summary>{{T "users.add"}}</summary>
 <p class="muted small">{{T "users.add_hint"}}</p>
-<section class="form-section">
 <form method="post" action="/settings/users/create" class="users-add" autocomplete="off">
   {{csrfField $}}
   <label class="row"><span>{{T "users.username"}}</span>
@@ -75,9 +73,9 @@
   {{end}}
   <label class="row"><span>{{T "users.role"}}</span>
     <select name="role">
-      <option value="reader">{{roleName "reader"}}</option>
+      <option value="reader">{{T "events.role.reader"}}</option>
       {{if .IsRealAdmin}}
-      <option value="moderator">{{roleName "moderator"}}</option>
+      <option value="moderator">{{T "events.role.moderator"}}</option>
       {{end}}
     </select></label>
   <p class="muted small">{{T "users.pw_auto_hint"}}</p>
@@ -85,64 +83,65 @@
     <button type="submit" class="btn btn-accent">{{T "users.create"}}</button>
   </div>
 </form>
-</section>
+</details>
 
-<h2 class="section-title" id="invite">{{T "users.invite_title"}}</h2>
+<details class="user-form" id="invite">
+<summary>{{T "users.invite_title"}}</summary>
 <p class="muted small">{{T "users.invite_hint"}}</p>
-<section class="form-section">
 <form method="post" action="/settings/users/invite" class="users-invite" autocomplete="off">
   {{csrfField $}}
   <label class="row"><span>{{T "users.email"}}</span>
     <input name="email" type="email" required spellcheck="false" placeholder="user@example.com"></label>
   <label class="row"><span>{{T "users.role"}}</span>
     <select name="role">
-      <option value="reader">{{roleName "reader"}}</option>
+      <option value="reader">{{T "events.role.reader"}}</option>
       {{if .IsRealAdmin}}
-      <option value="moderator">{{roleName "moderator"}}</option>
+      <option value="moderator">{{T "events.role.moderator"}}</option>
       {{end}}
     </select></label>
   <div class="form-actions">
     <button type="submit" class="btn">{{T "users.invite_send"}}</button>
   </div>
 </form>
-</section>
+</details>
 {{end}}
 
-<h2 class="section-title" id="users">{{T "settings.nav_users"}}</h2>
-<table class="table">
+<table class="table users-table" id="users" aria-label="{{T "settings.nav_users"}}">
   <thead>
     <tr>
-      <th>#</th>
       <th>{{T "users.username"}}</th>
-      <th>{{T "users.email"}}</th>
       <th>{{T "users.role"}}</th>
       <th>{{T "users.status"}}</th>
       <th>{{T "users.created"}}</th>
-      {{if .CanManage}}<th>{{T "users.actions"}}</th>{{end}}
     </tr>
   </thead>
-  <tbody>
     {{range .UserRows}}
     {{$u := .User}}
+  <tbody>
     <tr>
-      <td>{{$u.ID}}</td>
-      <td>{{$u.Username}}{{if $u.IsRoot}} <span class="badge badge-root">root</span>{{end}}
-        {{if $u.MustChangePassword}} <span class="badge badge-moderator" title="{{T "users.must_change_hint"}}">{{T "users.must_change"}}</span>{{end}}</td>
-      <td>{{if $u.Email}}{{$u.Email}}{{else}}<span class="muted">—</span>{{end}}</td>
-      <td><span class="badge badge-{{$u.Role}}">{{roleName $u.Role}}</span></td>
-      <td>{{if $u.IsActive}}<span class="dot dot-on"></span>{{T "users.active"}}{{else}}<span class="dot dot-off"></span>{{T "users.inactive"}}{{end}}</td>
-      <td class="muted">{{$u.CreatedAt}}</td>
-      {{if $.CanManage}}
-      <td class="user-actions">
-        {{if .CanRole}}
+      <td><strong>{{$u.Username}}</strong> <span class="muted">#{{$u.ID}}</span>{{if $u.IsRoot}} <span class="badge badge-root">root</span>{{end}}
+        {{if $u.MustChangePassword}} <span class="badge badge-moderator" title="{{T "users.must_change_hint"}}">{{T "users.must_change"}}</span>{{end}}
+        {{if $u.Email}}<div class="muted">{{$u.Email}}</div>{{end}}</td>
+      <td>
+        {{if and $.CanManage .CanRole}}
         <form method="post" action="/settings/users/{{$u.ID}}/role" class="inline-form">
           {{csrfField $}}
-          <select name="role" data-autosubmit title="{{T "users.change_role"}}">
-            <option value="reader" {{if eq $u.Role "reader"}}selected{{end}}>{{roleName "reader"}}</option>
-            <option value="moderator" {{if eq $u.Role "moderator"}}selected{{end}}>{{roleName "moderator"}}</option>
+          <select name="role" data-autosubmit title="{{T "users.change_role"}}" aria-label="{{T "users.change_role"}}: {{$u.Username}}">
+            <option value="reader" {{if eq $u.Role "reader"}}selected{{end}}>{{T "events.role.reader"}}</option>
+            <option value="moderator" {{if eq $u.Role "moderator"}}selected{{end}}>{{T "events.role.moderator"}}</option>
           </select>
         </form>
+        {{else}}
+        <span class="badge badge-{{$u.Role}}">{{T (printf "events.role.%s" $u.Role)}}</span>
         {{end}}
+      </td>
+      <td>{{if $u.IsActive}}<span class="dot dot-on"></span>{{T "users.active"}}{{else}}<span class="dot dot-off"></span>{{T "users.inactive"}}{{end}}</td>
+      <td class="muted" data-label="{{T "users.created"}}">{{if .Created}}<time datetime="{{$u.CreatedAt}}">{{.Created}}</time>{{else}}{{$u.CreatedAt}}{{end}}</td>
+    </tr>
+    {{if and $.CanManage (or .CanManage .CanDelete)}}
+    <tr>
+      <td colspan="4">
+      <div class="user-actions" role="group" aria-label="{{T "users.actions"}}: {{$u.Username}}">
         {{if .CanManage}}
         <form method="post" action="/settings/users/{{$u.ID}}/active" class="inline-form">
           {{csrfField $}}
@@ -162,13 +161,14 @@
           <button type="submit" class="btn btn-sm btn-dark-danger">{{T "users.delete"}}</button>
         </form>
         {{end}}
+      </div>
       </td>
-      {{end}}
     </tr>
-    {{else}}
-    <tr><td colspan="7" class="muted">{{T "users.empty"}}</td></tr>
     {{end}}
   </tbody>
+    {{else}}
+    <tbody><tr><td colspan="4" class="muted">{{T "users.empty"}}</td></tr></tbody>
+    {{end}}
 </table>
 
 <script nonce="{{.CSPNonce}}">
@@ -783,6 +783,7 @@
 <section class="form-section">
 <form method="post" action="/settings/mail" autocomplete="off">
   {{csrfField $}}
+  <div class="smtp-address">
   <label class="row"><span>{{T "mail.host"}}</span>
     <input name="host" value="{{$s.FormHost}}" placeholder="{{T "mail.host_hint"}}" spellcheck="false" required></label>
   <label class="row"><span>{{T "mail.port"}}</span>
@@ -793,10 +794,13 @@
       <option value="starttls" {{if eq $s.FormSecurity "starttls"}}selected{{end}}>{{T "mail.sec_starttls"}}</option>
       <option value="none" {{if eq $s.FormSecurity "none"}}selected{{end}}>{{T "mail.sec_none"}}</option>
     </select></label>
+  </div>
+  <div class="smtp-account">
   <label class="row"><span>{{T "mail.username"}}</span>
     <input name="username" value="{{$s.FormUsername}}" autocomplete="off" spellcheck="false"></label>
   <label class="row"><span>{{T "mail.password"}}</span>
     {{template "pw_input" $s.PasswordInput}}</label>
+  </div>
   <p class="muted small">{{T "mail.password_keep"}} {{T "mail.password_clear"}}</p>
 
   <h2 class="section-title">{{T "mail.group_sender"}}</h2>
@@ -1224,17 +1228,6 @@
 <div class="alert alert-info" role="note">
   {{T "settings.log_debug_hint"}}
 </div>
-{{end}}
-
-{{define "settings_stub"}}
-{{$key := "settings.nav_log"}}
-{{if eq .Sec "updates"}}{{$key = "settings.nav_updates"}}
-{{else if eq .Sec "invites"}}{{$key = "settings.nav_invites"}}
-{{else if eq .Sec "requests"}}{{$key = "settings.nav_requests"}}{{end}}
-<header class="card-head">
-  <h1>{{T $key}}</h1>
-</header>
-<div class="alert alert-info" role="status">{{T "settings.soon"}}</div>
 {{end}}
 
 {{define "settings_backup"}}

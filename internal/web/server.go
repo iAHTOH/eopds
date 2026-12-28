@@ -641,6 +641,7 @@ func (s *Server) handlePortal(w http.ResponseWriter, r *http.Request) {
 	}
 	data := s.libData(r, "")
 	data["Nav"] = ""
+	data["Portal"] = true
 	s.render(w, r, "library_home", data)
 }
 

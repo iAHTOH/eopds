@@ -1,4 +1,4 @@
-/* Тёмная тема EOPDS — в духе старой главной страницы. */
+/* Тёмная тема: чернильный фон, светлая бумага, янтарные акценты. */
 :root {
   --font: "Helvetica Neue", Helvetica, Roboto, Arial, sans-serif;
 
@@ -6,24 +6,24 @@
      выбора файла, поля ввода): без этого браузер рисует их светлыми. */
   color-scheme: dark;
 
-  --bg: #0d0503;
-  --header-bg: #120805;
-  --card: #191b1c;
-  --input-bg: #191b1c;
+  --bg: #161a20;
+  --header-bg: #1c2128;
+  --card: #20262e;
+  --input-bg: #15191f;
 
-  --text: #bda789;
-  --muted: #8a7a63;
-  --brand: #f15a23;
+  --text: #f3efe7;
+  --muted: #b1b8c2;
+  --brand: #ffba79;
 
-  --border: #3a2417;
-  --accent: #f15a23;
-  --accent-hover: #df460e;
+  --border: #39414b;
+  --accent: #ffb46e;
+  --accent-hover: #ffce94;
   --btn-text: #191b1c;
-  --focus-ring: rgba(241, 90, 35, .30);
+  --focus-ring: rgba(255, 180, 110, .35);
 
   --hover-bg: rgba(255,255,255,.05);
-  --active-bg: rgba(241,90,35,.12);
-  --hint-bg: #1d1410;
+  --active-bg: rgba(255,180,110,.12);
+  --hint-bg: #292f38;
   --alert-bg: #2a1410;
   --alert-border: #7a2d16;
   --alert-text: #ffb59a;

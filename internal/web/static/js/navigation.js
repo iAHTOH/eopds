@@ -35,21 +35,24 @@
       if (event.clientX > rect.right || event.clientX < rect.left ||
           event.clientY > rect.bottom || event.clientY < rect.top) drawer.close();
     });
-
-    function setPreference(name, value) {
-      const here = new URL(window.location.href);
-      here.searchParams.set(name, value);
-      window.location.assign(here.toString());
-    }
-    const theme = drawer.querySelector('[data-theme]');
-    theme.addEventListener('click', event => {
-      event.preventDefault();
-      setPreference('theme', theme.dataset.theme);
-    });
-    document.getElementById('mobile-menu-language').addEventListener('change', event => {
-      setPreference('lang', event.target.value);
-    });
   }
+
+  // Сохраняем страницу, фильтры и якорь. У алфавита и локали общее имя lang.
+  function preferenceURL(name, value) {
+    const here = new URL(window.location.href);
+    const lang = here.searchParams.get('lang');
+    if (name === 'lang' && /^[01239]$/.test(lang)) here.searchParams.set('alphabet', lang);
+    here.searchParams.set(name, value);
+    return here;
+  }
+  document.querySelectorAll('.theme-toggle, #mobile-menu [data-theme]').forEach(link => {
+    const theme = new URL(link.href).searchParams.get('theme');
+    link.href = preferenceURL('theme', theme);
+    link.addEventListener('click', () => { link.href = preferenceURL('theme', theme); });
+  });
+  document.querySelectorAll('.lang-picker select, #mobile-menu-language').forEach(select => {
+    select.addEventListener('change', () => window.location.assign(preferenceURL('lang', select.value)));
+  });
 
   const form = search && search.querySelector('form');
   if (!form) return;

@@ -10,12 +10,153 @@ table.lib-index {
 }
 table.lib-index td {
   padding: .55rem .9rem !important;
-  border-bottom: 1px solid rgba(241, 90, 35, .25);
+  border-bottom: 1px solid var(--border);
 }
 table.lib-index tr:last-child td { border-bottom: 0; }
-table.lib-index tr:hover td { background: rgba(241, 90, 35, .08); }
+table.lib-index tr:hover td { background: var(--active-bg); }
 table.lib-index a { font-size: 1.05rem; font-weight: 600; }
-table.lib-index span { margin-left: .4rem; opacity: .75; }
+table.lib-index span { margin-left: .4rem; }
+
+/* Главная: читальный зал и две открытые полки. */
+.portal .page,
+.portal .footer-grid { max-width: 1180px; }
+.portal .page { padding-bottom: 12px; }
+.library-welcome {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  align-items: center;
+  overflow: hidden;
+  border-radius: 16px;
+  min-height: clamp(260px, 23vw, 312px);
+  padding: clamp(28px, 4vw, 56px);
+  color: #fffaf1;
+  background: #211a17;
+}
+.library-welcome > img,
+.library-welcome::after {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: -1;
+}
+.library-welcome > img {
+  width: 70%;
+  left: auto;
+  object-fit: cover;
+  object-position: center 47%;
+}
+.library-welcome::after {
+  content: "";
+  background: linear-gradient(90deg, #211a17 30%, rgb(33 26 23 / 85%) 42%, transparent 75%);
+}
+.welcome-copy { max-width: 54%; overflow-wrap: anywhere; }
+.welcome-copy h1, .portal .foot-title {
+  font-family: Georgia, "Liberation Serif", serif;
+  font-weight: 500;
+  letter-spacing: -.025em;
+  line-height: 1.12;
+}
+.welcome-copy h1 { margin: 0; font-size: clamp(34px, 3.5vw, 48px); }
+.welcome-copy p {
+  margin: 14px 0 0;
+  max-width: 39ch;
+  font-size: 16px;
+  color: #ebe0d6;
+}
+.welcome-copy p a { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
+.welcome-links { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 26px; }
+.welcome-links a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  padding: 9px 18px;
+  min-height: 44px;
+  border-radius: 8px;
+  background: #ffbc79;
+  color: #291a11;
+  font-weight: 600;
+  font-size: 14px;
+}
+.welcome-links a:last-child { background: transparent; color: inherit; border: 1px solid #ac998b; }
+.welcome-links a:hover { background: #ffd5a1; color: #291a11; border-color: transparent; }
+.welcome-copy a:focus-visible { outline-color: #fff; }
+.portal .home-about { margin: 24px auto; max-width: 74ch; overflow-wrap: anywhere; }
+.portal .footer-bottom { margin-top: 32px; gap: clamp(24px, 5vw, 72px); }
+.portal .foot-card { border: 0; padding: 0; }
+.portal .foot-title {
+  font-size: clamp(24px, 2.2vw, 30px);
+  color: var(--text);
+  margin-bottom: 18px;
+}
+.portal .footer-link { display: flex; align-items: center; gap: 12px; }
+.portal .footer-link::after {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border: solid var(--accent);
+  border-width: 2px 2px 0 0;
+  transform: rotate(45deg);
+}
+.portal .shelf-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: clamp(12px, 2vw, 28px);
+}
+.portal .shelf-item {
+  width: auto;
+  gap: 11px;
+  align-items: stretch;
+  text-align: left;
+  color: var(--text);
+  font-size: 15px;
+}
+.portal .shelf-item img {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 2 / 3;
+  border-radius: 3px 8px 8px 3px;
+  box-shadow: 0 6px 12px rgb(0 0 0 / 18%);
+}
+.portal .shelf-item:hover { color: var(--accent); }
+.portal .site-footer .foot-card {
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+  padding-block: 24px;
+  font-size: 15px;
+}
+.portal .footer-bottom .random-card {
+  grid-template-columns: 30% minmax(0, 1fr);
+  column-gap: 20px;
+}
+.portal .footer-bottom .random-cover img {
+  width: 100%;
+  max-height: none;
+  aspect-ratio: 2 / 3;
+  object-fit: cover;
+  border-radius: 3px 8px 8px 3px;
+}
+.portal .footer-bottom .random-annot {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 6;
+  overflow: hidden;
+}
+.portal .random-title { font-size: 18px; }
+.portal .random-annot { font-size: 14px; max-width: 80ch; }
+@media (max-width: 760px) {
+  .library-welcome { padding: 24px 20px; }
+  .library-welcome > img { width: 100%; }
+  .library-welcome::after { background: linear-gradient(90deg, rgb(24 17 13 / 97%), rgb(24 17 13 / 65%)); }
+  .welcome-copy { max-width: 100%; }
+  .welcome-copy p { font-size: 15px; }
+  .welcome-links { gap: 8px; margin-top: 20px; }
+  .welcome-links a { padding-inline: 12px; font-size: 13px; }
+  .portal .shelf-item { font-size: 14px; }
+  .portal .footer-bottom { grid-template-columns: minmax(0, 1fr); margin-top: 24px; }
+}
 
 /* Book lists and the book page share a flexible metadata column. */
 .book-card {

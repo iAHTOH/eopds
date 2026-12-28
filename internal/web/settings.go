@@ -237,8 +237,13 @@ func (s *Server) settingsData(r *http.Request, data map[string]any) {
 		var rows []userRowView
 		for i := range users {
 			t := &users[i]
+			var created string
+			if stamp, err := time.Parse(time.RFC3339, t.CreatedAt); err == nil {
+				created = stamp.Local().Format("02.01.2006 15:04")
+			}
 			rows = append(rows, userRowView{
 				User:      t,
+				Created:   created,
 				CanManage: !s.protectedDemoUser(t) && canManageUser(actor, t),
 				CanRole:   actor != nil && !s.protectedDemoUser(t) && canChangeRole(actor, t),
 				CanDelete: actor != nil && !s.protectedDemoUser(t) && canDelete(actor, t),

@@ -169,6 +169,17 @@ func (s *Server) handleOPDSRoot(w http.ResponseWriter, r *http.Request) {
 	s.writeOPDS(w, r, feed)
 }
 
+// opdsBookPage ограничивает выборку до COUNT и LIMIT. Перед формированием
+// ссылок opdsEntriesFor дополнительно проверяет доступ к каждой книге.
+func opdsBookPage(r *http.Request, st store.Store, f store.BooksFilter, page int) (store.LibraryPage, error) {
+	u := currentUser(r)
+	if u == nil {
+		return store.LibraryPage{}, nil
+	}
+	f.ExcludeRestricted = !canOpenRestricted(u)
+	return st.ListBooks(r.Context(), f, page, opdsPageSize)
+}
+
 // handleOPDSNew — новые поступления (id DESC).
 func (s *Server) handleOPDSNew(w http.ResponseWriter, r *http.Request) {
 	st := s.getStore()
@@ -177,7 +188,7 @@ func (s *Server) handleOPDSNew(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	page := pageParam(r)
-	pg, err := st.LatestBooks(r.Context(), page, opdsPageSize)
+	pg, err := opdsBookPage(r, st, store.BooksFilter{NewestFirst: true}, page)
 	if err != nil {
 		s.log.Error("opds: new", "err", err)
 	}
@@ -187,7 +198,7 @@ func (s *Server) handleOPDSNew(w http.ResponseWriter, r *http.Request) {
 		Updated: nowRFC(),
 		Kind:    "acquisition",
 		Start:   "/opds",
-		Self:    opds.Link{Rel: opds.RelSelf, Href: "/opds/new", Type: opds.TypeAcquisition},
+		Self:    opds.Link{Rel: opds.RelSelf, Href: withPage(r, page), Type: opds.TypeAcquisition},
 	}
 	feed.Entries = opdsEntriesFor(pg.Items, currentUser(r))
 	feed.Next = pgNext(r, pg)
@@ -208,7 +219,7 @@ func (s *Server) handleOPDSBooks(w http.ResponseWriter, r *http.Request) {
 		SeriesID: atoi64(r.URL.Query().Get("series")),
 		GenreID:  atoi64(r.URL.Query().Get("genre")),
 	}
-	pg, err := st.ListBooks(r.Context(), f, page, opdsPageSize)
+	pg, err := opdsBookPage(r, st, f, page)
 	if err != nil {
 		s.log.Error("opds: books", "err", err)
 	}
@@ -218,7 +229,7 @@ func (s *Server) handleOPDSBooks(w http.ResponseWriter, r *http.Request) {
 		Updated: nowRFC(),
 		Kind:    "acquisition",
 		Start:   "/opds",
-		Self:    opds.Link{Rel: opds.RelSelf, Href: "/opds/books", Type: opds.TypeAcquisition},
+		Self:    opds.Link{Rel: opds.RelSelf, Href: withPage(r, page), Type: opds.TypeAcquisition},
 	}
 	feed.Entries = opdsEntriesFor(pg.Items, currentUser(r))
 	feed.Next = pgNext(r, pg)
@@ -244,10 +255,10 @@ func (s *Server) handleOPDSSearch(w http.ResponseWriter, r *http.Request) {
 		Updated: nowRFC(),
 		Kind:    "acquisition",
 		Start:   "/opds",
-		Self:    opds.Link{Rel: opds.RelSelf, Href: "/opds/search?q=" + url.QueryEscape(q), Type: opds.TypeAcquisition},
+		Self:    opds.Link{Rel: opds.RelSelf, Href: withPage(r, page), Type: opds.TypeAcquisition},
 	}
 	if q != "" {
-		pg, err := st.SearchBooks(r.Context(), q, page, opdsPageSize)
+		pg, err := opdsBookPage(r, st, store.BooksFilter{TitleContains: q}, page)
 		if err != nil {
 			s.log.Error("opds: search", "err", err)
 		}
@@ -328,14 +339,13 @@ func (s *Server) opdsEntities(w http.ResponseWriter, r *http.Request, kind strin
 	}
 
 	title := map[string]string{"authors": "Авторы", "series": "Серии"}[kind]
-	selfHref := "/opds/" + kind
 	feed := opds.Feed{
 		ID:      "urn:eopds:" + kind,
 		Title:   title,
 		Updated: nowRFC(),
 		Kind:    "navigation",
 		Start:   "/opds",
-		Self:    opds.Link{Rel: opds.RelSelf, Href: selfHref, Type: opds.TypeNavigation},
+		Self:    opds.Link{Rel: opds.RelSelf, Href: withPage(r, page), Type: opds.TypeNavigation},
 	}
 	for _, it := range items {
 		href := fmt.Sprintf("/opds/books?%s=%d", filterParam, it.ID)
@@ -343,12 +353,8 @@ func (s *Server) opdsEntities(w http.ResponseWriter, r *http.Request, kind strin
 			fmt.Sprintf("%s (%d)", it.Title, it.Count), href, ""))
 	}
 	pages := int((total + int64(opdsPageSize) - 1) / int64(opdsPageSize))
-	if page < pages {
-		feed.Next = selfHref + "?page=" + strconv.Itoa(page+1)
-	}
-	if page > 1 {
-		feed.Prev = selfHref + "?page=" + strconv.Itoa(page-1)
-	}
+	pg := store.LibraryPage{Page: page, Pages: pages}
+	feed.Next, feed.Prev = pgNext(r, pg), pgPrev(r, pg)
 	s.writeOPDS(w, r, feed)
 }
 

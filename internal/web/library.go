@@ -51,7 +51,12 @@ var langMenu = []LangTab{
 
 // parseLang читает числовой фильтр указателя отдельно от локали интерфейса.
 func parseLang(r *http.Request) int {
-	v, err := strconv.Atoi(r.URL.Query().Get("lang"))
+	params := r.URL.Query()
+	raw := params.Get("lang")
+	if isUILang(raw) {
+		raw = params.Get("alphabet")
+	}
+	v, err := strconv.Atoi(raw)
 	if err != nil {
 		if c, err := r.Cookie("lang_num"); err == nil {
 			v, _ = strconv.Atoi(c.Value)
@@ -315,6 +320,11 @@ func (s *Server) handleLibraryEntity(w http.ResponseWriter, r *http.Request, sec
 	lang := parseLang(r)
 	params := r.URL.Query()
 	chars, prefix := params.Get("chars"), params.Get("prefix")
+	// Поиск из шапки не ограничен алфавитом последнего открытого указателя.
+	seriesSearch := section == "series" && params.Get("by") == "series" && prefix != ""
+	if seriesSearch {
+		lang = 0
+	}
 	if !store.MatchesAlphabet(chars, lang) {
 		chars = ""
 	}
@@ -379,6 +389,11 @@ func (s *Server) handleLibraryEntity(w http.ResponseWriter, r *http.Request, sec
 			case section == "authors":
 				items, total, err = st.ListAuthorsByPrefix(r.Context(), prefix, exact, page, libPageSize)
 			default:
+				if seriesSearch {
+					data["Query"] = prefix
+					data["SearchBy"] = "series"
+					data["Breadcrumbs"] = []Crumb{{Label: "lib.tab_series", URL: "/library/series"}, {Label: "lib.search_results"}}
+				}
 				items, total, err = st.ListSeriesByPrefix(r.Context(), prefix, exact, page, libPageSize)
 			}
 			if err != nil {
@@ -518,7 +533,7 @@ func (s *Server) handleLibrarySearch(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(w, r, "/library/authors?q="+url.QueryEscape(q), http.StatusSeeOther)
 			return
 		case "series":
-			http.Redirect(w, r, "/library/series?prefix="+url.QueryEscape(q), http.StatusSeeOther)
+			http.Redirect(w, r, "/library/series?by=series&prefix="+url.QueryEscape(q), http.StatusSeeOther)
 			return
 		}
 	}

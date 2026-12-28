@@ -33,18 +33,10 @@ func settingsNav(u *store.User, demoMode bool) []NavGroup {
 	var groups []NavGroup
 
 	// Пользователи (модератор и админ).
-	var users []NavItem
 	if r >= 2 {
-		users = append(users, NavItem{Sec: "users", Label: "settings.nav_users"})
-	}
-	if r >= 2 {
-		users = append(users, NavItem{Sec: "requests", Label: "settings.nav_requests"})
-	}
-	if r >= 3 && !demoMode {
-		users = append(users, NavItem{Sec: "invites", Label: "settings.nav_invites"})
-	}
-	if len(users) > 0 {
-		groups = append(groups, NavGroup{Title: "settings.group_users", Items: users})
+		groups = append(groups, NavGroup{
+			Items: []NavItem{{Sec: "users", Label: "settings.nav_users"}},
+		})
 	}
 
 	// Сканирование доступно админам, справочник жанров — и модераторам.

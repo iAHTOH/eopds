@@ -32,6 +32,7 @@ var usernameRe = regexp.MustCompile(`^[A-Za-z0-9_.\-]{3,32}$`)
 // текущего актора (набор действий для кнопок в интерфейсе).
 type userRowView struct {
 	User      *store.User
+	Created   string
 	CanManage bool // деактивация/сброс пароля
 	CanRole   bool // смена роли
 	CanDelete bool // удаление

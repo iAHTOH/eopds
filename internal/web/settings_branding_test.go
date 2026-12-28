@@ -3,6 +3,7 @@ package web
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"image"
 	"image/color"
 	"image/png"
@@ -107,6 +108,37 @@ func pngBytes(t *testing.T, w, h int) []byte {
 		t.Fatalf("encode png: %v", err)
 	}
 	return buf.Bytes()
+}
+
+func TestUploadImageResolutionLimits(t *testing.T) {
+	srv, _ := newTestServer(t)
+	srv.cfg.ConfigDir = t.TempDir()
+
+	// Заголовка хватает для DecodeConfig, но без кадра Decode вернёт ошибку
+	// формата. Превышение площади должно обнаружиться раньше этой ошибки.
+	gifHeader := func(w, h uint16) []byte {
+		header := binary.LittleEndian.AppendUint16([]byte("GIF89a"), w)
+		header = binary.LittleEndian.AppendUint16(header, h)
+		return append(header, 0, 0, 0)
+	}
+	for _, tc := range []struct {
+		name, path, field string
+		data              []byte
+		page, kind, key   string
+	}{
+		{"width", "/settings/profile/avatar", "avatar", pngBytes(t, 4097, 1), "profile", "err", "profile.err_avatar_big"},
+		{"height", "/settings/general/logo", "logo", pngBytes(t, 1, 4097), "brand", "err", "brand.err_img_big"},
+		{"pixels", "/settings/general/hero", "hero", gifHeader(4001, 4000), "brand", "err", "brand.err_img_big"},
+		{"pixel-boundary", "/settings/general/hero", "hero", gifHeader(4000, 4000), "brand", "err", "brand.err_img_format"},
+		{"side-boundary", "/settings/profile/avatar", "avatar", pngBytes(t, 4096, 1), "profile", "ok", "profile.ok_avatar"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := postMultipart(t, srv, tc.path, tc.field, "upload", tc.data, nil)
+			if w.Code != http.StatusSeeOther || !hasFlash(w.Result(), tc.page, tc.kind, tc.key) {
+				t.Fatalf("HTTP %d, ожидалось сообщение %s", w.Code, tc.key)
+			}
+		})
+	}
 }
 
 // Тексты администратора сохраняются без перевода и сразу видны на главной.

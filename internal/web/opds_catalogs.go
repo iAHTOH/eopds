@@ -113,7 +113,7 @@ func (s *Server) writeCatalogNavigation(w http.ResponseWriter, r *http.Request, 
 
 func (s *Server) writeCatalogBooks(w http.ResponseWriter, r *http.Request, st store.Store, cat store.Catalog, tr func(string) string) {
 	page := pageParam(r)
-	pg, err := st.ListBooksInCatalog(r.Context(), cat.ID, page, opdsPageSize)
+	pg, err := opdsBookPage(r, st, store.BooksFilter{CatalogID: &cat.ID}, page)
 	if err != nil {
 		s.log.Error("opds: catalog books", "err", err)
 		http.Error(w, "catalog error", http.StatusInternalServerError)
