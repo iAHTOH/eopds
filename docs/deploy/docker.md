@@ -4,22 +4,57 @@
 и `arm64`. Для установки и обновления данных нужен постоянный каталог
 `/config`. Книги обычно монтируют в `/books` только для чтения.
 
+Для установки без клонирования репозитория откройте
+[пошаговую инструкцию с двумя готовыми файлами Compose](../admin/install.md).
+
 ## PostgreSQL с Compose
 
 Используйте [корневой Compose-файл](../../docker-compose.yml). Он запускает
 EOPDS и PostgreSQL. Скопируйте [`.env.example`](../../.env.example) в `.env`,
 замените шаблонный пароль и задайте `EOPDS_BOOKS_DIR`, если книги лежат
 вне `./books`. Для `./config` нужны права записи пользователя контейнера
-с UID `1000`.
+с UID `1000`. В новой копии репозитория выполните:
 
 ```bash
+mkdir -p config books
+sudo chown 1000:1000 config
+sudo chmod 700 config
+cp -n .env.example .env
+chmod 600 .env
+```
+
+Отредактируйте `.env` перед запуском. В штатном стеке сервис `db`
+работает без TLS, а EOPDS по умолчанию требует TLS для адреса `db`.
+Создайте рядом с `docker-compose.yml` файл `docker-compose.override.yml`
+для подключения по внутренней сети проекта:
+
+```yaml
+services:
+  eopds:
+    environment:
+      EOPDS_DB_TYPE: postgres
+      EOPDS_DB_HOST: db
+      EOPDS_DB_NAME: "${EOPDS_DB_NAME:-eopds}"
+      EOPDS_DB_USER: "${EOPDS_DB_USER:-eopds}"
+      EOPDS_DB_PASSWORD: "${EOPDS_DB_PASSWORD:?Задайте EOPDS_DB_PASSWORD}"
+      EOPDS_DB_SSLMODE: disable
+```
+
+Запускайте Compose из корня проекта без `-f`, чтобы он автоматически
+подхватил оба файла. Для установки только с самого сервера измените
+публикацию порта в основном файле на `"127.0.0.1:8080:8080"`.
+
+```bash
+docker compose config -q
 docker compose up -d
-docker compose logs -f eopds
+docker compose ps
+docker compose logs --tail 50 eopds
 ```
 
 В мастере на `http://localhost:8080/install` укажите хост PostgreSQL `db`,
-порт `5432` и данные из `.env`. Compose использует `.env` для настройки
-PostgreSQL. Подключение самого EOPDS сохраняется при установке.
+порт `5432` и данные из `.env`. Пароль базы нужно ввести и в мастере.
+Параметры окружения из дополнительного файла имеют приоритет над
+`config.json` при последующих запусках.
 
 Данные PostgreSQL находятся в томе `pgdata`, конфиг и кэши EOPDS — в
 `./config`. Команда `docker compose stop` останавливает сервисы.
@@ -32,13 +67,20 @@ PostgreSQL. Подключение самого EOPDS сохраняется п�
 `config` и запустите контейнер.
 
 ```bash
-docker run -d --name eopds -p 8080:8080 \
+mkdir -p config books
+sudo chown 1000:1000 config
+sudo chmod 700 config
+docker run -d --name eopds --restart unless-stopped \
+  -p 127.0.0.1:8080:8080 \
   -v "$PWD/config:/config" -v "$PWD/books:/books:ro" \
   ghcr.io/iahtoh/eopds:latest
 ```
 
-В мастере выберите SQLite и путь `/config/eopds.db`. Файл базы и
-конфигурация сохраняются на хосте. [Мастер установки](../admin/install.md)
+Откройте `http://127.0.0.1:8080/install` на сервере. В мастере
+выберите SQLite и путь `/config/eopds.db`. Файл базы и
+конфигурация сохраняются на хосте. Для просмотра журнала используйте
+`docker logs --tail 50 eopds`, для остановки и запуска — `docker stop eopds`
+и `docker start eopds`. [Первое сканирование и проверка](../admin/install.md#первое-сканирование-и-проверка)
 
 ## Бот Telegram
 

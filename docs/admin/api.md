@@ -41,6 +41,7 @@ CSRF-токен из формы через `_csrf` или `X-CSRF-Token`.
 
 | Метод и путь | Доступ и назначение |
 | --- | --- |
+| `GET /library/search?q=…&by=title` | Поиск по названию. Для `by=author` и `by=series` возвращается HTTP 303 на список авторов или серий |
 | `GET /library/suggest?q=…&by=title` | Публичные подсказки, ответ `{"items":[…]}`. Другие значения `by` — `author` и `series` |
 | `GET /library/book/{id}/cover` | Публичное изображение, `?size=thumb` для миниатюры; при отсутствии обложки отдаётся штатная заглушка (HTTP 200) |
 | `GET /opds/catalogs`, `GET /opds/catalog/{id}`, `GET /opds/catalog/{id}/books` | Дерево каталогов и оригинальные файлы по OPDS 1.2/2.0 |
@@ -96,3 +97,4 @@ CSRF-токен из формы через `_csrf` или `X-CSRF-Token`.
 - [Управление пользователями](users.md) и [профиль](../guide/profile-settings.md)
 - [Личные сообщения](../guide/messages.md) и [события системы](system-events.md)
 - [Самообновление и маршруты `/api/admin/update`](self-update.md)
+- [Резервное копирование](backup.md): `GET /settings/backup/status` показывает состояние операции администратору

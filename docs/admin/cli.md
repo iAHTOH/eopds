@@ -67,7 +67,7 @@ eopds scan --root /books --workers 0 --level info
 eopds backup run     [--dir DIR] [--password PW]
 eopds backup list    [--dir DIR]
 eopds backup verify  [--dir DIR] [--password PW]
-eopds backup restore --dir DIR --file FILE [--password PW] [--yes]
+eopds backup restore [--dir DIR] --file FILE [--password PW] [--yes]
 ```
 
 | Подкоманда | Флаги | Что делает |
@@ -122,7 +122,7 @@ eopds version        # также -v и --version
 eopds help           # также -h и --help
 ```
 
-`version` печатает версию сборки в виде `0.1.87 (abc1234)`: номер из
+`version` печатает версию сборки в виде `X.Y.Z (abc1234)`: номер из
 файла `VERSION` и короткий git-хэш, подставленные при сборке (сборка без
 `-ldflags` печатает `dev`). `help` печатает список команд. Ни та, ни
 другая конфигурацию не читают и базы не требуют.

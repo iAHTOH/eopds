@@ -40,10 +40,9 @@ open it at full size.
 ```bash
 git clone https://github.com/iAHTOH/eopds.git
 cd eopds
-cp .env.example .env
 ```
 
-1. Set a PostgreSQL password in `.env` and use `EOPDS_BOOKS_DIR` to point to your books on the host.
+1. Follow the [Compose setup](docs/deploy/docker.md#postgresql-с-compose) to prepare `config`, `.env` and the PostgreSQL connection settings in `docker-compose.override.yml`. For a single container, use the [SQLite example](docs/admin/install.md) instead.
 2. Run `docker compose up -d` and open <http://localhost:8080/install>. In the setup wizard, use PostgreSQL host `db`, port `5432`, and the database details from `.env`.
 3. Sign in as the administrator and scan `/books` from Settings.
 

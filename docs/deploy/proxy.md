@@ -1,16 +1,12 @@
 # HTTPS-прокси перед EOPDS
 
 EOPDS работает по обычному HTTP и рассчитан на то, что снаружи его закрывает
-прокси с сертификатом. Ниже — рабочий пример для nginx: он проверен на
-публичном демо проекта. Замените `library.example.com`, пути к сертификатам и
-адрес приложения (`10.16.88.3:8099`).
+прокси с сертификатом. В примере nginx работает на том же сервере, где
+Docker публикует EOPDS на `127.0.0.1:8080`. Замените `library.example.com`
+и пути к сертификатам. Для nginx в той же сети Compose укажите в `proxy_pass`
+адрес `http://eopds:8080`: внутри контейнера `127.0.0.1` ведёт к самому nginx.
 
 ```nginx
-map $http_upgrade $connection_upgrade {
-    default upgrade;
-    ''      close;
-}
-
 server {
     listen 80;
     listen [::]:80;
@@ -27,11 +23,11 @@ server {
     ssl_certificate     /etc/nginx/ssl/library.example.com/fullchain.cer;
     ssl_certificate_key /etc/nginx/ssl/library.example.com/private.key;
 
-    # Загрузка аватаров, логотипа и резервных копий.
+    # Загрузка аватаров, логотипа и главного изображения.
     client_max_body_size 50M;
 
     location / {
-        proxy_pass http://10.16.88.3:8099;
+        proxy_pass http://127.0.0.1:8080;
         proxy_http_version 1.1;
 
         proxy_set_header Host              $host;
@@ -39,10 +35,6 @@ server {
         proxy_set_header X-Real-IP         $remote_addr;
         proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
-
-        # Живые обновления в сообщениях и ходе сканирования.
-        proxy_set_header Upgrade    $http_upgrade;
-        proxy_set_header Connection $connection_upgrade;
 
         # Крупные книги и потоковая отдача без лишней буферизации.
         proxy_buffering off;
@@ -58,13 +50,17 @@ server {
 - **`Host $host`** — приложение сравнивает адрес из `Origin` и `Referer` с
   хостом запроса. Если прокси переписывает `Host` на внутренний адрес,
   добавьте `X-Forwarded-Host $host`: по нему проверка тоже проходит.
-- **Схема не важна**: за прокси приложение видит http, поэтому `https` из
-  `Origin` не сверяется. Редирект с http на https делает сам прокси.
-- **`client_max_body_size`** — иначе загрузка резервной копии и обложек
-  упрётся в стандартный мегабайт nginx.
+- **`X-Forwarded-Proto`** передаёт внешнюю схему. Для HTTPS это важно при
+  установке защищённых cookie. Редирект с HTTP на HTTPS делает сам прокси.
+- **`client_max_body_size`** — лимит запроса должен вмещать изображение
+  и служебные поля формы. Само приложение ограничивает размер
+  [изображений оформления](../admin/i18n-themes.md#оформление-главной-страницы).
 - **`proxy_buffering off` и большие таймауты** — книги отдаются потоком,
   а конвертация в читалку занимает время.
-- **`Upgrade`/`Connection`** — для живых обновлений страниц.
+
+Укажите `https://library.example.com` в «Настройки → Общие → Базовый URL».
+Проверьте ссылку OPDS в профиле. Адрес прокси не подставляется в неё
+автоматически.
 
 Проверить, что приложение видит запросы как надо, можно по журналу: после
 входа в браузере в нём не должно быть строк «запрос с чужого источника
