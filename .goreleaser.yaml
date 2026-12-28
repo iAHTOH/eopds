@@ -70,7 +70,7 @@ release:
     **Бинарник:** скачайте архив для своей платформы ниже, распакуйте и
     замените исполняемый файл `eopds`.
 
-    Документация: https://github.com/iAHTOH/eopds/tree/dev/docs
+    Документация: https://github.com/iAHTOH/eopds/tree/master/docs
 
 # Dockerfile.release упаковывает готовые бинарники для amd64 и arm64.
 dockers_v2:
