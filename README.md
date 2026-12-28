@@ -37,14 +37,15 @@ open it at full size.
 
 ## Quick start
 
-```bash
-git clone https://github.com/iAHTOH/eopds.git
-cd eopds
-```
-
-1. Follow the [Compose setup](docs/deploy/docker.md#postgresql-с-compose) to prepare `config`, `.env` and the PostgreSQL connection settings in `docker-compose.override.yml`. For a single container, use the [SQLite example](docs/admin/install.md) instead.
-2. Run `docker compose up -d` and open <http://localhost:8080/install>. In the setup wizard, use PostgreSQL host `db`, port `5432`, and the database details from `.env`.
-3. Sign in as the administrator and scan `/books` from Settings.
+1. Choose [SQLite in one container or EOPDS with PostgreSQL](docs/admin/install.md).
+   Both options include a ready `compose.yaml`. If you already cloned this
+   repository, use the [guide for the bundled stack](docs/deploy/docker.md#postgresql-с-compose).
+2. Open <http://127.0.0.1:8080/install> on the server (for a remote server,
+   follow the SSH tunnel steps in the installation guide). For SQLite use
+   `/config/eopds.db`; for PostgreSQL from the example use host `db`, port
+   `5432`, and the credentials from `.env`.
+3. Create the administrator, sign in, and run a scan of `/books` in
+   **Settings → Scanning**.
 
 File scans skip unchanged books and ZIP archives. EOPDS reads metadata
 from INPX indexes alongside other book formats, preserves the folder tree,
