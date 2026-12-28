@@ -367,14 +367,7 @@
   <input type="hidden" name="confirm" value="yes">
   <div class="form-actions">
     <button type="submit" class="btn btn-primary" id="clear-cache-btn">{{T "settings.clear_cache"}}</button>
-    <span class="muted" id="cache-size">
-      {{if .CacheKnown}}
-        {{T "settings.clear_cache_size"}} <b>{{.CacheBytes}}</b>,
-        {{printfMsg (T "settings.clear_cache_files") .CacheFiles .CacheCovers}}
-      {{else}}
-        {{T "settings.clear_cache_size_unknown"}}
-      {{end}}
-    </span>
+    <span class="muted" id="cache-size" data-unknown="{{T "settings.clear_cache_size_unknown"}}">{{T "settings.clear_cache_size_loading"}}</span>
   </div>
 </form>
 {{if .CacheErr}}
@@ -651,6 +644,25 @@
 
   poll();
   timer = setInterval(poll, 2000);
+})();
+
+// Размер кеша считается в фоне: обход каталога обложек и запросы к БД
+// не должны задерживать открытие раздела сканирования.
+(function(){
+  var box = document.getElementById('cache-size');
+  if (!box) return;
+  var lang = document.documentElement.lang || 'ru';
+  fetch('/settings/cache-size?lang=' + encodeURIComponent(lang), {
+    credentials: 'same-origin',
+    headers: {'Accept': 'application/json'}
+  }).then(function (r) { return r.ok ? r.json() : null; })
+    .then(function (res) {
+      if (res && res.text) box.textContent = res.text;
+      else if (box.dataset.unknown) box.textContent = box.dataset.unknown;
+    })
+    .catch(function () {
+      if (box.dataset.unknown) box.textContent = box.dataset.unknown;
+    });
 })();
 </script>
 {{end}}

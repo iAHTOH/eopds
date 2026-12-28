@@ -3,6 +3,7 @@ package web
 // Сброс кеша позволяет перечитать метаданные изменённых файлов без сканирования всего каталога.
 
 import (
+	"fmt"
 	"net/http"
 	"strconv"
 )
@@ -16,6 +17,28 @@ func queryInt64(r *http.Request, key string) int64 {
 		return 0
 	}
 	return n
+}
+
+// handleCacheSize возвращает размер кеша метаданных для отложенного показа
+// рядом с кнопкой «Очистить кеш». Вынесено из рендера страницы настроек,
+// чтобы обход каталога обложек и запросы к БД не задерживали её открытие.
+func (s *Server) handleCacheSize(w http.ResponseWriter, r *http.Request) {
+	tr := s.tr(r)
+	resp := struct {
+		Known bool   `json:"known"`
+		Text  string `json:"text"`
+	}{Text: tr("settings.clear_cache_size_unknown")}
+
+	st := s.getStore()
+	if st != nil {
+		cs := st.CacheSize()
+		resp.Known = cs.Known
+		if cs.Known {
+			resp.Text = tr("settings.clear_cache_size") + " " + humanBytes(cs.Bytes) + ", " +
+				fmt.Sprintf(tr("settings.clear_cache_files"), itoa64(cs.Files), itoa64(cs.Annotations))
+		}
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 // handleClearCache сбрасывает кеш обложек, аннотаций и переводчика.
