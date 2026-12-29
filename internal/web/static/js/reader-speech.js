@@ -12,7 +12,11 @@
 const voiceKey = 'reader:tts:voice';
 const rateKey = 'reader:tts:rate';
 const engineKey = 'reader:tts:engine';
-const chunkLimit = 240; // символов в одном фрагменте
+const chunkLimit = 240; // символов в одном фрагменте голоса браузера
+// Серверный синтез лучше держит интонацию абзаца, если отдавать ему несколько
+// предложений целиком. Бэкенд принимает до 600 символов (ttsMaxTextRunes),
+// оставляем запас на нормализацию и суррогатные пары.
+const serverChunkLimit = 480;
 
 const body = document.getElementById('reader-body');
 if (body) init();
@@ -310,7 +314,7 @@ function init() {
     }
     const element = paragraphs[index + 1];
     if (!element) return null;
-    const parts = splitSentences(element.textContent, chunkLimit);
+    const parts = splitSentences(element.textContent, serverChunkLimit);
     if (!parts.length) return null;
     return {key: chunkKey(index + 1, 0), text: parts[0]};
   }
@@ -485,7 +489,8 @@ function init() {
     while (index + 1 < paragraphs.length) {
       index += 1;
       chunkIndex = 0;
-      chunks = splitSentences(paragraphs[index].textContent, chunkLimit);
+      const limit = engine === 'server' ? serverChunkLimit : chunkLimit;
+      chunks = splitSentences(paragraphs[index].textContent, limit);
       if (!chunks.length) continue;
       markActive(paragraphs[index]);
       scrollToActive();
@@ -508,7 +513,8 @@ function init() {
     showMessage('');
     index = firstVisibleIndex(paragraphs);
     chunkIndex = 0;
-    chunks = splitSentences(paragraphs[index].textContent, chunkLimit);
+    const limit = engine === 'server' ? serverChunkLimit : chunkLimit;
+    chunks = splitSentences(paragraphs[index].textContent, limit);
     state = 'speaking';
     updateToggle();
     markActive(paragraphs[index]);
