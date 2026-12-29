@@ -323,6 +323,18 @@ textarea:focus {
   font-size: 13px;
 }
 
+.password-match-status.is-match { color: var(--success); }
+.password-match-status.is-error { color: var(--alert-text); }
+
+input.password-mismatch {
+  border-color: var(--alert-border);
+}
+
+input.password-mismatch:focus {
+  border-color: var(--alert-border);
+  box-shadow: 0 0 0 3px var(--alert-bg);
+}
+
 input[type=file] {
   padding: 4px 6px 4px 0;
   font-size: 13px;

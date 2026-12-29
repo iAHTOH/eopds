@@ -122,12 +122,26 @@ func (s *Server) handleInvite(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)
 		s.render(w, r, "invite", data)
 	}
-	renderForm := func(email, role string) {
+	renderForm := func(email, role, username string) {
 		data := s.baseData(r)
 		data["Title"] = "invite"
 		data["Token"] = token
 		data["Email"] = email
 		data["Role"] = role
+		data["Username"] = username
+		s.render(w, r, "invite", data)
+	}
+	// Ошибка ввода на POST: оставляем форму и токен, чтобы пользователь мог
+	// исправить логин/пароль без возврата по ссылке из письма.
+	renderFormErr := func(msg, email, role, username string) {
+		data := s.baseData(r)
+		data["Title"] = "invite"
+		data["Error"] = msg
+		data["Token"] = token
+		data["Email"] = email
+		data["Role"] = role
+		data["Username"] = username
+		w.WriteHeader(http.StatusBadRequest)
 		s.render(w, r, "invite", data)
 	}
 
@@ -143,7 +157,7 @@ func (s *Server) handleInvite(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if r.Method == http.MethodGet {
-		renderForm(inv.Email, inv.Role)
+		renderForm(inv.Email, inv.Role, "")
 		return
 	}
 
@@ -153,32 +167,32 @@ func (s *Server) handleInvite(w http.ResponseWriter, r *http.Request) {
 	pw1 := r.PostFormValue("password")
 	pw2 := r.PostFormValue("password2")
 	if !usernameRe.MatchString(username) {
-		renderErr(tr("invite.bad_username"))
+		renderFormErr(tr("invite.bad_username"), inv.Email, inv.Role, username)
 		return
 	}
 	if len([]rune(pw1)) < resetMinPassword {
-		renderErr(tr("reset.password_short"))
+		renderFormErr(tr("reset.password_short"), inv.Email, inv.Role, username)
 		return
 	}
 	if pw1 != pw2 {
-		renderErr(tr("reset.password_mismatch"))
+		renderFormErr(tr("reset.password_mismatch"), inv.Email, inv.Role, username)
 		return
 	}
 	hash, err := auth.HashPassword(pw1)
 	if err != nil {
 		s.log.Error("invite: hash", "err", err)
-		renderErr(tr("login.err.internal"))
+		renderFormErr(tr("login.err.internal"), inv.Email, inv.Role, username)
 		return
 	}
 	// Регистрация по приглашению: пользователь сам задал пароль — must_change
 	// не взводим. Роль — из приглашения (обычно reader).
 	if _, err := st.CreateManagedUser(r.Context(), username, inv.Email, hash, inv.Role, false); err != nil {
 		if errors.Is(err, store.ErrRootExists) {
-			renderErr(tr("invite.username_taken"))
+			renderFormErr(tr("invite.username_taken"), inv.Email, inv.Role, username)
 			return
 		}
 		s.log.Error("invite: create user", "err", err)
-		renderErr(tr("login.err.internal"))
+		renderFormErr(tr("login.err.internal"), inv.Email, inv.Role, username)
 		return
 	}
 	_ = st.MarkInviteAccepted(r.Context(), inv.ID)

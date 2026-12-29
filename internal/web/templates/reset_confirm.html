@@ -6,15 +6,19 @@
   </header>
   {{if .Error}}<div class="alert" role="alert">{{.Error}}</div>{{end}}
   {{if .Token}}
-  <form method="post" action="/reset/confirm" autocomplete="off">
+  <form method="post" action="/reset/confirm" autocomplete="off" novalidate data-password-match>
   {{csrfField $}}
     <input type="hidden" name="token" value="{{.Token}}">
     <label class="row"><span>{{T "reset.new_password"}}</span>
       <input name="password" type="password" required autofocus autocomplete="new-password" minlength="8"></label>
     <label class="row"><span>{{T "reset.repeat_password"}}</span>
       <input name="password2" type="password" required autocomplete="new-password" minlength="8"></label>
+    <p class="password-match-status" role="status"
+       data-match-text="{{T "install.admin.password_match"}}"
+       data-mismatch-text="{{T "reset.password_mismatch"}}"></p>
     <button type="submit" class="btn-primary">{{T "reset.save"}}</button>
   </form>
+  <script src="/static/js/password-match.js?v={{assetVersion}}" defer></script>
   {{end}}
   <p class="muted small" style="margin-top:14px">
     <a href="/reset">{{T "reset.title"}}</a>
