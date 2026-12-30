@@ -6,6 +6,7 @@
 
 html {
   font-size: 100%;
+  overflow-x: clip;
 }
 
 body {
@@ -507,6 +508,11 @@ input[type=file]:focus-visible::file-selector-button {
   gap: 8px;
 }
 
+.section-title .help-tip {
+  margin-left: 4px;
+  vertical-align: middle;
+}
+
 .help-tip {
   position: relative;
   display: inline-flex;
@@ -541,6 +547,7 @@ input[type=file]:focus-visible::file-selector-button {
   left: 50%;
   bottom: calc(100% + 8px);
   z-index: 60;
+  display: none;
   width: max-content;
   max-width: min(280px, calc(100vw - 48px));
   padding: 8px 10px;
@@ -557,26 +564,17 @@ input[type=file]:focus-visible::file-selector-button {
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
-  transform: translate(-50%, 4px);
+  transform: translate(calc(-50% + var(--tip-shift, 0px)), 4px);
   transition: opacity .12s ease, transform .12s ease, visibility .12s;
 }
 
 .help-tip:hover::after,
-.help-tip:focus-visible::after {
+.help-tip:focus-visible::after,
+.help-tip.is-open::after {
+  display: block;
   opacity: 1;
   visibility: visible;
-  transform: translate(-50%, 0);
-}
-
-.switch-with-tip .help-tip::after {
-  left: auto;
-  right: 0;
-  transform: translateY(4px);
-}
-
-.switch-with-tip .help-tip:hover::after,
-.switch-with-tip .help-tip:focus-visible::after {
-  transform: translateY(0);
+  transform: translate(calc(-50% + var(--tip-shift, 0px)), 0);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -680,6 +678,37 @@ input[type=file]:focus-visible::file-selector-button {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  margin-bottom: 14px;
+}
+
+.scan-dirs .switch-with-tip + .switch-with-tip {
+  margin-top: 10px;
+}
+
+/* Поле cron и кнопка сохранения расписания в одной строке. */
+.schedule-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.schedule-row input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.schedule-row .btn {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+/* Компактная строка действия сразу под заголовком раздела. */
+.section-action {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 0;
 }
 
 .scan-dir-row {
@@ -1565,6 +1594,7 @@ input[type=file]:focus-visible::file-selector-button {
 .settings-wrap .hint { margin: 8px 0; color: var(--muted); font-size: 13px; max-width: 78ch; }
 .settings-wrap .form-actions { margin-top: 18px; }
 .settings-wrap .btn:not(.btn-sm) { min-height: 38px; padding-inline: 16px; font-size: 14px; }
+.settings-wrap .schedule-row .btn { min-height: 44px; padding-inline: 14px; }
 .settings-wrap .btn-accent { color: var(--btn-text); background: var(--accent); font-weight: 600; }
 .settings-wrap .btn-accent:hover { background: var(--accent-hover); }
 .settings-wrap .badge { text-transform: none; font-size: 12px; padding: 2px 8px; }
@@ -1601,6 +1631,17 @@ input[type=file]:focus-visible::file-selector-button {
 .users-table tr + tr td { padding-top: 0; }
 .users-table .inline-form > * { min-height: 32px; }
 .users-table .inline-form:has(.btn-dark-danger) { margin-left: auto; }
+.users-table .user-stats-row[hidden] { display: none; }
+.user-stats-panel {
+  margin: 4px 0 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--hint-bg);
+}
+.user-stats-panel .events-list { max-height: 340px; }
+.user-stats-panel .ev { padding: 5px 4px; }
+.user-stats-panel .ev:last-child { border-bottom: 0; }
 @media (min-width: 701px) {
   .settings-wrap .help-more { grid-area: 1 / 2; justify-self: end; }
   .users-add, .users-invite, .smtp-address, .smtp-account {
@@ -1628,6 +1669,10 @@ input[type=file]:focus-visible::file-selector-button {
   .users-table .inline-form > * { min-height: 40px; }
   .users-table .user-actions .inline-form { flex: 1 1 auto; }
   .users-table .user-actions .btn { width: 100%; }
+  .users-table .user-stats-row { display: block; }
+  .users-table .user-stats-row[hidden] { display: none; }
+  .users-table .user-stats-row td { display: block; width: 100%; }
+  .user-stats-panel { margin-top: 8px; }
 }
 
 /* Профиль: несколько отдельных карточек-модулей друг под другом

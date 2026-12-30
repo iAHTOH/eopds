@@ -386,6 +386,7 @@ func (s *Server) Handler() http.Handler {
 	// несколько — одним zip-архивом.
 	mux.HandleFunc("POST /settings/backup/download", s.requireAuth(s.requireRole("admin", s.handleBackupDownload)))
 	// Обработчики дополнительно проверяют, может ли актор управлять целевым пользователем.
+	mux.HandleFunc("GET /settings/users/{id}/stats", s.requireAuth(s.requireMinRole("moderator", s.handleUserStats)))
 	mux.HandleFunc("POST /settings/users/create", s.requireAuth(s.requireMinRole("moderator", s.handleUserCreate)))
 	mux.HandleFunc("POST /settings/users/{id}/role", s.requireAuth(s.requireRole("admin", s.handleUserRole)))
 	mux.HandleFunc("POST /settings/users/{id}/active", s.requireAuth(s.requireMinRole("moderator", s.handleUserActive)))

@@ -152,6 +152,11 @@
           {{csrfField $}}
           <button type="submit" class="btn btn-sm">{{T "users.reset_pw"}}</button>
         </form>
+        <button type="button" class="btn btn-sm user-stats-toggle"
+                data-stats-url="/settings/users/{{$u.ID}}/stats?lang={{$.Lang}}"
+                aria-expanded="false" aria-controls="user-stats-{{$u.ID}}"
+                data-loading="{{T "users.stats_loading"}}"
+                data-error="{{T "users.stats_error"}}">{{T "users.stats"}}</button>
         {{end}}
         {{if .CanDelete}}
         <form method="post" action="/settings/users/{{$u.ID}}/delete" class="inline-form"
@@ -164,6 +169,15 @@
       </div>
       </td>
     </tr>
+    {{if .CanManage}}
+    <tr class="user-stats-row" id="user-stats-{{$u.ID}}" hidden>
+      <td colspan="4">
+        <div class="user-stats-panel">
+          <div class="user-stats-body" role="status" aria-live="polite"></div>
+        </div>
+      </td>
+    </tr>
+    {{end}}
     {{end}}
   </tbody>
     {{else}}
@@ -210,7 +224,62 @@
     }
   });
 })();
+
+(function(){
+  var buttons = document.querySelectorAll('[data-stats-url]');
+  if (!buttons.length) return;
+  Array.prototype.forEach.call(buttons, function(btn){
+    btn.addEventListener('click', function(){
+      var panel = document.getElementById(btn.getAttribute('aria-controls'));
+      if (!panel) return;
+      var open = btn.getAttribute('aria-expanded') === 'true';
+      if (open) {
+        btn.setAttribute('aria-expanded', 'false');
+        panel.hidden = true;
+        return;
+      }
+      btn.setAttribute('aria-expanded', 'true');
+      panel.hidden = false;
+      if (panel.dataset.loaded === '1') return;
+      var body = panel.querySelector('.user-stats-body');
+      if (!body) return;
+      body.textContent = btn.dataset.loading || '';
+      btn.disabled = true;
+      fetch(btn.dataset.statsUrl, {credentials: 'same-origin', cache: 'no-store',
+        headers: {'Accept': 'text/html'}})
+        .then(function(resp){
+          if (!resp.ok) throw new Error('HTTP ' + resp.status);
+          return resp.text();
+        })
+        .then(function(html){
+          body.innerHTML = html;
+          panel.dataset.loaded = '1';
+        })
+        .catch(function(){
+          body.textContent = btn.dataset.error || '';
+        })
+        .finally(function(){
+          btn.disabled = false;
+        });
+    });
+  });
+})();
 </script>
+{{end}}
+
+{{define "user_activity_rows"}}
+{{if .Events}}
+<ul class="events-list user-stats-list">
+  {{range .Events}}
+  <li class="ev ev-{{.Level}}">
+    <span class="ev-time">{{.Time}}</span>
+    <span class="ev-msg">{{.Message}}</span>
+  </li>
+  {{end}}
+</ul>
+{{else}}
+<p class="muted">{{T "users.stats_empty"}}</p>
+{{end}}
 {{end}}
 
 <!-- Строка каталога сканирования: минус (удалить) и плюс (добавить) стоят
@@ -229,6 +298,9 @@
 {{end}}
 
 {{define "settings_scan"}}
+{{$dirsTip := printf "%s %s" (T "settings.scan_dirs_hint") (T "scan.formats_hint")}}
+{{$inpxTip := printf "%s %s" (T "scan.use_inpx_hint") (T "scan.use_inpx_save_hint")}}
+{{$restrictedTip := printf "%s %s" (T "scan.import_restricted_hint") (T "scan.import_restricted_off")}}
 <header class="card-head">
   <h1>{{T "settings.nav_scan"}}</h1>
   <p class="muted">{{T "settings.scan_subtitle"}}</p>
@@ -272,9 +344,9 @@
 <div class="alert" role="alert">{{T "scan.error"}}</div>
 {{end}}
 
-<h2 class="section-title" id="scan">{{T "settings.scan_dirs"}}</h2>
-<p class="muted">{{T "settings.scan_dirs_hint"}}</p>
-<p class="muted small">{{T "scan.formats_hint"}}</p>
+<h2 class="section-title" id="scan">{{T "settings.scan_dirs"}}
+  <button type="button" class="help-tip section-tip" aria-label="{{$dirsTip}}" data-tip="{{$dirsTip}}">?</button>
+</h2>
 {{if eq .ScanErr "not_abs"}}
 <div class="alert" role="alert">{{T "settings.scan_err_not_abs"}}</div>
 {{else if eq .ScanErr "no_dir"}}
@@ -286,6 +358,8 @@
   <div id="scan-dirs-list" class="scan-dirs-list">
     {{range .ScanPaths}}
     {{template "scan_dir_row" .}}
+    {{else}}
+    {{template "scan_dir_row" ""}}
     {{end}}
   </div>
   <!-- Эталон строки каталога: JS клонирует её при добавлении каталога. -->
@@ -294,28 +368,33 @@
   </template>
   <!-- Каталоги и переключатель INPX применяются при нажатии
        «Запустить сканирование» (отдельной кнопки сохранения нет). -->
-  <label class="switch" title="{{T "scan.use_inpx_hint"}}">
-    <input type="checkbox" name="use_inpx" value="1" id="scan-use-inpx"{{if .ScanUseINPX}} checked{{end}}>
-    <span class="switch-slider" aria-hidden="true"></span>
-    <span class="switch-label">{{T "scan.use_inpx"}}</span>
-  </label>
-  <p class="small muted" style="margin:.2rem 0 0">{{T "scan.use_inpx_save_hint"}}</p>
+  <div class="switch-with-tip">
+    <label class="switch">
+      <input type="checkbox" name="use_inpx" value="1" id="scan-use-inpx"{{if .ScanUseINPX}} checked{{end}}>
+      <span class="switch-slider" aria-hidden="true"></span>
+      <span class="switch-label">{{T "scan.use_inpx"}}</span>
+    </label>
+    <button type="button" class="help-tip" aria-label="{{$inpxTip}}" data-tip="{{$inpxTip}}">?</button>
+  </div>
 
   <!-- Импорт изъятых книг: записи DEL=1 без живой копии попадают в каталог
        с пометкой «ограничено». Признак DEL есть только в INPX-индексе,
        поэтому без него переключатель неактивен. -->
-  <label class="switch" id="scan-restricted-switch" title="{{T "scan.import_restricted_hint"}}">
-    <input type="checkbox" name="import_restricted" value="1" id="scan-import-restricted"{{if .ScanImportRestricted}} checked{{end}}>
-    <span class="switch-slider" aria-hidden="true"></span>
-    <span class="switch-label">{{T "scan.import_restricted"}}</span>
-  </label>
-  <p class="small muted" style="margin:.2rem 0 0">{{T "scan.import_restricted_off"}}</p>
+  <div class="switch-with-tip">
+    <label class="switch" id="scan-restricted-switch">
+      <input type="checkbox" name="import_restricted" value="1" id="scan-import-restricted"{{if .ScanImportRestricted}} checked{{end}}>
+      <span class="switch-slider" aria-hidden="true"></span>
+      <span class="switch-label">{{T "scan.import_restricted"}}</span>
+    </label>
+    <button type="button" class="help-tip" aria-label="{{$restrictedTip}}" data-tip="{{$restrictedTip}}">?</button>
+  </div>
 </form>
 </section>
 
 {{if .IsAdmin}}
-<h2 class="section-title" id="run">{{T "scan.run"}}</h2>
-<p class="muted small">{{T "scan.note"}}</p>
+<h2 class="section-title" id="run">{{T "scan.run"}}
+  <button type="button" class="help-tip section-tip" aria-label="{{T "scan.note"}}" data-tip="{{T "scan.note"}}">?</button>
+</h2>
 <section class="form-section">
 <form method="post" action="/scan/run" class="scan-run" id="scan-form">
   {{csrfField $}}
@@ -344,31 +423,32 @@
 <form method="post" action="/settings/scan/schedule" class="form-grid">
   {{csrfField $}}
   <div class="field">
-    <label class="row"><span>{{T "scan.schedule_label"}}</span>
-      <input type="text" name="schedule" value="{{.ScanSchedule}}" placeholder="0 4 * * *" spellcheck="false" autocomplete="off">
-    </label>
-    <p class="muted small">{{T "sched.hint"}}
-      <a href="/help/admin/scanner#schedule">{{T "sched.more"}}</a></p>
-    <p class="muted small">{{if .ScanNext}}{{T "sched.next"}} {{.ScanNext}}{{else}}{{T "sched.off"}}{{end}}</p>
-  </div>
-  <div class="form-actions">
-    <button type="submit" class="btn btn-primary">{{T "scan.schedule_save"}}</button>
+    <div class="row">
+      <span class="field-label-tip">
+        <label for="scan-schedule-input">{{T "scan.schedule_label"}}</label>
+        <button type="button" class="help-tip" aria-label="{{T "sched.hint"}}" data-tip="{{T "sched.hint"}}">?</button>
+      </span>
+      <div class="schedule-row">
+        <input id="scan-schedule-input" type="text" name="schedule" value="{{.ScanSchedule}}" placeholder="0 4 * * *" spellcheck="false" autocomplete="off">
+        <button type="submit" class="btn">{{T "scan.schedule_save"}}</button>
+      </div>
+    </div>
+    <p class="muted small"><a href="/help/admin/scanner#schedule">{{T "sched.more"}}</a> · {{if .ScanNext}}{{T "sched.next"}} {{.ScanNext}}{{else}}{{T "sched.off"}}{{end}}</p>
   </div>
 </form>
 </section>
 {{end}}
 
-<h2 class="section-title" id="cache">{{T "settings.cache"}}</h2>
-<p class="muted">{{T "settings.clear_cache_hint"}}</p>
+<h2 class="section-title" id="cache">{{T "settings.cache"}}
+  <button type="button" class="help-tip section-tip" aria-label="{{T "settings.clear_cache_hint"}}" data-tip="{{T "settings.clear_cache_hint"}}">?</button>
+</h2>
 <section class="form-section">
-<form method="post" action="/settings/clear-cache" class="danger-zone"
+<form method="post" action="/settings/clear-cache" class="section-action"
       data-confirm="{{T "settings.clear_cache_confirm"}}">
   {{csrfField $}}
   <input type="hidden" name="confirm" value="yes">
-  <div class="form-actions">
-    <button type="submit" class="btn btn-primary" id="clear-cache-btn">{{T "settings.clear_cache"}}</button>
-    <span class="muted" id="cache-size" data-unknown="{{T "settings.clear_cache_size_unknown"}}">{{T "settings.clear_cache_size_loading"}}</span>
-  </div>
+  <button type="submit" class="btn" id="clear-cache-btn">{{T "settings.clear_cache"}}</button>
+  <span class="muted small" id="cache-size" data-unknown="{{T "settings.clear_cache_size_unknown"}}">{{T "settings.clear_cache_size_loading"}}</span>
 </form>
 {{if .CacheErr}}
 <div class="alert alert-err" role="alert">
@@ -383,16 +463,15 @@
 </div>
 {{end}}
 
-<h2 class="section-title" id="danger">{{T "settings.danger"}}</h2>
-<p class="muted">{{T "settings.clear_library_hint"}}</p>
+<h2 class="section-title" id="danger">{{T "settings.danger"}}
+  <button type="button" class="help-tip section-tip" aria-label="{{T "settings.clear_library_hint"}}" data-tip="{{T "settings.clear_library_hint"}}">?</button>
+</h2>
 <section class="form-section">
-<form method="post" action="/settings/clear-library" class="danger-zone"
+<form method="post" action="/settings/clear-library" class="section-action"
       data-confirm="{{T "settings.clear_library_confirm"}}">
   {{csrfField $}}
   <input type="hidden" name="confirm" value="yes">
-  <div class="form-actions">
-    <button type="submit" class="btn btn-dark-danger" id="clear-lib-btn">{{T "settings.clear_library"}}</button>
-  </div>
+  <button type="submit" class="btn btn-dark-danger" id="clear-lib-btn">{{T "settings.clear_library"}}</button>
 </form>
 
 <!-- Плашка прогресса очистки: DELETE по 700k+ книг идёт минутами,

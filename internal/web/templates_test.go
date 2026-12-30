@@ -173,24 +173,76 @@ func TestScanSettingsHasRowTemplate(t *testing.T) {
 	if !strings.Contains(html, `class="icon-btn dir-remove"`) {
 		t.Fatalf("нет кнопки удаления каталога .dir-remove")
 	}
-	// Подписи под переключателями убраны: текст остался только в title
-	// (подсказка при наведении), иначе страница слишком длинная.
-	if strings.Contains(html, `style="margin:.4rem 0 0">scan.use_inpx_hint`) ||
-		strings.Contains(html, `style="margin:.4rem 0 0">scan.import_restricted_hint`) {
-		t.Fatalf("подписи под переключателями должны быть убраны (оставлены только в title)")
+	// Описания пунктов спрятаны под знак вопроса (как в «Журнале»):
+	// видимых подписей под переключателями нет, текст — в data-tip.
+	for _, hidden := range []string{
+		`style="margin:.2rem 0 0">scan.use_inpx_save_hint`,
+		`style="margin:.2rem 0 0">scan.import_restricted_off`,
+		`<p class="muted">settings.scan_dirs_hint</p>`,
+		`<p class="muted small">scan.formats_hint</p>`,
+		`<p class="muted small">scan.note</p>`,
+		`<p class="muted small">sched.hint`,
+		`<p class="muted">settings.clear_cache_hint</p>`,
+		`<p class="muted">settings.clear_library_hint</p>`,
+	} {
+		if strings.Contains(html, hidden) {
+			t.Errorf("видимое описание пункта должно быть скрыто под знаком вопроса: %q", hidden)
+		}
 	}
 	// В тестах T — заглушка, возвращающая ключ, поэтому проверяем ключи.
-	if !strings.Contains(html, `title="scan.use_inpx_hint"`) {
-		t.Fatalf("подсказка use_inpx должна остаться в title")
+	for _, tip := range []string{
+		`data-tip="settings.scan_dirs_hint scan.formats_hint"`,
+		`data-tip="scan.use_inpx_hint scan.use_inpx_save_hint"`,
+		`data-tip="scan.import_restricted_hint scan.import_restricted_off"`,
+		`data-tip="scan.note"`,
+		`data-tip="sched.hint"`,
+		`data-tip="settings.clear_cache_hint"`,
+		`data-tip="settings.clear_library_hint"`,
+	} {
+		if !strings.Contains(html, tip) {
+			t.Errorf("нет подсказки-вопроса %q", tip)
+		}
 	}
-	if !strings.Contains(html, `title="scan.import_restricted_hint"`) {
-		t.Fatalf("подсказка import_restricted должна остаться в title")
+	if strings.Contains(html, `title="scan.use_inpx_hint"`) || strings.Contains(html, `title="scan.import_restricted_hint"`) {
+		t.Error("подсказки переключателей должны быть в знаке вопроса, а не в title")
 	}
-	// Эталон — внутри <template>, то есть вне видимого списка: при пустом
-	// ScanPaths в #scan-dirs-list не должно быть ни одной .scan-dir-row.
-	if strings.Contains(html, `<div id="scan-dirs-list" class="scan-dirs-list">
-    <div class="scan-dir-row">`) {
-		t.Fatalf("при пустых ScanPaths список не должен содержать строк")
+	// Поле расписания и кнопка сохранения — в одной компактной строке,
+	// без отдельной растянутой на всю ширину кнопки под полем.
+	_, schedTail, ok := strings.Cut(html, `action="/settings/scan/schedule"`)
+	if !ok {
+		t.Fatal("нет формы расписания сканирования")
+	}
+	sched, _, _ := strings.Cut(schedTail, "</form>")
+	ii, ib := strings.Index(sched, `id="scan-schedule-input"`), strings.Index(sched, `scan.schedule_save`)
+	if ii < 0 || ib < 0 || ib < ii || !strings.Contains(sched, `class="schedule-row"`) {
+		t.Fatalf("поле расписания и кнопка сохранения должны быть в одной строке: %q", sched)
+	}
+	if strings.Contains(sched, `class="form-actions"`) || strings.Contains(sched, `btn btn-primary`) ||
+		strings.Contains(sched, `btn-accent`) || !strings.Contains(sched, `<button type="submit" class="btn">scan.schedule_save</button>`) {
+		t.Fatalf("кнопка сохранения расписания должна быть компактной и обычной в строке с полем: %q", sched)
+	}
+	// Кеш и опасная зона: компактная строка действия сразу под заголовком.
+	for _, tc := range []struct {
+		action string
+		want   string
+	}{
+		{`/settings/clear-cache`, `class="btn" id="clear-cache-btn"`},
+		{`/settings/clear-library`, `class="btn btn-dark-danger" id="clear-lib-btn"`},
+	} {
+		_, tail, ok := strings.Cut(html, `action="`+tc.action+`"`)
+		if !ok {
+			t.Fatalf("нет формы %s", tc.action)
+		}
+		form, _, _ := strings.Cut(tail, "</form>")
+		if strings.Contains(form, `form-actions`) || !strings.Contains(form, `class="section-action"`) ||
+			!strings.Contains(form, tc.want) {
+			t.Errorf("форма %s должна быть компактной строкой действия: %q", tc.action, form)
+		}
+	}
+	// При пустом списке каталогов в форме всё равно остаётся одно поле ввода:
+	// одна строка в самом списке и одна в скрытом <template> для клонирования.
+	if n := strings.Count(html, `class="scan-dir-row"`); n < 2 {
+		t.Fatalf("при пустых ScanPaths в форме должно оставаться поле ввода каталога (строк: %d)", n)
 	}
 	// Переключатель «использовать INPX, если он есть» присутствует и выключен.
 	if !strings.Contains(html, `name="use_inpx"`) {

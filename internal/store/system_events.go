@@ -101,6 +101,35 @@ func (s *DBStore) SystemEvents(ctx context.Context, limit int) ([]SystemEvent, e
 	return out, rows.Err()
 }
 
+// SystemEventsByActor возвращает последние limit событий указанного автора
+// (новые сверху). Нужен для персональной статистики в разделе пользователей.
+func (s *DBStore) SystemEventsByActor(ctx context.Context, actor string, limit int) ([]SystemEvent, error) {
+	if limit <= 0 {
+		limit = 100
+	}
+	q := fmt.Sprintf(
+		"SELECT id, ts, level, category, actor, actor_role, args "+
+			"FROM system_events WHERE actor = %s ORDER BY ts DESC, id DESC LIMIT %s", s.ph(1), s.ph(2))
+	rows, err := s.db.QueryContext(ctx, q, actor, limit)
+	if err != nil {
+		return nil, fmt.Errorf("store: system events by actor: %w", err)
+	}
+	defer rows.Close()
+
+	var out []SystemEvent
+	for rows.Next() {
+		var e SystemEvent
+		var args string
+		if err := rows.Scan(&e.ID, &e.TS, &e.Level, &e.Category,
+			&e.Actor, &e.ActorRole, &args); err != nil {
+			return nil, fmt.Errorf("store: scan system event by actor: %w", err)
+		}
+		e.Args = unmarshalArgs(args)
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
 func (s *DBStore) CountSystemEvents(ctx context.Context) (int64, error) {
 	var n int64
 	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(1) FROM system_events").Scan(&n); err != nil {

@@ -286,6 +286,8 @@ type Store interface {
 	AddSystemEvent(ctx context.Context, e SystemEvent, maxRows int) error
 	// SystemEvents возвращает последние limit сообщений (новые сверху).
 	SystemEvents(ctx context.Context, limit int) ([]SystemEvent, error)
+	// SystemEventsByActor возвращает последние limit сообщений автора actor (новые сверху).
+	SystemEventsByActor(ctx context.Context, actor string, limit int) ([]SystemEvent, error)
 	// CountSystemEvents — число хранимых сообщений системы.
 	CountSystemEvents(ctx context.Context) (int64, error)
 	// ClearSystemEvents очищает журнал сообщений системы.

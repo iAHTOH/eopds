@@ -50,4 +50,44 @@
     img.dataset.fallbackDone = '1';
     img.src = fallback;
   }, true);
+
+  // Подсказки-вопросики: сдвигаем всплывающую плашку в пределах экрана,
+  // чтобы на узких страницах она не обрезалась слева или справа.
+  function placeTip(btn) {
+    if (!btn || !btn.dataset) return;
+    btn.classList.add('is-open');
+    const tipWidth = parseFloat(getComputedStyle(btn, '::after').width) || 0;
+    if (!tipWidth) return;
+    const rect = btn.getBoundingClientRect();
+    const margin = 12;
+    const center = rect.left + rect.width / 2;
+    const viewWidth = document.documentElement.clientWidth || window.innerWidth;
+    const minCenter = margin + tipWidth / 2;
+    const maxCenter = viewWidth - margin - tipWidth / 2;
+    const target = Math.max(minCenter, Math.min(center, maxCenter));
+    btn.style.setProperty('--tip-shift', (target - center).toFixed(1) + 'px');
+  }
+
+  function hideTip(btn) {
+    if (!btn) return;
+    btn.classList.remove('is-open');
+    btn.style.removeProperty('--tip-shift');
+  }
+
+  document.addEventListener('pointerover', (event) => {
+    const btn = event.target instanceof Element ? event.target.closest('.help-tip') : null;
+    if (btn) placeTip(btn);
+  }, true);
+  document.addEventListener('pointerout', (event) => {
+    const btn = event.target instanceof Element ? event.target.closest('.help-tip') : null;
+    if (btn) hideTip(btn);
+  }, true);
+  document.addEventListener('focusin', (event) => {
+    const btn = event.target instanceof Element ? event.target.closest('.help-tip') : null;
+    if (btn) placeTip(btn);
+  });
+  document.addEventListener('focusout', (event) => {
+    const btn = event.target instanceof Element ? event.target.closest('.help-tip') : null;
+    if (btn) hideTip(btn);
+  });
 })();

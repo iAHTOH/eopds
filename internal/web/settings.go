@@ -81,7 +81,7 @@ func loadScanPaths(ctx context.Context, st store.Store) ([]string, error) {
 	raw, err := st.GetSetting(ctx, scanPathsKey)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			return []string{}, nil
+			return []string{""}, nil
 		}
 		return nil, err
 	}
