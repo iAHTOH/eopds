@@ -157,6 +157,9 @@ func TestAutoUpdateToggleHandler(t *testing.T) {
 	if !strings.Contains(loc, "sec=updates") || !strings.Contains(loc, "upd=auto_on") {
 		t.Fatalf("Location = %q, ожидались sec=updates и upd=auto_on", loc)
 	}
+	if strings.Contains(loc, "#") {
+		t.Fatalf("Location = %q не должен содержать якорь: страница прыгнет вниз", loc)
+	}
 	if !srv.autoUpdateEnabled() {
 		t.Error("после запроса автообновление должно быть включено")
 	}
@@ -169,6 +172,9 @@ func TestAutoUpdateToggleHandler(t *testing.T) {
 	loc = w.Header().Get("Location")
 	if !strings.Contains(loc, "upd=auto_off") {
 		t.Fatalf("Location = %q, ожидался upd=auto_off", loc)
+	}
+	if strings.Contains(loc, "#") {
+		t.Fatalf("Location = %q не должен содержать якорь: страница прыгнет вниз", loc)
 	}
 	if srv.autoUpdateEnabled() {
 		t.Error("после запроса автообновление должно быть выключено")

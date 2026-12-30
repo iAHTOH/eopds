@@ -137,15 +137,15 @@ func (s *Server) handleSaveAutoUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := s.saveAutoUpdate(r.Context(), st, on, uid); err != nil {
 		s.log.Error("автообновление: сохранение настройки", "err", err)
-		http.Redirect(w, r, back+"&upd=failed#version", http.StatusSeeOther)
+		http.Redirect(w, r, back+"&upd=failed", http.StatusSeeOther)
 		return
 	}
 	s.log.Info("автообновление: настройка", "включено", on)
 	if on {
-		http.Redirect(w, r, back+"&upd=auto_on#version", http.StatusSeeOther)
+		http.Redirect(w, r, back+"&upd=auto_on", http.StatusSeeOther)
 		return
 	}
-	http.Redirect(w, r, back+"&upd=auto_off#version", http.StatusSeeOther)
+	http.Redirect(w, r, back+"&upd=auto_off", http.StatusSeeOther)
 }
 
 // StartAutoUpdate запускает фоновый цикл автообновления до отмены ctx.

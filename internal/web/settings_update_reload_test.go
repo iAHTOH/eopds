@@ -44,7 +44,7 @@ func TestUpdatesPageWithCacheBustKeepsCSS(t *testing.T) {
 	hdr := map[string]string{"Authorization": "Basic " + basicAuth("root", "password")}
 
 	// Адрес в точности повторяет перезагрузку после OTA:
-	// sec=updates, lang, v=<метка времени>, якорь #version.
+	// sec=updates, lang, v=<метка времени>.
 	for _, target := range []string{
 		"/settings?sec=updates&lang=ru&v=1700000000000",
 		"/settings?sec=updates&lang=ru&v=1700000000000&upd=applied",

@@ -201,11 +201,11 @@ func (s *Server) handleUpdatePageCheck(w http.ResponseWriter, r *http.Request) {
 	st, err := upd.CheckNow(ctx)
 	switch {
 	case err != nil:
-		http.Redirect(w, r, back+updateErrorCode(err)+"#version", http.StatusSeeOther)
+		http.Redirect(w, r, back+updateErrorCode(err), http.StatusSeeOther)
 	case st.UpdateAvailable:
-		http.Redirect(w, r, back+"found#version", http.StatusSeeOther)
+		http.Redirect(w, r, back+"found", http.StatusSeeOther)
 	default:
-		http.Redirect(w, r, back+"latest#version", http.StatusSeeOther)
+		http.Redirect(w, r, back+"latest", http.StatusSeeOther)
 	}
 }
 
@@ -225,7 +225,7 @@ func (s *Server) handleUpdatePageApply(w http.ResponseWriter, r *http.Request) {
 			// Причина подробно (в т.ч. «No such image: …»), сама плашка
 			// покажет её вместо общего текста «Не удалось проверить…».
 			_ = storeOTAAttemptDetail(err.Error())
-			http.Redirect(w, r, back+otaErrorCode(err)+"#version", http.StatusSeeOther)
+			http.Redirect(w, r, back+otaErrorCode(err), http.StatusSeeOther)
 			return
 		}
 		// Успешный запуск: прошлая неудача больше не актуальна.
@@ -244,7 +244,7 @@ func (s *Server) handleUpdatePageApply(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	if err := upd.Apply(ctx); err != nil {
 		s.log.Warn("самообновление: применение", "err", err)
-		http.Redirect(w, r, back+updateErrorCode(err)+"#version", http.StatusSeeOther)
+		http.Redirect(w, r, back+updateErrorCode(err), http.StatusSeeOther)
 		return
 	}
 	s.logEvent(r.Context(), store.EventInfo, eventUpdateApplied,
