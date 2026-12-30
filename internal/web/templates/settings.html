@@ -1223,34 +1223,35 @@
 <form method="post" action="/settings/log" class="form-grid">
   {{csrfField $}}
 
-  <fieldset class="field">
-    <legend class="field-label">{{T "settings.log_level"}}</legend>
-    <p class="muted">{{T "settings.log_level_hint"}}</p>
-    {{range .LogLevels}}
-    <label class="check">
-      <input type="radio" name="level" value="{{.}}"
-             {{if eq $.LogLevel .}}checked{{end}}>
-      <span>{{T (printf "settings.log_level_%s" .)}}</span>
-    </label>
-    {{end}}
-  </fieldset>
+  <div class="field">
+    <div class="row pref-row">
+      <span class="field-label-tip">
+        <label for="log-level">{{T "settings.log_level"}}</label>
+        <button type="button" class="help-tip" aria-label="{{T "settings.log_level_hint"}}" data-tip="{{T "settings.log_level_hint"}}">?</button>
+      </span>
+      <select name="level" id="log-level">
+        {{range .LogLevels}}
+        <option value="{{.}}"{{if eq $.LogLevel .}} selected{{end}}>{{T (printf "settings.log_level_%s" .)}}</option>
+        {{end}}
+      </select>
+    </div>
+  </div>
 
   <div class="field">
-    <label class="check">
-      <input type="checkbox" name="http" value="1" {{if .LogHTTP}}checked{{end}}>
-      <span>{{T "settings.log_http"}}</span>
-    </label>
-    <p class="muted">{{T "settings.log_http_hint"}}</p>
+    <div class="switch-with-tip">
+      <label class="switch">
+        <input type="checkbox" name="http" value="1" {{if .LogHTTP}}checked{{end}}>
+        <span class="switch-slider" aria-hidden="true"></span>
+        <span class="switch-label">{{T "settings.log_http"}}</span>
+      </label>
+      <button type="button" class="help-tip" aria-label="{{T "settings.log_http_hint"}}" data-tip="{{T "settings.log_http_hint"}}">?</button>
+    </div>
   </div>
 
   <div class="form-actions">
-    <button type="submit" class="btn btn-primary">{{T "settings.log_save"}}</button>
+    <button type="submit" class="btn btn-accent">{{T "settings.log_save"}}</button>
   </div>
 </form>
-
-<div class="alert alert-info" role="note">
-  {{T "settings.log_debug_hint"}}
-</div>
 {{end}}
 
 {{if .ShowEvents}}
