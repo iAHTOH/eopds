@@ -1414,9 +1414,10 @@
         </select>
       </label>
     </div>
-    <label class="check">
+    <label class="switch">
       <input type="checkbox" name="confirm" value="1">
-      <span>{{T "bk.restore_confirm"}}</span>
+      <span class="switch-slider" aria-hidden="true"></span>
+      <span class="switch-label">{{T "bk.restore_confirm"}}</span>
     </label>
     <div class="form-actions">
       <button type="submit" class="btn btn-ghost btn-danger">{{T "bk.restore"}}</button>
