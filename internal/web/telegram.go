@@ -165,6 +165,13 @@ func (s *Server) telegramStatus() (configured bool, username string) {
 	return s.telegramConfigured, s.telegramUsername
 }
 
+// telegramDeliveryClient возвращает активный клиент запущенного бота или nil.
+func (s *Server) telegramDeliveryClient() telegramAPI {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.telegramDelivery
+}
+
 func (s *Server) handleTelegramUpdate(ctx context.Context, api telegramAPI, update telegram.Update) error {
 	var chat telegram.Chat
 	var sender telegram.User

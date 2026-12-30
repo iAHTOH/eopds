@@ -31,20 +31,78 @@ func (s *Server) telegramEnvToken() string {
 }
 
 func (s *Server) telegramSettingsData(r *http.Request, data map[string]any, st store.Store) {
-	_, name := s.telegramStatus()
+	configured, name := s.telegramStatus()
 	env := s.telegramEnvToken() != ""
 	data["TelegramUsername"] = name
 	data["TelegramManagedByEnv"] = env
-	if env {
-		data["TelegramTokenSet"] = true
+	data["TelegramConfigured"] = configured
+	tokenSet := env
+	if !env && st != nil {
+		token, err := storedTelegramToken(r.Context(), st)
+		if err != nil {
+			s.log.Warn("telegram: read bot settings", "err", err)
+		} else {
+			tokenSet = token != ""
+		}
+	}
+	data["TelegramTokenSet"] = tokenSet
+	state := "off"
+	switch {
+	case name != "":
+		state = "running"
+	case tokenSet && configured:
+		state = "starting"
+	case tokenSet:
+		state = "pending"
+	}
+	data["TelegramState"] = state
+	if u := currentUser(r); u != nil && st != nil {
+		if _, err := st.TelegramID(r.Context(), u.ID); err == nil {
+			data["TelegramTestLinked"] = true
+		} else if !errors.Is(err, store.ErrNotFound) {
+			s.log.Warn("telegram: admin link state", "err", err)
+		}
+	}
+}
+
+// handleTestTelegram отправляет тестовое сообщение в Telegram администратора
+// (POST /settings/telegram/test).
+func (s *Server) handleTestTelegram(w http.ResponseWriter, r *http.Request) {
+	feedback := func(kind, key string) {
+		s.flash(w, r, "telegram", kind, key)
+		s.redirect(w, r, "/settings?sec=telegram")
+	}
+	st := s.getStore()
+	u := currentUser(r)
+	if st == nil || u == nil {
+		feedback("err", "telegram.test_failed")
 		return
 	}
-	token, err := storedTelegramToken(r.Context(), st)
+	api := s.telegramDeliveryClient()
+	if api == nil {
+		feedback("err", "telegram.test_unavailable")
+		return
+	}
+	chatID, err := st.TelegramID(r.Context(), u.ID)
+	if errors.Is(err, store.ErrNotFound) {
+		feedback("err", "telegram.test_not_linked")
+		return
+	}
 	if err != nil {
-		s.log.Warn("telegram: read bot settings", "err", err)
+		s.log.Warn("telegram: test message chat", "err", err)
+		feedback("err", "telegram.test_failed")
 		return
 	}
-	data["TelegramTokenSet"] = token != ""
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	tr := s.i18n.Translator(resolveLangFor(r, u))
+	if err := api.SendMessage(ctx, chatID, tr("telegram.test_message"), nil); err != nil {
+		s.log.Warn("telegram: test message", "err", err)
+		feedback("err", "telegram.test_failed")
+		return
+	}
+	s.log.Info("telegram: test message sent", "user", u.Username)
+	feedback("ok", "telegram.test_sent")
 }
 
 func (s *Server) handleSaveTelegram(w http.ResponseWriter, r *http.Request) {

@@ -980,11 +980,15 @@
 {{if .TelegramNotice}}<div class="alert alert-ok" role="status">{{T .TelegramNotice}}</div>{{end}}
 {{if .TelegramError}}<div class="alert" role="alert">{{T .TelegramError}}</div>{{end}}
 
-<p>
-  {{if .TelegramUsername}}{{T "telegram.admin.connected"}} <a href="https://t.me/{{.TelegramUsername}}" target="_blank" rel="noopener noreferrer">@{{.TelegramUsername}}</a>
-  {{else if .TelegramTokenSet}}{{T "telegram.admin.pending"}}
-  {{else}}{{T "telegram.admin.disabled"}}{{end}}
-</p>
+<div class="mail-status telegram-status" data-telegram-state="{{.TelegramState}}">
+  {{if eq .TelegramState "running"}}<span class="badge badge-reader">✓ {{T "telegram.status.running"}}</span>
+  {{else if eq .TelegramState "starting"}}<span class="badge badge-moderator">{{T "telegram.status.starting"}}</span>
+  {{else if eq .TelegramState "pending"}}<span class="badge badge-moderator">{{T "telegram.status.pending"}}</span>
+  {{else}}<span class="badge badge-moderator">{{T "telegram.admin.disabled"}}</span>{{end}}
+  {{if .TelegramUsername}}<span>{{T "telegram.admin.connected"}} <a href="https://t.me/{{.TelegramUsername}}" target="_blank" rel="noopener noreferrer">@{{.TelegramUsername}}</a></span>{{end}}
+  {{if .TelegramManagedByEnv}}<span class="muted small">{{T "telegram.status.source_env"}}</span>
+  {{else if .TelegramTokenSet}}<span class="muted small">{{T "telegram.status.source_db"}}</span>{{end}}
+</div>
 
 {{if .TelegramManagedByEnv}}
 <p class="muted">{{T "telegram.admin.env"}}</p>
@@ -1004,6 +1008,25 @@
   </form>
 </section>
 {{end}}
+
+<section class="form-section" id="telegram-test" aria-labelledby="telegram-test-title">
+  <h2 class="section-title" id="telegram-test-title">{{T "telegram.test.title"}}</h2>
+  {{if eq .TelegramState "running"}}
+    {{if .TelegramTestLinked}}
+    <p class="muted small">{{T "telegram.test.hint"}}</p>
+    <form method="post" action="/settings/telegram/test">
+      {{csrfField $}}
+      <div class="form-actions">
+        <button type="submit" class="btn">{{T "telegram.test.send"}}</button>
+      </div>
+    </form>
+    {{else}}
+    <p class="muted small">{{T "telegram.test.not_linked"}} <a href="/settings/profile#telegram">{{T "telegram.test.link_profile"}}</a></p>
+    {{end}}
+  {{else}}
+  <p class="muted small">{{T "telegram.test.unavailable"}}</p>
+  {{end}}
+</section>
 
 <section class="form-section" aria-labelledby="telegram-setup">
   <h2 class="section-title" id="telegram-setup">{{T "telegram.admin.setup_title"}}</h2>

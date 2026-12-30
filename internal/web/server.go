@@ -359,6 +359,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /settings/mail/test", s.requireAuth(s.requireRole("admin", s.handleTestMail)))
 	mux.HandleFunc("POST /settings/mail/clear", s.requireAuth(s.requireRole("admin", s.handleClearMailLog)))
 	mux.HandleFunc("POST /settings/telegram", s.requireChatAuth(s.requireRole("admin", s.handleSaveTelegram)))
+	mux.HandleFunc("POST /settings/telegram/test", s.requireChatAuth(s.requireRole("admin", s.handleTestTelegram)))
 	mux.HandleFunc("GET /settings/whatsapp/status", s.requireAuth(s.requireRole("admin", s.handleWhatsAppStatus)))
 	mux.HandleFunc("GET /settings/whatsapp/qr", s.requireAuth(s.requireRole("admin", s.handleWhatsAppQR)))
 	mux.HandleFunc("POST /settings/whatsapp", s.requireChatAuth(s.requireRole("admin", s.handleWhatsAppSetup)))

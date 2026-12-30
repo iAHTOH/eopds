@@ -131,3 +131,95 @@ func TestTelegramAdminSettings(t *testing.T) {
 	post(url.Values{"disable": {"1"}}, "telegram.admin.env")
 	assertStored(secondToken)
 }
+
+// На странице Telegram должен быть явный статус бота и тестовое сообщение
+// в привязанный к профилю администратора чат.
+func TestTelegramSettingsStatusAndTestMessage(t *testing.T) {
+	srv, st := newTestServer(t)
+	ctx := t.Context()
+	const token = "500:status_fixture"
+	api := &telegramRecorder{polling: make(chan struct{}), name: "status_bot"}
+	srv.newTelegramClient = func(string) telegramAPI { return api }
+	t.Cleanup(srv.StartTelegram(ctx))
+
+	csrf, session, csrfCookie := adminSession(t, srv)
+	const page, action = "/settings?sec=telegram&lang=ru", "/settings/telegram"
+	get := func() string {
+		t.Helper()
+		w := doWithCookies(t, srv, http.MethodGet, page, nil, nil, session)
+		if w.Code != http.StatusOK {
+			t.Fatalf("GET %s: HTTP %d", page, w.Code)
+		}
+		return w.Body.String()
+	}
+	post := func(target string, form url.Values) (*http.Response, string) {
+		t.Helper()
+		w := doWithCookies(t, srv, http.MethodPost, target, form, map[string]string{csrfHeaderName: csrf}, session, csrfCookie)
+		if w.Code != http.StatusSeeOther || !strings.HasPrefix(w.Header().Get("Location"), "/settings?sec=telegram") {
+			t.Fatalf("POST %s: HTTP %d %q", target, w.Code, w.Header().Get("Location"))
+		}
+		for _, c := range w.Result().Cookies() {
+			if strings.HasPrefix(c.Name, "flash_telegram_") {
+				return w.Result(), c.Value
+			}
+		}
+		t.Fatalf("POST %s: нет flash-сообщения", target)
+		return w.Result(), ""
+	}
+
+	if body := get(); !strings.Contains(body, `data-telegram-state="off"`) || !strings.Contains(body, "Бот отключён") {
+		t.Fatal("не показано отключённое состояние бота")
+	}
+
+	_, flash := post(action, url.Values{"token": {token}})
+	if flash != "telegram.admin.saved" {
+		t.Fatalf("flash после сохранения: %q", flash)
+	}
+	select {
+	case <-api.polling:
+	case <-time.After(5 * time.Second):
+		t.Fatal("бот не запустился")
+	}
+	body := get()
+	if !strings.Contains(body, `data-telegram-state="running"`) || !strings.Contains(body, "Бот работает") ||
+		!strings.Contains(body, "токен сохранён в настройках") || !strings.Contains(body, `href="https://t.me/status_bot"`) {
+		t.Fatal("не показано, что бот настроен и работает")
+	}
+	if strings.Contains(body, `action="/settings/telegram/test"`) || !strings.Contains(body, "привяжите Telegram в профиле") {
+		t.Fatal("без привязки администратора показана кнопка теста или нет подсказки")
+	}
+	if _, flash := post(action+"/test", url.Values{}); flash != "telegram.test_not_linked" {
+		t.Fatalf("flash теста без привязки: %q", flash)
+	}
+	if len(api.chats) != 0 {
+		t.Fatalf("отправлено без привязки: %v", api.chats)
+	}
+
+	admin, err := st.GetUserByUsername(ctx, "root")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const chatID = int64(4_000_000_099)
+	const linkCode = "telegram-test-link"
+	if err := st.SaveTelegramLink(ctx, admin.ID, hashToken(linkCode), time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ClaimTelegramLink(ctx, chatID, hashToken(linkCode)); err != nil {
+		t.Fatal(err)
+	}
+	body = get()
+	if !strings.Contains(body, `action="/settings/telegram/test"`) || !strings.Contains(body, "Отправить тестовое сообщение") {
+		t.Fatal("для привязанного администратора нет кнопки тестового сообщения")
+	}
+	if _, flash := post(action+"/test", url.Values{}); flash != "telegram.test_sent" {
+		t.Fatalf("flash тестового сообщения: %q", flash)
+	}
+	if len(api.chats) != 1 || api.chats[0] != chatID || !strings.Contains(api.text, "EOPDS") {
+		t.Fatalf("тестовое сообщение: chats=%v text=%q", api.chats, api.text)
+	}
+
+	srv.StopTelegram()
+	if body := get(); !strings.Contains(body, `data-telegram-state="pending"`) || !strings.Contains(body, "Токен задан, бот не запущен") {
+		t.Fatal("не показано состояние с заданным, но остановленным ботом")
+	}
+}
