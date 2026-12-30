@@ -996,6 +996,12 @@
 <section class="form-section">
   <form method="post" action="/settings/telegram" autocomplete="off">
     {{csrfField $}}
+    {{if .TelegramConfigured}}
+    <div class="form-actions">
+      <button type="submit" class="btn" name="disable" value="1" formnovalidate>{{T "telegram.admin.disable"}}</button>
+    </div>
+    <p class="muted small">{{T "telegram.admin.one_bot"}}</p>
+    {{else}}
     <label class="row"><span>{{T "telegram.admin.token"}}</span>
       <input type="password" name="token" autocomplete="new-password" spellcheck="false" maxlength="256" required></label>
     <p class="muted small">{{T "telegram.admin.get_token"}} <a href="https://t.me/BotFather" target="_blank" rel="noopener noreferrer">@BotFather</a></p>
@@ -1005,6 +1011,7 @@
       <button type="submit" class="btn" name="disable" value="1" formnovalidate>{{T "telegram.admin.disable"}}</button>
       {{end}}
     </div>
+    {{end}}
   </form>
 </section>
 {{end}}

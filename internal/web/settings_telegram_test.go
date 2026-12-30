@@ -185,6 +185,9 @@ func TestTelegramSettingsStatusAndTestMessage(t *testing.T) {
 		!strings.Contains(body, "токен сохранён в настройках") || !strings.Contains(body, `href="https://t.me/status_bot"`) {
 		t.Fatal("не показано, что бот настроен и работает")
 	}
+	if strings.Contains(body, `name="token"`) || !strings.Contains(body, `name="disable" value="1"`) {
+		t.Fatal("при работающем боте должно быть только отключение без поля нового токена")
+	}
 	if strings.Contains(body, `action="/settings/telegram/test"`) || !strings.Contains(body, "привяжите Telegram в профиле") {
 		t.Fatal("без привязки администратора показана кнопка теста или нет подсказки")
 	}
@@ -219,7 +222,8 @@ func TestTelegramSettingsStatusAndTestMessage(t *testing.T) {
 	}
 
 	srv.StopTelegram()
-	if body := get(); !strings.Contains(body, `data-telegram-state="pending"`) || !strings.Contains(body, "Токен задан, бот не запущен") {
+	if body := get(); !strings.Contains(body, `data-telegram-state="pending"`) || !strings.Contains(body, "Токен задан, бот не запущен") ||
+		!strings.Contains(body, `name="token"`) {
 		t.Fatal("не показано состояние с заданным, но остановленным ботом")
 	}
 }

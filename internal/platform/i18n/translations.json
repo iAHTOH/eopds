@@ -1081,7 +1081,8 @@
     "lib.read_bookmark_delete": "Delete bookmark",
     "lib.read_loading_toc": "Loading contents…",
     "lib.read_no_toc": "No table of contents.",
-    "lib.read_save_error": "Could not save."
+    "lib.read_save_error": "Could not save.",
+    "telegram.admin.one_bot": "Only one bot can be connected to the library. To replace the token, disable the current bot and save a new one."
   },
   "ru": {
     "demo.banner": "Демо-режим. Данные сбрасываются каждые 30 минут. Логин и пароль администратора — admin / admin.",
@@ -2165,6 +2166,7 @@
     "lib.read_bookmark_delete": "Удалить закладку",
     "lib.read_loading_toc": "Загрузка оглавления…",
     "lib.read_no_toc": "Оглавление не найдено.",
-    "lib.read_save_error": "Не удалось сохранить."
+    "lib.read_save_error": "Не удалось сохранить.",
+    "telegram.admin.one_bot": "К библиотеке можно подключить одного бота. Чтобы заменить токен, отключите текущего бота и сохраните новый."
   }
 }
