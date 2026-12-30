@@ -1,11 +1,15 @@
 {{define "content"}}
 <style>
   .reader-page{min-height:0}
-  .reader-viewport{display:flex;flex-direction:column;height:100vh;height:100dvh}
-  .reader-viewport>.topbar{flex:none}
-  .reader-viewport>.page{flex:1;min-height:0;width:100%;display:flex;flex-direction:column}
-  .reader-toolbar{position:relative;z-index:1;display:flex;flex:none;flex-wrap:wrap;gap:12px;align-items:center;
-    margin-bottom:16px;padding:10px 12px;background:var(--card);color:var(--text);
+  .reader-viewport{display:flex;flex-direction:column;height:100vh;height:100dvh;
+    background:var(--reader-bg,var(--bg));color:var(--reader-text,var(--text))}
+  .reader-viewport[data-reader-theme="dark"]{--reader-bg:#161a20;--reader-text:#cbb99d}
+  .reader-viewport[data-reader-theme="light"]{--reader-bg:#fbfaf7;--reader-text:#202731}
+  .reader-viewport[data-reader-theme="sepia"]{--reader-bg:#f4ecd8;--reader-text:#3b2f21}
+  .reader-viewport>.topbar,.reader-page>.site-footer{display:none}
+  .reader-viewport>.page{flex:1;min-height:0;width:100%;display:flex;flex-direction:column;padding:8px 16px 0;max-width:1180px}
+  .reader-toolbar{position:relative;z-index:4;display:flex;flex:none;flex-wrap:wrap;gap:6px;align-items:center;
+    margin-bottom:12px;padding:8px 10px;background:var(--card);color:var(--text);
     border:1px solid var(--border);border-radius:8px;box-shadow:0 2px 8px rgba(0,0,0,.15)}
   .reader-toolbar .grp{display:flex;gap:6px;align-items:center}
   .reader-toolbar .reader-pages{margin-inline-start:auto}
@@ -20,15 +24,65 @@
   .reader-mobile-download{display:none}
   .reader-page-dialog{width:min(320px,calc(100% - 24px));padding:16px;background:var(--card);color:var(--text);
     border:1px solid var(--border);border-radius:8px}
-  .reader-page-dialog::backdrop{background:rgb(0 0 0 / .55)}
+  .reader-page-dialog::backdrop,.reader-panel-dialog::backdrop{background:rgb(0 0 0 / .55)}
   .reader-page-dialog h2{margin:0 0 12px;font-size:1.1rem}
   .reader-page-field{display:flex;align-items:center;gap:8px}
   .reader-page-field input{width:7em;min-height:44px;font-size:16px}
   .reader-page-dialog .form-actions{justify-content:flex-end}
   .reader-page-dialog .btn{min-height:44px}
 
-  #reader-scroll{flex:1;min-height:0;width:100%;max-width:62em;margin:0 auto;overflow:hidden auto;overflow-anchor:none}
-  #reader-body{display:flow-root;line-height:1.6;font-size:18px;overflow-wrap:anywhere}
+  .reader-toolbar-show{position:fixed;top:8px;right:8px;z-index:20;
+    min-width:44px;min-height:44px;padding:0 10px;border:1px solid var(--border);border-radius:8px;
+    background:var(--card);color:var(--text);box-shadow:0 2px 8px rgba(0,0,0,.2);cursor:pointer}
+  .reader-toolbar-hidden .reader-toolbar{display:none}
+  .reader-settings{position:relative}
+  .reader-settings>summary{list-style:none;display:inline-flex;align-items:center;justify-content:center;
+    min-height:30px;padding:4px 9px;cursor:pointer;border:1px solid var(--border);border-radius:6px;
+    background:var(--input-bg);color:var(--text);font-weight:600}
+  .reader-settings>summary::-webkit-details-marker{display:none}
+  .reader-settings>summary:hover{border-color:var(--accent);color:var(--accent-hover)}
+  .reader-settings-options{position:absolute;top:calc(100% + 4px);right:0;z-index:10;display:grid;gap:8px;
+    min-width:230px;padding:10px;background:var(--card);color:var(--text);
+    border:1px solid var(--border);border-radius:8px;box-shadow:0 4px 16px rgba(0,0,0,.25)}
+  .reader-settings-options label{display:grid;gap:3px;font-size:.82em;color:var(--muted)}
+  .reader-settings-options select{font:inherit;min-height:34px;padding:3px 6px;
+    background:var(--input-bg);color:var(--text);border:1px solid var(--border);border-radius:6px}
+
+  .reader-panel-dialog{width:min(420px,calc(100% - 24px));max-height:min(80vh,640px);padding:0;
+    background:var(--card);color:var(--text);border:1px solid var(--border);border-radius:10px;overflow:hidden}
+  .reader-panel-dialog[open]{display:flex;flex-direction:column}
+  .reader-panel-head{display:flex;align-items:center;justify-content:space-between;gap:8px;
+    padding:12px 14px;border-bottom:1px solid var(--border)}
+  .reader-panel-head h2{margin:0;font-size:1.05rem}
+  .reader-panel-close{min-width:36px;min-height:36px;border:1px solid var(--border);border-radius:6px;
+    background:var(--input-bg);color:var(--text);cursor:pointer}
+  .reader-panel-body{padding:10px 14px 14px;overflow:auto}
+  .reader-panel-list{list-style:none;margin:0;padding:0;display:grid;gap:4px}
+  .reader-toc-item{display:block;width:100%;text-align:left;padding:8px 10px;border:0;border-radius:6px;
+    background:none;color:var(--text);font:inherit;cursor:pointer}
+  .reader-toc-item:hover{background:var(--hover-bg);color:var(--accent)}
+  .reader-toc-item.level-2{padding-left:24px;font-size:.94em}
+  .reader-toc-item.level-3{padding-left:38px;font-size:.9em;color:var(--muted)}
+  .reader-toc-empty{color:var(--muted);font-size:.9em}
+  .reader-bookmark-form{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
+  .reader-bookmark-form input{flex:1 1 160px;min-height:38px;padding:6px 9px}
+  .reader-bookmark-form button{min-height:38px;padding:4px 12px;border:1px solid var(--accent);border-radius:6px;
+    background:var(--accent);color:var(--btn-text);font:inherit;cursor:pointer}
+  .reader-bookmark-item{display:flex;align-items:center;gap:8px;padding:7px 0;border-bottom:1px solid var(--border)}
+  .reader-bookmark-item:last-child{border-bottom:0}
+  .reader-bookmark-jump{flex:1;min-width:0;text-align:left;border:0;background:none;color:var(--text);
+    font:inherit;cursor:pointer;overflow-wrap:anywhere}
+  .reader-bookmark-jump:hover{color:var(--accent)}
+  .reader-bookmark-position{display:block;font-size:.78em;color:var(--muted)}
+  .reader-bookmark-delete{border:1px solid var(--border);border-radius:6px;background:none;color:var(--muted);
+    min-width:32px;min-height:32px;cursor:pointer}
+  .reader-bookmark-delete:hover{color:var(--accent);border-color:var(--accent)}
+  .reader-bookmark-status{min-height:1.2em;margin:0 0 6px;font-size:.85em;color:var(--muted)}
+
+  #reader-scroll{flex:1;min-height:0;width:100%;max-width:52em;margin:0 auto;overflow:hidden auto;overflow-anchor:none;
+    color:var(--reader-text,var(--text));background:transparent}
+  #reader-body{display:flow-root;line-height:1.6;font-size:18px;overflow-wrap:anywhere;
+    color:var(--reader-text,var(--text))}
   #reader-body .fb2-title{margin:1.4em 0 .6em;line-height:1.25}
   #reader-body .fb2-subtitle{font-weight:600;margin:1.2em 0 .5em}
   #reader-body .fb2-empty{height:.9em}
@@ -59,7 +113,7 @@
   .reader-tts-options button{font:inherit;min-height:36px;padding:4px 8px;cursor:pointer;
     background:var(--input-bg);color:var(--text);border:1px solid var(--border);border-radius:6px}
   .reader-tts-options button:disabled{opacity:.4;cursor:default}
-  #tts-message{margin:8px auto;padding:0 12px;max-width:62em;color:var(--muted);text-align:center}
+  #tts-message{margin:8px auto;padding:0 12px;max-width:52em;color:var(--muted);text-align:center}
   .reader-loading{opacity:.6;font-style:italic}
   #reader-scroll.document-scroll{max-width:none;overflow:auto;overscroll-behavior:contain}
   #reader-body.document-body{display:flex;width:max-content;min-width:100%;min-height:100%;justify-content:center;align-items:flex-start;padding:0}
@@ -71,17 +125,19 @@
   @media (max-width:900px), (pointer:coarse){
     .reader-viewport>.topbar,.reader-page>.site-footer{display:none}
     .reader-viewport>.page{padding:0}
-    .reader-toolbar{flex-wrap:nowrap;gap:4px;margin:0;padding:4px 8px;border:0;border-bottom:1px solid var(--border);border-radius:0;box-shadow:none}
+    .reader-toolbar{flex-wrap:wrap;justify-content:space-between;gap:4px;margin:0;padding:4px 8px;border:0;border-bottom:1px solid var(--border);border-radius:0;box-shadow:none}
     .reader-toolbar .reader-downloads,.reader-toolbar .reader-pages,.reader-back-label{display:none}
     .reader-toolbar .reader-font{margin-inline-start:auto;gap:4px}
-    .reader-toolbar .reader-back,.reader-toolbar .reader-mobile-download summary,.reader-font button{
+    .reader-toolbar .reader-back,.reader-toolbar .reader-mobile-download summary,.reader-font button,
+    .reader-toolbar .reader-settings>summary,.reader-toolbar #reader-toc-toggle,
+    .reader-toolbar #reader-bookmarks-toggle,.reader-toolbar #reader-toolbar-toggle{
       display:grid;place-items:center;min-width:44px;min-height:44px;padding:0;
     }
     .reader-toolbar .reader-back,.reader-toolbar .reader-mobile-download summary{font-size:1.25rem}
     .reader-mobile-download{display:block;position:relative}
     .reader-mobile-download summary{list-style:none}
     .reader-mobile-download summary::-webkit-details-marker{display:none}
-    .reader-download-options{position:absolute;top:calc(100% + 4px);left:0;display:grid;gap:4px;padding:4px;
+    .reader-download-options{position:absolute;top:calc(100% + 4px);left:0;z-index:10;display:grid;gap:4px;padding:4px;
       background:var(--card);border:1px solid var(--border);border-radius:6px;box-shadow:0 2px 8px rgba(0,0,0,.15)}
     .reader-download-options .btn{display:flex;align-items:center;min-height:44px}
     .reader-toolbar .reader-tts button,.reader-toolbar .reader-tts-menu>summary{
@@ -101,6 +157,10 @@
     .document-toolbar .reader-font{margin-inline-start:0;gap:2px}
     .document-toolbar .reader-pages button,.document-toolbar .reader-font button,
     .document-toolbar .reader-back,.document-toolbar .reader-mobile-download summary{min-width:36px;min-height:44px;padding:0 2px}
+    .reader-settings-options{right:auto;left:0}
+  }
+  @media (min-width:901px) and (pointer:fine){
+    .reader-toolbar .reader-pages{margin-inline-start:auto}
   }
 </style>
 
@@ -149,11 +209,80 @@
     </details>
   </div>
   {{end}}
+  <details class="reader-settings" id="reader-settings">
+    <summary title="{{T "lib.read_settings"}}" aria-label="{{T "lib.read_settings"}}">Aa</summary>
+    <div class="reader-settings-options">
+      <label for="reader-font-family">{{T "lib.read_font"}}
+        <select id="reader-font-family">
+          <option value="serif">{{T "lib.read_font_serif"}}</option>
+          <option value="sans">{{T "lib.read_font_sans"}}</option>
+          <option value="mono">{{T "lib.read_font_mono"}}</option>
+        </select>
+      </label>
+      <label for="reader-line-height">{{T "lib.read_line_height"}}
+        <select id="reader-line-height">
+          <option value="compact">{{T "lib.read_line_compact"}}</option>
+          <option value="normal">{{T "lib.read_line_normal"}}</option>
+          <option value="wide">{{T "lib.read_line_wide"}}</option>
+        </select>
+      </label>
+      <label for="reader-width">{{T "lib.read_width"}}
+        <select id="reader-width">
+          <option value="narrow">{{T "lib.read_width_narrow"}}</option>
+          <option value="normal">{{T "lib.read_width_normal"}}</option>
+          <option value="wide">{{T "lib.read_width_wide"}}</option>
+        </select>
+      </label>
+      <label for="reader-theme">{{T "lib.read_theme"}}
+        <select id="reader-theme">
+          <option value="dark">{{T "lib.read_theme_dark"}}</option>
+          <option value="light">{{T "lib.read_theme_light"}}</option>
+          <option value="sepia">{{T "lib.read_theme_sepia"}}</option>
+        </select>
+      </label>
+    </div>
+  </details>
+  {{if or (not .ReaderKind) (eq .ReaderKind "fb2") (eq .ReaderKind "epub")}}
+  <button type="button" id="reader-toc-toggle" title="{{T "lib.read_contents"}}" aria-label="{{T "lib.read_contents"}}">☰</button>
+  {{end}}
+  <button type="button" id="reader-bookmarks-toggle" title="{{T "lib.read_bookmarks"}}" aria-label="{{T "lib.read_bookmarks"}}">🔖</button>
   <button type="button" class="reader-progress" id="page-jump" aria-haspopup="dialog" aria-controls="page-dialog"
           aria-label="{{if eq .ReaderKind "epub"}}{{T "lib.read_jump_position"}}{{else}}{{T "lib.read_jump"}}{{end}}" aria-describedby="page-count" title="{{if eq .ReaderKind "epub"}}{{T "lib.read_jump_position"}}{{else}}{{T "lib.read_jump"}}{{end}}" disabled>
     <span id="page-count">–</span><span id="progress-label">0%</span>
   </button>
+  <button type="button" id="reader-toolbar-toggle" title="{{T "lib.read_toolbar_hide"}}" aria-label="{{T "lib.read_toolbar_hide"}}" aria-controls="reader-toolbar" aria-expanded="true"><span aria-hidden="true">⌃</span></button>
 </div>
+<button type="button" class="reader-toolbar-show" id="reader-toolbar-show" hidden
+        title="{{T "lib.read_toolbar_show"}}" aria-label="{{T "lib.read_toolbar_show"}}">☰</button>
+
+<dialog class="reader-panel-dialog" id="reader-toc-dialog" aria-labelledby="reader-toc-title">
+  <div class="reader-panel-head">
+    <h2 id="reader-toc-title">{{T "lib.read_contents"}}</h2>
+    <button type="button" class="reader-panel-close" data-close-dialog aria-label="{{T "lib.read_cancel"}}">×</button>
+  </div>
+  <div class="reader-panel-body">
+    <div id="reader-toc-list" class="reader-panel-list" data-empty="{{T "lib.read_no_toc"}}" data-loading="{{T "lib.read_loading_toc"}}"></div>
+  </div>
+</dialog>
+
+<dialog class="reader-panel-dialog" id="reader-bookmarks-dialog" aria-labelledby="reader-bookmarks-title"
+        data-empty="{{T "lib.read_bookmarks_empty"}}" data-saved="{{T "lib.read_bookmark_saved"}}"
+        data-error="{{T "lib.read_save_error"}}" data-delete="{{T "lib.read_bookmark_delete"}}">
+  <div class="reader-panel-head">
+    <h2 id="reader-bookmarks-title">{{T "lib.read_bookmarks"}}</h2>
+    <button type="button" class="reader-panel-close" data-close-dialog aria-label="{{T "lib.read_cancel"}}">×</button>
+  </div>
+  <div class="reader-panel-body">
+    <form class="reader-bookmark-form" id="bookmark-form">
+      <input type="hidden" id="bookmark-position" name="position" value="">
+      <input type="text" id="bookmark-note" name="note" maxlength="200" required
+             placeholder="{{T "lib.read_bookmark_placeholder"}}" aria-label="{{T "lib.read_bookmark_name"}}">
+      <button type="submit">{{T "lib.read_add_bookmark"}}</button>
+    </form>
+    <p class="reader-bookmark-status" id="bookmark-status" role="status"></p>
+    <ul class="reader-panel-list" id="reader-bookmarks-list"></ul>
+  </div>
+</dialog>
 
 <dialog class="reader-page-dialog" id="page-dialog" aria-labelledby="page-dialog-title">
   <form method="dialog" id="page-jump-form">
@@ -200,10 +329,14 @@
   const mobile = matchMedia('(max-width: 900px), (pointer: coarse)');
   const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
   const bookPath = '/library/book/' + body.dataset.bookId;
-  const fontKey = 'reader:font:' + body.dataset.bookId;
+  const fontKey = 'reader:fontSize';
+  const legacyFontKey = 'reader:font:' + body.dataset.bookId;
 
   let fontSize = 18;
-  try { fontSize = Math.min(28, Math.max(12, parseInt(localStorage.getItem(fontKey), 10) || fontSize)); } catch {}
+  try {
+    const saved = parseInt(localStorage.getItem(fontKey), 10) || parseInt(localStorage.getItem(legacyFontKey), 10);
+    if (saved) fontSize = Math.min(28, Math.max(12, saved));
+  } catch {}
   body.style.fontSize = fontSize + 'px';
 
   let loaded = false;
@@ -260,6 +393,15 @@
     try { localStorage.setItem(fontKey, fontSize); } catch {}
     updateLayout();
   }
+
+  window.readerGetPosition = () => 'percent:' + percent().toFixed(2);
+  window.readerGotoPosition = (pos) => {
+    if (!loaded || !maxScroll || !pos.startsWith('percent:')) return;
+    const value = Math.min(100, Math.max(0, parseFloat(pos.slice(8)) || 0));
+    progress = value / 100;
+    scrollBox.scrollTop = progress * maxScroll;
+    updateUI();
+  };
 
   fetch(bookPath + '/html', {credentials: 'same-origin'})
     .then(response => {
@@ -382,6 +524,281 @@
 </div>
 <script type="module" src="/static/js/reader-documents.js?v={{assetVersion}}"></script>
 {{end}}
+
+<script nonce="{{.CSPNonce}}">
+(() => {
+  const viewport = document.querySelector('.reader-viewport');
+  const body = document.getElementById('reader-body');
+  const scrollBox = document.getElementById('reader-scroll');
+  if (!viewport || !body) return;
+
+  const LINE_HEIGHTS = {compact: '1.35', normal: '1.6', wide: '1.85'};
+  const WIDTHS = {narrow: '40em', normal: '52em', wide: '62em'};
+  const FAMILIES = {
+    serif: 'Georgia, "Liberation Serif", "Times New Roman", serif',
+    sans: '"Helvetica Neue", Helvetica, Roboto, Arial, sans-serif',
+    mono: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+  };
+  const defaults = {
+    fontFamily: 'serif',
+    lineHeight: 'normal',
+    width: 'normal',
+    theme: body.dataset.theme === 'light' ? 'light' : 'dark',
+  };
+  const keys = {
+    fontFamily: 'reader:fontFamily',
+    lineHeight: 'reader:lineHeight',
+    width: 'reader:width',
+    theme: 'reader:theme',
+  };
+  const store = {};
+  for (const [name, key] of Object.entries(keys)) {
+    let value = defaults[name];
+    try { value = localStorage.getItem(key) || defaults[name]; } catch {}
+    store[name] = value;
+  }
+
+  const controls = {
+    fontFamily: document.getElementById('reader-font-family'),
+    lineHeight: document.getElementById('reader-line-height'),
+    width: document.getElementById('reader-width'),
+    theme: document.getElementById('reader-theme'),
+  };
+  for (const [name, el] of Object.entries(controls)) {
+    if (el) el.value = store[name];
+  }
+
+  function applySettings() {
+    viewport.dataset.readerTheme = store.theme;
+    if (body.dataset.kind === undefined) {
+      body.style.fontFamily = FAMILIES[store.fontFamily] || FAMILIES.serif;
+      body.style.lineHeight = LINE_HEIGHTS[store.lineHeight] || '1.6';
+    }
+    if ((body.dataset.kind === undefined || body.dataset.kind === 'epub') && scrollBox) {
+      scrollBox.style.maxWidth = WIDTHS[store.width] || WIDTHS.normal;
+    }
+    window.dispatchEvent(new CustomEvent('reader:settings', {detail: {...store}}));
+  }
+
+  for (const [name, el] of Object.entries(controls)) {
+    if (!el) continue;
+    el.addEventListener('change', () => {
+      store[name] = el.value;
+      try { localStorage.setItem(keys[name], el.value); } catch {}
+      applySettings();
+    });
+  }
+  applySettings();
+
+  // Показ/скрытие панели инструментов.
+  const toolbarToggle = document.getElementById('reader-toolbar-toggle');
+  const toolbarShow = document.getElementById('reader-toolbar-show');
+  const toolbarKey = 'reader:toolbarHidden';
+  function setToolbarHidden(hidden, remember = true) {
+    viewport.classList.toggle('reader-toolbar-hidden', hidden);
+    if (toolbarShow) toolbarShow.hidden = !hidden;
+    if (toolbarToggle) {
+      toolbarToggle.setAttribute('aria-expanded', hidden ? 'false' : 'true');
+    }
+    if (remember) {
+      try { localStorage.setItem(toolbarKey, hidden ? '1' : '0'); } catch {}
+    }
+  }
+  try { setToolbarHidden(localStorage.getItem(toolbarKey) === '1', false); } catch {}
+  if (toolbarToggle) toolbarToggle.addEventListener('click', () => setToolbarHidden(true));
+  if (toolbarShow) toolbarShow.addEventListener('click', () => setToolbarHidden(false));
+
+  // Закрытие выпадающих меню по клику вне и Escape.
+  document.addEventListener('pointerdown', (event) => {
+    document.querySelectorAll('.reader-settings[open]').forEach((menu) => {
+      if (!menu.contains(event.target)) menu.open = false;
+    });
+  }, {capture: true, passive: true});
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape') return;
+    document.querySelectorAll('.reader-settings[open]').forEach((menu) => { menu.open = false; });
+  });
+
+  const tocDialog = document.getElementById('reader-toc-dialog');
+  const tocList = document.getElementById('reader-toc-list');
+  const bookmarksDialog = document.getElementById('reader-bookmarks-dialog');
+  document.querySelectorAll('[data-close-dialog]').forEach((btn) => {
+    btn.addEventListener('click', () => btn.closest('dialog')?.close());
+  });
+  document.querySelectorAll('.reader-panel-dialog').forEach((dlg) => {
+    dlg.addEventListener('click', (event) => {
+      if (event.target === dlg) dlg.close();
+    });
+  });
+
+  // Оглавление FB2/EPUB.
+  const tocButton = document.getElementById('reader-toc-toggle');
+  let tocLoaded = false;
+  function renderToc(items) {
+    tocList.replaceChildren();
+    if (!items || !items.length) {
+      const empty = document.createElement('p');
+      empty.className = 'reader-toc-empty';
+      empty.textContent = tocList.dataset.empty || '';
+      tocList.append(empty);
+      return;
+    }
+    const list = document.createElement('ul');
+    list.className = 'reader-panel-list';
+    for (const item of items) {
+      const li = document.createElement('li');
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'reader-toc-item level-' + Math.min(3, Number(item.level) || 1);
+      btn.textContent = item.title || item.label || '';
+      btn.addEventListener('click', () => {
+        tocDialog.close();
+        if (item.id && body.dataset.kind === undefined) {
+          const target = document.getElementById(item.id);
+          if (target) target.scrollIntoView({block: 'start'});
+        } else if (item.href && window.readerEpubApi?.goToHref) {
+          window.readerEpubApi.goToHref(item.href);
+        }
+      });
+      li.append(btn);
+      list.append(li);
+    }
+    tocList.append(list);
+  }
+  async function loadToc() {
+    if (tocLoaded) return;
+    tocList.textContent = tocList.dataset.loading || '';
+    try {
+      if (body.dataset.kind === 'epub') {
+        if (!window.readerEpubApi?.toc) return;
+        renderToc(window.readerEpubApi.toc() || []);
+      } else {
+        const response = await fetch('/library/book/' + body.dataset.bookId + '/toc', {credentials: 'same-origin'});
+        if (!response.ok) throw new Error('HTTP ' + response.status);
+        const data = await response.json();
+        renderToc(data.items || []);
+      }
+      tocLoaded = true;
+    } catch {
+      tocList.replaceChildren();
+    }
+  }
+  if (tocButton && tocDialog) {
+    tocButton.addEventListener('click', () => {
+      tocDialog.showModal();
+      loadToc();
+    });
+  }
+  document.addEventListener('reader:ready', () => {
+    if (tocDialog?.open && !tocLoaded) loadToc();
+  });
+
+  // Именные закладки.
+  const bookmarksButton = document.getElementById('reader-bookmarks-toggle');
+  const bookmarkForm = document.getElementById('bookmark-form');
+  const bookmarkPosition = document.getElementById('bookmark-position');
+  const bookmarkNote = document.getElementById('bookmark-note');
+  const bookmarkStatus = document.getElementById('bookmark-status');
+  const bookmarksList = document.getElementById('reader-bookmarks-list');
+  const bookPath = '/library/book/' + body.dataset.bookId;
+  let bookmarks = [];
+
+  function positionLabel(position) {
+    const pct = /^percent:([0-9.]+)$/.exec(position);
+    if (pct) return Math.round(Number(pct[1])) + '%';
+    const page = /^page:(\d+)$/.exec(position);
+    if (page) return '#' + page[1];
+    if (position.startsWith('epubcfi(')) return 'EPUB';
+    return position.slice(0, 24);
+  }
+  function renderBookmarks() {
+    bookmarksList.replaceChildren();
+    if (!bookmarks.length) {
+      const empty = document.createElement('p');
+      empty.className = 'reader-toc-empty';
+      empty.textContent = bookmarksDialog?.dataset.empty || '';
+      bookmarksList.append(empty);
+      return;
+    }
+    for (const item of bookmarks) {
+      const li = document.createElement('li');
+      li.className = 'reader-bookmark-item';
+      const jump = document.createElement('button');
+      jump.type = 'button';
+      jump.className = 'reader-bookmark-jump';
+      const title = document.createElement('span');
+      title.textContent = item.note || '';
+      const pos = document.createElement('span');
+      pos.className = 'reader-bookmark-position';
+      pos.textContent = positionLabel(item.position || '');
+      jump.append(title, pos);
+      jump.addEventListener('click', () => {
+        bookmarksDialog?.close();
+        window.readerGotoPosition?.(item.position || '');
+      });
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'reader-bookmark-delete';
+      del.title = bookmarksDialog?.dataset.delete || '';
+      del.setAttribute('aria-label', bookmarksDialog?.dataset.delete || '');
+      del.textContent = '×';
+      del.addEventListener('click', async () => {
+        try {
+          const form = new FormData();
+          form.set('_csrf', body.dataset.csrf || '');
+          await fetch(bookPath + '/bookmarks/' + item.id + '/delete', {
+            method: 'POST', body: form, credentials: 'same-origin',
+          });
+          await loadBookmarks();
+        } catch {}
+      });
+      li.append(jump, del);
+      bookmarksList.append(li);
+    }
+  }
+  async function loadBookmarks() {
+    try {
+      const response = await fetch(bookPath + '/bookmarks', {credentials: 'same-origin'});
+      if (!response.ok) throw new Error('HTTP ' + response.status);
+      const data = await response.json();
+      bookmarks = data.items || [];
+    } catch {
+      bookmarks = [];
+    }
+    renderBookmarks();
+  }
+  if (bookmarksButton && bookmarksDialog) {
+    bookmarksButton.addEventListener('click', () => {
+      if (bookmarkPosition) bookmarkPosition.value = window.readerGetPosition?.() || '';
+      if (bookmarkStatus) bookmarkStatus.textContent = '';
+      bookmarksDialog.showModal();
+      loadBookmarks();
+    });
+  }
+  if (bookmarkForm) {
+    bookmarkForm.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const note = (bookmarkNote?.value || '').trim();
+      if (!note) return;
+      const form = new FormData();
+      form.set('_csrf', body.dataset.csrf || '');
+      form.set('position', bookmarkPosition?.value || window.readerGetPosition?.() || '');
+      form.set('note', note);
+      try {
+        const response = await fetch(bookPath + '/bookmarks', {
+          method: 'POST', body: form, credentials: 'same-origin',
+        });
+        if (!response.ok) throw new Error('HTTP ' + response.status);
+        bookmarkNote.value = '';
+        if (bookmarkStatus) bookmarkStatus.textContent = bookmarksDialog?.dataset.saved || '';
+        await loadBookmarks();
+      } catch {
+        if (bookmarkStatus) bookmarkStatus.textContent = bookmarksDialog?.dataset.error || '';
+      }
+    });
+  }
+})();
+</script>
 {{end}}
 
 {{define "reader_download_links"}}

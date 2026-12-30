@@ -83,6 +83,87 @@ func atoi64(s string) int64 {
 	return v
 }
 
+// bookSortParam нормализует ?sort= списка книг: title|date|rating.
+func bookSortParam(r *http.Request, def string) string {
+	switch strings.ToLower(strings.TrimSpace(r.URL.Query().Get("sort"))) {
+	case "date", "rating", "title":
+		return strings.ToLower(strings.TrimSpace(r.URL.Query().Get("sort")))
+	default:
+		return def
+	}
+}
+
+// setupListView нормализует режим списка (compact|detailed), запоминает выбор
+// в cookie и готовит ссылки переключения и сортировки с сохранением фильтров.
+func (s *Server) setupListView(w http.ResponseWriter, r *http.Request, data map[string]any) {
+	view := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("view")))
+	if view != "compact" && view != "detailed" {
+		view = ""
+		if c, err := r.Cookie("lib_view"); err == nil {
+			if c.Value == "compact" || c.Value == "detailed" {
+				view = c.Value
+			}
+		}
+	}
+	if view == "" {
+		view = "detailed"
+	}
+	if q := r.URL.Query().Get("view"); q == "compact" || q == "detailed" {
+		http.SetCookie(w, &http.Cookie{
+			Name: "lib_view", Value: q, Path: "/", MaxAge: 31536000,
+			SameSite: http.SameSiteLaxMode, HttpOnly: false,
+		})
+	}
+	cloneURL := func(param, value string) string {
+		q := r.URL.Query()
+		if value == "" {
+			q.Del(param)
+		} else {
+			q.Set(param, value)
+		}
+		q.Del("page")
+		enc := q.Encode()
+		if enc == "" {
+			return r.URL.Path
+		}
+		return r.URL.Path + "?" + enc
+	}
+	data["ListView"] = view
+	data["ListViewCompact"] = view == "compact"
+	data["ViewCompactURL"] = cloneURL("view", "compact")
+	data["ViewDetailedURL"] = cloneURL("view", "detailed")
+	data["SortURLs"] = map[string]string{
+		"title":  cloneURL("sort", "title"),
+		"date":   cloneURL("sort", "date"),
+		"rating": cloneURL("sort", "rating"),
+	}
+}
+
+// attachListStates подставляет для авторизованного пользователя отметку
+// «на полке» и прогресс чтения в элементы списка книг.
+func (s *Server) attachListStates(r *http.Request, st store.Store, page *store.LibraryPage) {
+	u := currentUser(r)
+	if u == nil || st == nil || page == nil || len(page.Items) == 0 {
+		return
+	}
+	ids := make([]int64, 0, len(page.Items))
+	for _, b := range page.Items {
+		ids = append(ids, b.ID)
+	}
+	states, err := st.UserBookStates(r.Context(), u.ID, ids)
+	if err != nil {
+		s.log.Debug("library: user book states", "err", err)
+		return
+	}
+	for i := range page.Items {
+		if state, ok := states[page.Items[i].ID]; ok {
+			page.Items[i].OnShelf = state.OnShelf
+			page.Items[i].ReadPercent = state.ReadPercent
+			page.Items[i].ReadPosition = state.ReadPosition
+		}
+	}
+}
+
 type PrefixRow struct {
 	Key   string
 	Count int64
@@ -254,17 +335,22 @@ func (s *Server) handleLibraryCatalog(w http.ResponseWriter, r *http.Request) {
 		s.log.Error("library: child catalogs", "err", err)
 	}
 	page := pageParam(r)
-	books, err := st.ListBooksInCatalog(r.Context(), id, page, libPageSize)
+	sort := bookSortParam(r, "title")
+	catID := id
+	books, err := st.ListBooks(r.Context(), store.BooksFilter{CatalogID: &catID, Sort: sort}, page, libPageSize)
 	if err != nil {
 		s.log.Error("library: catalog books", "err", err)
 	}
+	s.attachListStates(r, st, &books)
 	data := s.libData(r, "catalogs")
 	data["Catalog"] = cat
 	data["Children"] = children
 	data["ShowList"] = true
 	data["Page"] = books
+	data["Sort"] = sort
 	data["Breadcrumbs"] = s.buildCatalogCrumbs(r, st, cat)
 	data["Pagination"] = buildPagination(r.URL.Path, r, books.Page, books.Pages)
+	s.setupListView(w, r, data)
 	s.render(w, r, "library_catalog", data)
 }
 
@@ -351,14 +437,18 @@ func (s *Server) handleLibraryEntity(w http.ResponseWriter, r *http.Request, sec
 	genreID := atoi64(params.Get("genre"))
 	if section == "books" && (authorID != 0 || seriesID != 0 || genreID != 0) {
 		page := pageParam(r)
-		pg, err := st.ListBooks(r.Context(), store.BooksFilter{AuthorID: authorID, SeriesID: seriesID, GenreID: genreID}, page, libPageSize)
+		sort := bookSortParam(r, "title")
+		pg, err := st.ListBooks(r.Context(), store.BooksFilter{AuthorID: authorID, SeriesID: seriesID, GenreID: genreID, Sort: sort}, page, libPageSize)
 		if err != nil {
 			s.log.Error("library: filter books", "err", err)
 		}
+		s.attachListStates(r, st, &pg)
 		data["ShowList"] = true
 		data["Page"] = pg
+		data["Sort"] = sort
 		data["Breadcrumbs"] = []Crumb{{Label: "lib.tab_books", URL: "/library/books"}}
 		data["Pagination"] = buildPagination(r.URL.Path, r, pg.Page, pg.Pages)
+		s.setupListView(w, r, data)
 		s.render(w, r, templateFor(section), data)
 		return
 	}
@@ -370,12 +460,16 @@ func (s *Server) handleLibraryEntity(w http.ResponseWriter, r *http.Request, sec
 		data["Prefix"] = prefix
 		data["Breadcrumbs"] = s.buildCrumbs(section, lang, prefix)
 		if section == "books" {
-			pg, err := st.ListBooksByPrefix(r.Context(), prefix, exact, page, libPageSize)
+			sort := bookSortParam(r, "title")
+			pg, err := st.ListBooks(r.Context(), store.BooksFilter{Letter: prefix, ExactLetter: exact, Sort: sort}, page, libPageSize)
 			if err != nil {
 				s.log.Error("library: books by prefix", "err", err)
 			}
+			s.attachListStates(r, st, &pg)
 			data["Page"] = pg
+			data["Sort"] = sort
 			data["Pagination"] = buildPagination(r.URL.Path, r, pg.Page, pg.Pages)
+			s.setupListView(w, r, data)
 		} else {
 			var items []store.NamedItem
 			var total int64
@@ -508,6 +602,15 @@ func (s *Server) handleLibraryBook(w http.ResponseWriter, r *http.Request) {
 	// плашку вместо кнопок скачивания (проверка в обработчике — mayDownloadBook).
 	data["CanDownloadBook"] = mayDownloadBook(u, book)
 	data["CanReadBook"] = readerKind(book.Format) != ""
+	if u != nil {
+		if states, err := st.UserBookStates(r.Context(), u.ID, []int64{book.ID}); err == nil {
+			if state, ok := states[book.ID]; ok {
+				data["OnShelf"] = state.OnShelf
+				data["ReadPercent"] = state.ReadPercent
+				data["HasReadingProgress"] = state.ReadPosition != ""
+			}
+		}
+	}
 	// Одноразовые сообщения после оценки/отзыва.
 	if k := takeFlash(w, r, "book", "ok"); k != "" {
 		data["FlashOK"] = s.tr(r)(k)
@@ -527,8 +630,14 @@ func (s *Server) handleLibrarySearch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	by := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("by")))
+	switch by {
+	case "author", "series", "all", "title":
+	default:
+		by = "title"
+	}
 	if q != "" {
-		switch r.URL.Query().Get("by") {
+		switch by {
 		case "author":
 			http.Redirect(w, r, "/library/authors?q="+url.QueryEscape(q), http.StatusSeeOther)
 			return
@@ -539,17 +648,29 @@ func (s *Server) handleLibrarySearch(w http.ResponseWriter, r *http.Request) {
 	}
 	data := s.libData(r, "books")
 	data["Query"] = q
+	data["SearchBy"] = by
 	data["ShowList"] = true
 	if q != "" {
 		page := pageParam(r)
-		pg, err := st.SearchBooks(r.Context(), q, page, libPageSize)
+		sort := bookSortParam(r, "title")
+		var filter store.BooksFilter
+		if by == "all" {
+			filter.AnyContains = q
+		} else {
+			filter.TitleContains = q
+		}
+		filter.Sort = sort
+		pg, err := st.ListBooks(r.Context(), filter, page, libPageSize)
 		if err != nil {
 			s.log.Error("library: search", "err", err)
 		}
+		s.attachListStates(r, st, &pg)
 		data["Page"] = pg
+		data["Sort"] = sort
 		data["Breadcrumbs"] = []Crumb{{Label: "lib.tab_books", URL: "/library/books"}, {Label: "lib.search_results"}}
 		data["Pagination"] = buildPagination(r.URL.Path, r, pg.Page, pg.Pages)
 	}
+	s.setupListView(w, r, data)
 	s.render(w, r, "library_books", data)
 }
 
@@ -773,4 +894,35 @@ func serveNoCoverPlaceholder(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "image/webp")
 	w.Header().Set("Cache-Control", "public, max-age=86400")
 	_, _ = w.Write(a.data)
+}
+
+// handleBookShelfAdd — добавить/убрать книгу с полки из карточки книги.
+// POST /library/book/{id}/shelf (action=add|remove, next=...).
+func (s *Server) handleBookShelfAdd(w http.ResponseWriter, r *http.Request) {
+	st := s.getStore()
+	u := currentUser(r)
+	if st == nil || u == nil {
+		http.Redirect(w, r, "/login", http.StatusSeeOther)
+		return
+	}
+	id := atoi64(r.PathValue("id"))
+	if _, err := st.GetBook(r.Context(), id); err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	action := r.PostFormValue("action")
+	var err error
+	if action == "remove" {
+		err = st.RemoveFromShelf(r.Context(), u.ID, id)
+	} else {
+		err = st.AddToShelf(r.Context(), u.ID, id)
+	}
+	if err != nil {
+		s.log.Error("library: shelf action", "id", id, "action", action, "err", err)
+	}
+	back := "/library/book/" + itoa64(id)
+	if next := strings.TrimSpace(r.PostFormValue("next")); strings.HasPrefix(next, "/") && !strings.HasPrefix(next, "//") {
+		back = next
+	}
+	http.Redirect(w, r, back, http.StatusSeeOther)
 }

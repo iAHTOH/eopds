@@ -1144,7 +1144,7 @@ input[type=file]:focus-visible::file-selector-button {
 
 .lib-tabs a.active {
   background: var(--accent, #2563eb);
-  color: #fff;
+  color: var(--btn-text, #111);
   border-color: transparent;
 }
 
@@ -1222,7 +1222,7 @@ input[type=file]:focus-visible::file-selector-button {
 
 .pager .pg.cur {
   background: var(--accent, #2563eb);
-  color: #fff;
+  color: var(--btn-text, #111);
   border-color: transparent;
 }
 
@@ -2226,4 +2226,38 @@ input[type=file]:focus-visible::file-selector-button {
   text-align: center;
   background: var(--card);
   border-bottom: 1px solid var(--border);
+}
+
+/* --- Полировка доступности и компактные элементы --- */
+.help-tip.is-open {
+  color: var(--accent);
+  border-color: var(--accent);
+  outline: none;
+  box-shadow: 0 0 0 3px var(--focus-ring);
+}
+
+@media (max-width: 700px) {
+  .users-table .user-actions .btn,
+  .users-table .user-actions .inline-form select {
+    min-height: 44px;
+  }
+}
+
+@media (pointer: coarse) {
+  .users-table .user-actions .btn,
+  .user-actions .btn { min-height: 44px; }
+}
+
+.search-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.search-summary-text { min-width: 0; overflow-wrap: anywhere; }
+
+@media (max-width: 480px) {
+  .search-summary .btn { width: 100%; }
 }

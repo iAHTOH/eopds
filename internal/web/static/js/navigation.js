@@ -37,6 +37,36 @@
     });
   }
 
+
+  // Сохранение позиции прокрутки списков при возврате «Назад» и обновлении.
+  try {
+    const scrollKey = 'eopds:scroll:' + location.pathname + location.search;
+    let scrollTimer;
+    const saveScroll = () => {
+      clearTimeout(scrollTimer);
+      scrollTimer = setTimeout(() => {
+        try { sessionStorage.setItem(scrollKey, String(window.scrollY || 0)); } catch {}
+      }, 120);
+    };
+    window.addEventListener('scroll', saveScroll, {passive: true});
+    window.addEventListener('pagehide', () => {
+      try { sessionStorage.setItem(scrollKey, String(window.scrollY || 0)); } catch {}
+    });
+    const navEntry = performance.getEntriesByType && performance.getEntriesByType('navigation')[0];
+    const restore = (event) => {
+      if (!event.persisted && navEntry && navEntry.type !== 'back_forward') return;
+      let y = 0;
+      try { y = Number(sessionStorage.getItem(scrollKey)) || 0; } catch {}
+      if (y > 0) requestAnimationFrame(() => window.scrollTo(0, y));
+    };
+    window.addEventListener('pageshow', restore);
+    document.querySelectorAll('.pager a').forEach((link) => {
+      link.addEventListener('click', () => {
+        try { sessionStorage.removeItem('eopds:scroll:' + link.href); } catch {}
+      });
+    });
+  } catch {}
+
   // Сохраняем страницу, фильтры и якорь. У алфавита и локали общее имя lang.
   function preferenceURL(name, value) {
     const here = new URL(window.location.href);

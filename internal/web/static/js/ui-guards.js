@@ -68,10 +68,17 @@
     btn.style.setProperty('--tip-shift', (target - center).toFixed(1) + 'px');
   }
 
-  function hideTip(btn) {
-    if (!btn) return;
+  function hideTip(btn, force) {
+    if (!btn || (!force && btn.dataset && btn.dataset.pinned === '1')) return;
+    if (btn.dataset) delete btn.dataset.pinned;
     btn.classList.remove('is-open');
     btn.style.removeProperty('--tip-shift');
+  }
+
+  function closeAllTips(except) {
+    document.querySelectorAll('.help-tip.is-open').forEach((el) => {
+      if (el !== except) hideTip(el, true);
+    });
   }
 
   document.addEventListener('pointerover', (event) => {
@@ -89,5 +96,37 @@
   document.addEventListener('focusout', (event) => {
     const btn = event.target instanceof Element ? event.target.closest('.help-tip') : null;
     if (btn) hideTip(btn);
+  });
+
+  // На тач-устройствах наведения нет: подсказка открывается нажатием.
+  document.addEventListener('click', (event) => {
+    const btn = event.target instanceof Element ? event.target.closest('.help-tip') : null;
+    if (btn) {
+      event.preventDefault();
+      const pinned = btn.dataset.pinned === '1';
+      closeAllTips(btn);
+      if (pinned) {
+        hideTip(btn, true);
+      } else {
+        btn.dataset.pinned = '1';
+        placeTip(btn);
+      }
+      return;
+    }
+    closeAllTips(null);
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') closeAllTips(null);
+  });
+
+  // Выпадающие списки скачивания в карточке книги: закрытие по клику вне и Esc.
+  document.addEventListener('click', (event) => {
+    document.querySelectorAll('details.download-menu[open]').forEach((menu) => {
+      if (!menu.contains(event.target)) menu.open = false;
+    });
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape') return;
+    document.querySelectorAll('details.download-menu[open]').forEach((menu) => { menu.open = false; });
   });
 })();

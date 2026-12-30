@@ -78,27 +78,54 @@ export async function openEPUB({body, sourcePath, scale, handleKey, onPosition})
     });
     view.addEventListener('load', event => event.detail.doc.addEventListener('keydown', handleKey));
 
-    const dark = body.dataset.theme === 'dark';
-    const colors = getComputedStyle(document.documentElement);
-    const background = colors.getPropertyValue('--input-bg').trim() || (dark ? '#191919' : '#fff');
-    const foreground = colors.getPropertyValue('--text').trim() || (dark ? '#eee' : '#111');
-    function setScale(value) {
+    const palettes = {
+        dark: {bg: '#161a20', fg: '#cbb99d', link: '#a8ceff', scheme: 'dark'},
+        light: {bg: '#fbfaf7', fg: '#202731', link: '#205c95', scheme: 'light'},
+        sepia: {bg: '#f4ecd8', fg: '#3b2f21', link: '#8a4b1f', scheme: 'light'},
+    };
+    const families = {
+        serif: 'Georgia, "Liberation Serif", "Times New Roman", serif',
+        sans: '"Helvetica Neue", Helvetica, Roboto, Arial, sans-serif',
+        mono: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+    };
+    const lineHeights = {compact: 1.4, normal: 1.6, wide: 1.85};
+    const viewport = body.closest('.reader-viewport');
+    let currentScale = scale;
+    let currentSettings = {};
+    function currentTheme() {
+        const saved = currentSettings.theme || viewport?.dataset.readerTheme || body.dataset.theme;
+        return Object.hasOwn(palettes, saved) ? saved : 'light';
+    }
+    function applyStyles() {
         if (view.isFixedLayout) {
-            view.renderer.setAttribute('zoom', value);
+            view.renderer.setAttribute('zoom', currentScale);
             return;
         }
-        view.renderer.setStyles(`html { color-scheme: ${dark ? 'dark' : 'light'}; font-size: ${18 * value}px !important; }
-            html, body { background: ${background} !important; color: ${foreground} !important; }
-            body { font-size: 1rem !important; line-height: 1.6; }
-            p, li, blockquote, dd { font-size: 1rem !important; line-height: 1.6; }
-            a { color: ${dark ? '#a8ceff' : '#205c95'}; }
+        const theme = currentTheme();
+        const {bg, fg, link, scheme} = palettes[theme];
+        const family = families[currentSettings.fontFamily] || families.serif;
+        const lineHeight = lineHeights[currentSettings.lineHeight] || lineHeights.normal;
+        view.renderer.setStyles(`html { color-scheme: ${scheme}; font-size: ${18 * currentScale}px !important; }
+            html, body { background: ${bg} !important; color: ${fg} !important; }
+            body { font-size: 1rem !important; line-height: ${lineHeight}; font-family: ${family}; }
+            p, li, blockquote, dd { font-size: 1rem !important; line-height: ${lineHeight}; }
+            a { color: ${link}; }
             img, svg { max-width: 100%; max-height: 100%; object-fit: contain; }`);
+    }
+    function setScale(value) {
+        currentScale = value;
+        applyStyles();
+    }
+    function setStyle(settings) {
+        currentSettings = {...currentSettings, ...(settings || {})};
+        applyStyles();
     }
     view.renderer.setAttribute('margin', '12px');
     view.renderer.setAttribute('max-column-count', '1');
     setScale(scale);
     let initialized = false;
     let total = 1;
+    let currentPosition = '';
     view.addEventListener('relocate', event => {
         const {location, section, fraction, cfi} = event.detail;
         total = view.isFixedLayout ? section?.total : location?.total;
@@ -108,6 +135,7 @@ export async function openEPUB({body, sourcePath, scale, handleKey, onPosition})
         const page = view.isFixedLayout ? index + 1 : Math.max(1, Math.ceil(progress * total));
         const position = cfi && new TextEncoder().encode(cfi).length <= 4096
             ? cfi : `percent:${(progress * 100).toFixed(2)}`;
+        currentPosition = position;
         onPosition(page, total, progress, position, initialized);
     });
     const saved = body.dataset.position;
@@ -116,11 +144,37 @@ export async function openEPUB({body, sourcePath, scale, handleKey, onPosition})
         fraction ? {fraction: Math.min(1, Number(fraction[1]) / 100)} : null;
     await view.init({lastLocation});
     initialized = true;
+    function flattenToc(items, level = 1, out = []) {
+        for (const item of items || []) {
+            if (item.label || item.href) {
+                out.push({title: item.label || '', href: item.href || '', level});
+            }
+            if (Array.isArray(item.subitems) && item.subitems.length) {
+                flattenToc(item.subitems, Math.min(level + 1, 4), out);
+            }
+        }
+        return out;
+    }
+    function jumpTo(page) {
+        return view.isFixedLayout ? view.goTo(page - 1) : view.goToFraction((page - 1) / total);
+    }
     return {
         turn: direction => direction > 0 ? view.next() : view.prev(),
-        jump: page => view.isFixedLayout ? view.goTo(page - 1) : view.goToFraction((page - 1) / total),
+        jump: jumpTo,
         atStart: () => view.isFixedLayout ? view.lastLocation?.section?.current === 0 : view.renderer.atStart,
         atEnd: () => view.isFixedLayout ? view.lastLocation?.section?.current >= total - 1 : view.renderer.atEnd,
         setScale,
+        setStyle,
+        toc: () => flattenToc(book.toc || []),
+        goToHref: href => view.goTo(href),
+        getPosition: () => currentPosition,
+        goToPosition(position) {
+            if (!position) return;
+            const page = /^page:(\d+)$/.exec(position);
+            if (page) return jumpTo(Math.max(1, Math.min(total, Number(page[1]))));
+            const percent = /^percent:([\d.]+)$/.exec(position);
+            if (percent) return view.goToFraction(Math.min(1, Math.max(0, Number(percent[1]) / 100)));
+            return view.goTo(position);
+        },
     };
 }

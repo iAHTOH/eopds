@@ -110,6 +110,7 @@ func (s *DBStore) SuggestBooks(ctx context.Context, q, by string, limit int) ([]
 		limit = 5
 	}
 	var where string
+	args := []any{filter.value}
 	switch by {
 	case "author":
 		where = "EXISTS (SELECT 1 FROM book_authors ba JOIN authors a ON a.id = ba.author_id " +
@@ -117,12 +118,20 @@ func (s *DBStore) SuggestBooks(ctx context.Context, q, by string, limit int) ([]
 	case "series":
 		where = "EXISTS (SELECT 1 FROM book_series bs JOIN series se ON se.id = bs.series_id " +
 			"WHERE bs.book_id = b.id AND " + filter.condition("se.search_title", s.ph(1)) + ")"
+	case "all":
+		args = []any{filter.value, filter.value, filter.value}
+		where = "(" + filter.condition("b.search_title", s.ph(1)) +
+			" OR EXISTS (SELECT 1 FROM book_authors ba JOIN authors a ON a.id = ba.author_id " +
+			"WHERE ba.book_id = b.id AND " + filter.condition("a.search_full_name", s.ph(2)) + ")" +
+			" OR EXISTS (SELECT 1 FROM book_series bs JOIN series se ON se.id = bs.series_id " +
+			"WHERE bs.book_id = b.id AND " + filter.condition("se.search_title", s.ph(3)) + "))"
 	default: // title
 		where = filter.condition("b.search_title", s.ph(1))
 	}
+	args = append(args, limit)
 	sqlText := "SELECT " + bookCols + " " +
-		"FROM books b WHERE " + where + " ORDER BY b.search_title, b.id LIMIT " + s.ph(2)
-	rows, err := s.db.QueryContext(ctx, sqlText, filter.value, limit)
+		"FROM books b WHERE " + where + " ORDER BY b.search_title, b.id LIMIT " + s.ph(len(args))
+	rows, err := s.db.QueryContext(ctx, sqlText, args...)
 	if err != nil {
 		return nil, fmt.Errorf("store: suggest books: %w", err)
 	}

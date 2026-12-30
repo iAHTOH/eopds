@@ -13,7 +13,26 @@
 {{end}}
 
 {{define "lib_book_list"}}
-  <ul class="book-list">
+{{$root := .}}
+{{if or .ViewCompactURL .SortURLs}}
+<div class="lib-list-tools">
+  {{if .ViewCompactURL}}
+  <div class="view-switch" role="group" aria-label="{{T "lib.view_mode"}}">
+    <a href="{{.ViewDetailedURL}}" class="view-btn{{if not .ListViewCompact}} active{{end}}"{{if not .ListViewCompact}} aria-current="true"{{end}}>{{T "lib.view_detailed"}}</a>
+    <a href="{{.ViewCompactURL}}" class="view-btn{{if .ListViewCompact}} active{{end}}"{{if .ListViewCompact}} aria-current="true"{{end}}>{{T "lib.view_compact"}}</a>
+  </div>
+  {{end}}
+  {{if .SortURLs}}
+  <nav class="sort-switch" aria-label="{{T "lib.sort"}}">
+    <span class="muted small">{{T "lib.sort"}}:</span>
+    <a href="{{index .SortURLs "title"}}" class="sort-btn{{if eq .Sort "title"}} active{{end}}">{{T "lib.sort_title"}}</a>
+    <a href="{{index .SortURLs "date"}}" class="sort-btn{{if eq .Sort "date"}} active{{end}}">{{T "lib.sort_date"}}</a>
+    <a href="{{index .SortURLs "rating"}}" class="sort-btn{{if eq .Sort "rating"}} active{{end}}">{{T "lib.sort_rating"}}</a>
+  </nav>
+  {{end}}
+</div>
+{{end}}
+  <ul class="book-list{{if .ListViewCompact}} is-compact{{end}}">
   {{range .Page.Items}}
     <li class="book-row">
       <div class="book-card">
@@ -23,12 +42,17 @@
         <div class="book-card-content">
           <p class="book-main">
             <a class="book-title" href="/library/book/{{.ID}}"><b>{{.Title}}</b></a>
+            {{if .RatingCount}}<span class="list-rating" title="{{T "reviews.rating"}} {{printf "%.1f" .RatingAvg}} / 5"><span class="star full" aria-hidden="true">★</span> {{printf "%.1f" .RatingAvg}}</span>{{end}}
+            {{if and .OnShelf (not $root.ShelfMode)}}<span class="badge badge-shelf">{{T "lib.on_shelf"}}</span>{{end}}
+            {{if .ReadPosition}}<span class="badge badge-read">{{if ge .ReadPercent 99.5}}{{T "lib.finished"}}{{else if gt .ReadPercent 0.5}}{{T "lib.reading_now"}} {{printf "%.0f" .ReadPercent}}%{{else}}{{T "lib.started"}}{{end}}</span>{{end}}
           </p>
+          <div class="book-meta">
           {{if .Authors}}<p class="muted small">{{T "lib.field_authors"}}: {{range $i, $a := .Authors}}{{if $i}}, {{end}}<a href="/library/books?author={{$a.ID}}">{{$a.Name}}</a>{{end}}</p>{{end}}
           {{if .Genres}}<p class="muted small">{{T "lib.field_genres"}}: {{range $i, $g := .Genres}}{{if $i}}, {{end}}<a href="/library/books?genre={{$g.ID}}">{{$g.Name $.Lang}}</a>{{end}}</p>{{end}}
           {{if .Series}}<p class="muted small">{{T "lib.field_series"}}: {{range $i, $s := .Series}}{{if $i}}, {{end}}<a href="/library/books?series={{$s.ID}}">{{$s.Title}}</a>{{if $s.Seq}} #{{$s.Seq}}{{end}}{{end}}</p>{{end}}
           <p class="muted small">{{if .Format}}{{T "lib.field_format"}}: {{.Format}} · {{end}}{{T "lib.field_size"}}: {{kb .SizeBytes}} {{T "lib.kb"}}{{if .DocDate}} · {{T "lib.field_date"}}: {{.DocDate}}{{end}}</p>
-          {{if .Annotation}}<div class="annotation small">{{trim .Annotation 400}}</div>{{end}}
+          </div>
+          {{if .Annotation}}<div class="annotation small book-annotation">{{trim .Annotation 400}}</div>{{end}}
           {{if $.ShelfMode}}
           <form method="post" action="/library/shelf/{{.ID}}/remove" class="shelf-remove-form">
   {{csrfField $}}

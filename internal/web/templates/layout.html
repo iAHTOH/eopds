@@ -24,6 +24,6 @@
   </main>
   {{if .ReaderMode}}</div>{{end}}
 
-  {{template "site_footer" .}}
+  {{if and (ne .Nav "settings") (ne .Nav "dashboard")}}{{template "site_footer" .}}{{end}}
 </body>
 </html>{{end}}

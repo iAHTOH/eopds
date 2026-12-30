@@ -22,5 +22,22 @@
   {{range splitParas .HomeAbout}}<p>{{.}}</p>{{end}}
 </div>
 {{end}}
+{{if .ContinueBooks}}
+<section class="continue-section" aria-labelledby="continue-title">
+  <h2 class="continue-title" id="continue-title">{{T "home.continue_reading"}}</h2>
+  <div class="continue-grid">
+    {{range .ContinueBooks}}
+    <a class="continue-card" href="/library/book/{{.ID}}/read">
+      <img src="/library/book/{{.ID}}/cover?size=thumb" alt="" width="48" height="64" loading="lazy" data-fallback-src="/static/img/eopds_nocover.webp?v={{assetVersion}}">
+      <span class="continue-body">
+        <span class="continue-name">{{.Title}}</span>
+        <progress class="continue-progress" max="100" value="{{printf "%.0f" .ReadPercent}}"></progress>
+        <span class="muted small">{{if .ReadPercent}}{{printf "%.0f%%" .ReadPercent}}{{else}}{{T "lib.started"}}{{end}}</span>
+      </span>
+    </a>
+    {{end}}
+  </div>
+</section>
+{{end}}
 {{template "library_shelves" .}}
 {{end}}

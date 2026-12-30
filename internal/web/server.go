@@ -313,6 +313,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /reader/tts", s.requireAuth(s.handleReaderTTS))
 	mux.HandleFunc("GET /reader/tts/voices", s.requireAuth(s.handleReaderTTSVoices))
 	mux.HandleFunc("POST /library/book/{id}/progress", s.requireAuth(s.handleBookProgress))
+	mux.HandleFunc("GET /library/book/{id}/toc", s.requireAuth(s.handleBookTOC))
+	mux.HandleFunc("GET /library/book/{id}/bookmarks", s.requireAuth(s.handleBookBookmarksList))
+	mux.HandleFunc("POST /library/book/{id}/bookmarks", s.requireAuth(s.handleBookBookmarkAdd))
+	mux.HandleFunc("POST /library/book/{id}/bookmarks/{bid}/delete", s.requireAuth(s.handleBookBookmarkDelete))
+	mux.HandleFunc("POST /library/book/{id}/shelf", s.requireAuth(s.handleBookShelfAdd))
 	mux.HandleFunc("POST /library/book/{id}/rate", s.requireAuth(s.handleBookRate))
 	mux.HandleFunc("POST /library/book/{id}/comment", s.requireAuth(s.handleBookCommentAdd))
 	mux.HandleFunc("POST /library/book/{id}/comment/{cid}/delete", s.requireAuth(s.handleBookCommentDelete))
@@ -644,6 +649,13 @@ func (s *Server) handlePortal(w http.ResponseWriter, r *http.Request) {
 	data := s.libData(r, "")
 	data["Nav"] = ""
 	data["Portal"] = true
+	if u := currentUser(r); u != nil {
+		if st := s.getStore(); st != nil {
+			if books, err := st.ContinueReading(r.Context(), u.ID, 4); err == nil {
+				data["ContinueBooks"] = books
+			}
+		}
+	}
 	s.render(w, r, "library_home", data)
 }
 

@@ -15,14 +15,16 @@ const menu = document.querySelector('.reader-mobile-download');
 const bookPath = '/library/book/' + body.dataset.bookId;
 const sourcePath = bookPath + '/reader/source';
 const kind = body.dataset.kind;
-const scaleKey = 'reader:scale:' + kind + ':' + body.dataset.bookId;
+const scaleKey = 'reader:scale:' + kind;
+const legacyScaleKey = scaleKey + ':' + body.dataset.bookId;
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 
 let scale = 1;
-try { scale = clamp(Number(localStorage.getItem(scaleKey)) || 1, 0.5, 3); } catch {}
+try { scale = clamp(Number(localStorage.getItem(scaleKey) || localStorage.getItem(legacyScaleKey)) || 1, 0.5, 3); } catch {}
 let current = 1;
 let total = 0;
 let percent = 0;
+let currentPosition = '';
 let busy = false;
 let renderer;
 let pendingPosition;
@@ -70,9 +72,36 @@ function updatePosition(page, pages, fraction, position, save = true) {
     total = Math.max(1, pages);
     current = clamp(page, 1, total);
     percent = clamp(fraction * 100, 0, 100);
+    if (position) currentPosition = position;
     updateControls();
     if (save && position) scheduleProgress(position);
 }
+
+window.readerGetPosition = () => {
+    if (kind === 'epub' && renderer?.getPosition) return renderer.getPosition() || currentPosition;
+    return currentPosition || (total ? `page:${current}` : '');
+};
+window.readerGotoPosition = position => {
+    if (!position || busy || !renderer) return;
+    if (kind === 'epub') {
+        if (renderer.goToPosition) epubNavigation(() => renderer.goToPosition(position));
+        return;
+    }
+    const page = /^page:(\d+)$/.exec(position);
+    if (page) {
+        displayPage(Number(page[1]));
+        return;
+    }
+    const fraction = /^percent:([\d.]+)$/.exec(position);
+    if (fraction && total) {
+        displayPage(Math.max(1, Math.ceil((Number(fraction[1]) / 100) * total)));
+    }
+};
+
+function applyReaderSettings(settings) {
+    if (kind === 'epub') renderer?.setStyle?.(settings);
+}
+document.addEventListener('reader:settings', event => applyReaderSettings(event.detail || {}));
 
 async function checkedFetch(url, options) {
     const response = await fetch(url, {credentials: 'same-origin', ...options});
@@ -312,14 +341,27 @@ async function start() {
     try {
         if (kind === 'epub') {
             renderer = await openEPUB({body, sourcePath, scale, handleKey, onPosition: updatePosition});
+            window.readerEpubApi = renderer;
+            const viewport = document.querySelector('.reader-viewport');
+            const read = (key, fallback) => {
+                try { return localStorage.getItem(key) || fallback; } catch { return fallback; }
+            };
+            applyReaderSettings({
+                theme: viewport?.dataset.readerTheme || read('reader:theme', body.dataset.theme || 'dark'),
+                fontFamily: read('reader:fontFamily', 'serif'),
+                lineHeight: read('reader:lineHeight', 'normal'),
+                width: read('reader:width', 'normal'),
+            });
             showStatus();
             updateControls();
+            document.dispatchEvent(new Event('reader:ready'));
             return;
         }
         renderer = await (kind === 'pdf' ? openPDF() : openDjVu());
         total = renderer.pages;
         const position = /^page:(\d+)$/.exec(body.dataset.position);
         await displayPage(position ? Number(position[1]) : 1, true);
+        document.dispatchEvent(new Event('reader:ready'));
         let lastSize = scrollBox.clientWidth + 'x' + scrollBox.clientHeight;
         let timer;
         const observer = new ResizeObserver(() => {

@@ -59,6 +59,14 @@ type LibraryBook struct {
 	Authors          []AuthorRef
 	Genres           []GenreRef
 	Series           []SeriesRef
+	// RatingAvg и RatingCount — агрегат оценок книги (заполняются в списках).
+	RatingAvg   float64
+	RatingCount int64
+	// ReadPercent — процент чтения текущего пользователя (0..100),
+	// OnShelf — книга лежит на его полке (заполняются web-слоем).
+	ReadPercent  float64
+	ReadPosition string
+	OnShelf      bool
 }
 
 func cloneBook(book LibraryBook) LibraryBook {
@@ -101,6 +109,11 @@ type BooksFilter struct {
 	GenreID int64
 	// LangCode — фильтр по языку (0 — все; 1 кириллица, 2 латиница, 3 цифры, 9 прочее).
 	LangCode int
+	// AnyContains — поиск «Везде»: подстрока в названии, авторе или серии.
+	AnyContains string
+	// Sort — порядок списка: ""/title (по названию), date (новые сверху),
+	// rating (по средней оценке). Новые книги по умолчанию — date.
+	Sort string
 	// Карточки в веб-каталоге видны всем, а в OPDS нужны только доступные файлы.
 	ExcludeRestricted bool
 	NewestFirst       bool
@@ -127,6 +140,19 @@ func (f BooksFilter) where(s *DBStore, args *[]any) string {
 	if filter := nameContains(f.TitleContains); filter.value != "" {
 		*args = append(*args, filter.value)
 		conds = append(conds, filter.condition("b.search_title", s.ph(len(*args))))
+	}
+	if filter := nameContains(f.AnyContains); filter.value != "" {
+		*args = append(*args, filter.value)
+		titlePh := s.ph(len(*args))
+		*args = append(*args, filter.value)
+		authorPh := s.ph(len(*args))
+		*args = append(*args, filter.value)
+		seriesPh := s.ph(len(*args))
+		conds = append(conds, "("+filter.condition("b.search_title", titlePh)+
+			" OR EXISTS (SELECT 1 FROM book_authors ba JOIN authors a ON a.id=ba.author_id WHERE ba.book_id=b.id AND "+
+			filter.condition("a.search_full_name", authorPh)+")"+
+			" OR EXISTS (SELECT 1 FROM book_series bs JOIN series se ON se.id=bs.series_id WHERE bs.book_id=b.id AND "+
+			filter.condition("se.search_title", seriesPh)+"))")
 	}
 	if f.AuthorID != 0 {
 		*args = append(*args, f.AuthorID)
@@ -173,8 +199,17 @@ func (s *DBStore) ListBooks(ctx context.Context, f BooksFilter, page, size int) 
 	offsetPh := s.ph(len(args) + 2)
 	listArgs := append(append([]any{}, args...), size, offset)
 	order := "b.search_title, b.id"
-	if f.NewestFirst {
-		order = "b.id DESC"
+	switch f.Sort {
+	case "date":
+		order = "b.id DESC, b.search_title"
+	case "rating":
+		order = "(SELECT AVG(r.score) FROM book_ratings r WHERE r.book_id=b.id) DESC NULLS LAST, b.search_title, b.id"
+	case "title":
+		order = "b.search_title, b.id"
+	default:
+		if f.NewestFirst {
+			order = "b.id DESC"
+		}
 	}
 	listQ := "SELECT " + bookCols + " " +
 		"FROM books b" + where +
@@ -213,7 +248,52 @@ func (s *DBStore) readBookList(ctx context.Context, rows *sql.Rows) ([]LibraryBo
 	if err := s.fillBookRelations(ctx, items); err != nil {
 		return nil, err
 	}
+	if err := s.fillBookRatings(ctx, items); err != nil {
+		return nil, err
+	}
 	return items, nil
+}
+
+// fillBookRatings одним запросом подставляет среднюю оценку и число оценок
+// для книг списка (для рейтинга в каталоге и сортировки).
+func (s *DBStore) fillBookRatings(ctx context.Context, items []LibraryBook) error {
+	if len(items) == 0 {
+		return nil
+	}
+	done := make([]bool, len(items))
+	ids := make([]any, 0, len(items))
+	idx := make(map[int64]int, len(items))
+	for i := range items {
+		if _, seen := idx[items[i].ID]; seen {
+			continue
+		}
+		idx[items[i].ID] = i
+		ids = append(ids, items[i].ID)
+	}
+	q := "SELECT book_id, COUNT(*), AVG(score) FROM book_ratings WHERE book_id IN (" +
+		s.inList(len(ids)) + ") GROUP BY book_id"
+	rows, err := s.db.QueryContext(ctx, q, ids...)
+	if err != nil {
+		return fmt.Errorf("store: book ratings: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var bookID, count int64
+		var avg sql.NullFloat64
+		if err := rows.Scan(&bookID, &count, &avg); err != nil {
+			return err
+		}
+		i, ok := idx[bookID]
+		if !ok || done[i] {
+			continue
+		}
+		done[i] = true
+		items[i].RatingCount = count
+		if avg.Valid {
+			items[i].RatingAvg = avg.Float64 / 2.0
+		}
+	}
+	return rows.Err()
 }
 
 func (s *DBStore) fillBookRelations(ctx context.Context, items []LibraryBook) error {

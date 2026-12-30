@@ -1,5 +1,16 @@
 {{define "content"}}
 {{if .Popular}}{{template "popular_head" .}}{{end}}
+{{if .Query}}
+<div class="card search-summary">
+  <div class="search-summary-text">
+    <strong>{{T "lib.search_results"}}:</strong> «{{.Query}}»
+    {{if .Page}}<span class="muted small">— {{T "lib.total"}} {{.Page.Total}}</span>{{end}}
+  </div>
+  {{if ne .SearchBy "all"}}
+  <a class="btn btn-sm" href="/library/search?q={{.Query}}&by=all">{{T "lib.show_all_results"}}</a>
+  {{end}}
+</div>
+{{end}}
 {{if .ShowList}}
   {{if .Page.Items}}<div class="card">{{template "lib_book_list" .}}</div>{{else}}<p class="muted">{{if .ShelfMode}}{{T "lib.shelf_empty"}}{{else}}{{T "lib.empty"}}{{end}}</p>{{end}}
 {{else}}

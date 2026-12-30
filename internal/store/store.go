@@ -173,6 +173,14 @@ type Store interface {
 	RemoveFromShelf(ctx context.Context, userID, bookID int64) error
 	// CountShelf — число книг на полке пользователя.
 	CountShelf(ctx context.Context, userID int64) (int64, error)
+	// UserBookStates — отметка «на полке» и прогресс чтения по списку книг.
+	UserBookStates(ctx context.Context, userID int64, bookIDs []int64) (map[int64]UserBookState, error)
+	// ContinueReading — начатые книги на полке пользователя (последние открытые).
+	ContinueReading(ctx context.Context, userID int64, limit int) ([]LibraryBook, error)
+	// AddBookmark, ListBookmarks, DeleteBookmark — именные закладки в читалке.
+	AddBookmark(ctx context.Context, userID, bookID int64, position, note string) (int64, error)
+	ListBookmarks(ctx context.Context, userID, bookID int64) ([]Bookmark, error)
+	DeleteBookmark(ctx context.Context, userID, bookID, id int64) error
 
 	// SetSetting сохраняет системную настройку (key/value).
 	SetSetting(ctx context.Context, key, value string, updatedBy int64) error

@@ -29,18 +29,28 @@
         {{if and .User (not .CanDownloadBook)}}
         <p class="download-hint"><span class="badge badge-moderator">{{T "lib.restricted_badge"}}</span> {{T "lib.restricted_hint"}}</p>
         {{else if .User}}
-        <p class="download-row">
-          <b>{{T "lib.download"}}:</b>
-          <a class="dl-link" href="/library/book/{{.Book.ID}}/download?fmt={{.Book.Format}}">{{.Book.Format}}</a>
-          {{if eq .Book.Format "fb2"}}
-          <a class="dl-link" href="/library/book/{{.Book.ID}}/download?fmt=fb2%2Bzip">fb2+zip</a>
-          <a class="dl-link" href="/library/book/{{.Book.ID}}/download?fmt=epub">epub</a>
-          <a class="dl-link" href="/library/book/{{.Book.ID}}/download?fmt=kepub">kepub</a>
+        <div class="book-actions-row">
+          {{if .CanReadBook}}
+          <a class="btn btn-accent read-btn" href="/library/book/{{.Book.ID}}/read">{{if .HasReadingProgress}}{{T "lib.continue_reading"}}{{if ge .ReadPercent 1.0}} · {{printf "%.0f" .ReadPercent}}%{{end}}{{else}}{{T "lib.read"}}{{end}}</a>
           {{end}}
-        </p>
-        {{if .CanReadBook}}
-        <p class="read-row"><a class="dl-link read-wide" href="/library/book/{{.Book.ID}}/read">{{T "lib.read"}}</a></p>
-        {{end}}
+          <form method="post" action="/library/book/{{.Book.ID}}/shelf" class="book-shelf-form">
+            {{csrfField $}}
+            <input type="hidden" name="next" value="/library/book/{{.Book.ID}}">
+            <input type="hidden" name="action" value="{{if .OnShelf}}remove{{else}}add{{end}}">
+            <button type="submit" class="btn">{{if .OnShelf}}{{T "lib.shelf_remove_short"}}{{else}}{{T "lib.shelf_add"}}{{end}}</button>
+          </form>
+          <details class="download-menu">
+            <summary class="btn">{{T "lib.download"}} <span aria-hidden="true">▾</span></summary>
+            <div class="download-options">
+              <a class="download-option" href="/library/book/{{.Book.ID}}/download?fmt={{.Book.Format}}">{{T "lib.download"}} {{.Book.Format}}</a>
+              {{if eq .Book.Format "fb2"}}
+              <a class="download-option" href="/library/book/{{.Book.ID}}/download?fmt=fb2%2Bzip">fb2+zip</a>
+              <a class="download-option" href="/library/book/{{.Book.ID}}/download?fmt=epub">epub</a>
+              <a class="download-option" href="/library/book/{{.Book.ID}}/download?fmt=kepub">kepub</a>
+              {{end}}
+            </div>
+          </details>
+        </div>
         {{else}}
         <p class="download-hint"><a href="/login?next={{printf "/library/book/%d" .Book.ID}}">{{T "lib.login_to_download"}}</a></p>
         {{end}}

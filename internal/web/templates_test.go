@@ -40,8 +40,13 @@ func TestLibBookListRendersSeriesSeq(t *testing.T) {
 		Page struct {
 			Items []store.LibraryBook
 		}
-		Pagination Pagination
-		ShelfMode  bool
+		Pagination      Pagination
+		ShelfMode       bool
+		ViewCompactURL  string
+		ViewDetailedURL string
+		ListViewCompact bool
+		Sort            string
+		SortURLs        map[string]string
 	}{}
 	data.Page.Items = []store.LibraryBook{{
 		ID:        51967,

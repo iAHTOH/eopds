@@ -23,6 +23,8 @@ func (s *Server) handleLibraryNew(w http.ResponseWriter, r *http.Request) {
 	data["Page"] = pg
 	data["Breadcrumbs"] = []Crumb{{Label: "lib.new_arrivals"}}
 	data["Pagination"] = buildPagination(r.URL.Path, r, pg.Page, pg.Pages)
+	s.attachListStates(r, st, &pg)
+	s.setupListView(w, r, data)
 	s.render(w, r, "library_books", data)
 }
 
@@ -50,6 +52,8 @@ func (s *Server) handleLibraryShelf(w http.ResponseWriter, r *http.Request) {
 	data["ShelfMode"] = true // шаблон показывает кнопки «удалить»
 	data["Breadcrumbs"] = []Crumb{{Label: "lib.shelf"}}
 	data["Pagination"] = buildPagination(r.URL.Path, r, pg.Page, pg.Pages)
+	s.attachListStates(r, st, &pg)
+	s.setupListView(w, r, data)
 	s.render(w, r, "library_books", data)
 }
 
