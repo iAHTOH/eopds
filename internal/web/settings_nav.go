@@ -52,19 +52,20 @@ func settingsNav(u *store.User, demoMode bool) []NavGroup {
 		})
 	}
 
-	// Система (только админ).
-	if r >= 3 && !demoMode {
-		groups = append(groups, NavGroup{
-			Title: "settings.group_system",
-			Items: []NavItem{
+	// Модератору доступен только просмотр журнала, настройки меняет администратор.
+	if canViewEvents(u) && !demoMode {
+		system := NavGroup{Title: "settings.group_system"}
+		if r >= 3 {
+			system.Items = []NavItem{
 				{Sec: "general", Label: "settings.nav_general"},
 				{Sec: "mail", Label: "settings.nav_mail"},
 				{Sec: "telegram", Label: "settings.nav_telegram"},
 				{Sec: "whatsapp", Label: "settings.nav_whatsapp"},
 				{Sec: "speech", Label: "settings.nav_speech"},
-				{Sec: "log", Label: "settings.nav_log"},
-			},
-		})
+			}
+		}
+		system.Items = append(system.Items, NavItem{Sec: "log", Label: "settings.nav_log"})
+		groups = append(groups, system)
 	}
 
 	// Обслуживание (только админ) — в самом конце.

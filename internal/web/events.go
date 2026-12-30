@@ -13,7 +13,7 @@ import (
 const (
 	settingEventsMaxRows = "events.max_rows"
 	defaultEventsMaxRows = 1000
-	// displayEventsLimit — сколько сообщений показывать в дашборде.
+	// displayEventsLimit — сколько сообщений показывать в разделе «Журнал».
 	displayEventsLimit = 100
 )
 

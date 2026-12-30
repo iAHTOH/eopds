@@ -1,6 +1,7 @@
 package web
 
 import (
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -8,6 +9,63 @@ import (
 	"github.com/iAHTOH/eopds/internal/platform/i18n"
 	"github.com/iAHTOH/eopds/internal/store"
 )
+
+func TestSystemEventsInLogSettings(t *testing.T) {
+	srv, st := newTestServer(t)
+	ctx := t.Context()
+	const entry = "scan-test-42.fb2"
+	const download = "/dashboard/events/download"
+	srv.logEvent(ctx, store.EventError, "scan.error", map[string]string{"path": entry, "error": "EOF"})
+	_, admin, _ := adminSession(t, srv)
+	session := func(role string) *http.Cookie {
+		t.Helper()
+		id, err := st.CreateManagedUser(ctx, "events-"+role, "", "hash", role, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sid, err := newSessionID()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := st.CreateSession(ctx, sid, id, time.Now().Add(time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		return &http.Cookie{Name: sessionCookie, Value: sid}
+	}
+	for _, tc := range []struct {
+		role string
+		user *http.Cookie
+	}{{"admin", admin}, {"moderator", session("moderator")}, {"reader", session("reader")}} {
+		t.Run(tc.role, func(t *testing.T) {
+			dash := doWithCookies(t, srv, http.MethodGet, "/dashboard", nil, nil, tc.user)
+			if dash.Code != http.StatusOK || strings.Contains(dash.Body.String(), entry) || strings.Contains(dash.Body.String(), download) {
+				t.Errorf("дашборд: статус %d, журнал должен быть только в настройках", dash.Code)
+			}
+			page := doWithCookies(t, srv, http.MethodGet, "/settings?sec=log", nil, nil, tc.user)
+			file := doWithCookies(t, srv, http.MethodGet, download, nil, nil, tc.user)
+			if tc.role == "reader" {
+				if page.Code != http.StatusForbidden || file.Code != http.StatusForbidden {
+					t.Error("читателю доступен журнал")
+				}
+				return
+			}
+			body := page.Body.String()
+			if page.Code != http.StatusOK || !strings.Contains(body, entry) || !strings.Contains(body, download) {
+				t.Error("в разделе «Журнал» нет записи или ссылки на скачивание")
+			}
+			if file.Code != http.StatusOK || !strings.Contains(file.Body.String(), entry) {
+				t.Error("запись отсутствует в выгрузке")
+			}
+			form := strings.Index(body, `action="/settings/log"`)
+			if tc.role == "admin" && (form < 0 || strings.Index(body, entry) < form) {
+				t.Error("сообщения должны идти после настроек журнала")
+			}
+			if tc.role == "moderator" && form >= 0 {
+				t.Error("модератору доступна форма изменения настроек")
+			}
+		})
+	}
+}
 
 func TestEventViewsFormatting(t *testing.T) {
 	b, err := i18n.Load()

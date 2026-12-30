@@ -1195,10 +1195,13 @@
 {{define "settings_log"}}
 <header class="card-head">
   <h1>{{T "settings.nav_log"}}</h1>
+  {{if .IsAdmin}}
   <p class="muted">{{T "settings.log_subtitle"}}</p>
+  {{end}}
   <p class="help-more"><a href="/help/admin/logging#settings-log">{{T "help.more"}}</a></p>
 </header>
 
+{{if .IsAdmin}}
 {{if .LogSaved}}
 <div class="alert alert-ok" role="status">{{T "settings.log_saved"}}</div>
 {{end}}
@@ -1241,6 +1244,28 @@
 <div class="alert alert-info" role="note">
   {{T "settings.log_debug_hint"}}
 </div>
+{{end}}
+
+{{if .ShowEvents}}
+<section id="system-events" aria-labelledby="events-title">
+  <header class="events-head">
+    <h2 class="section-title" id="events-title">{{T "dash.events"}}</h2>
+    <a class="dl-link" href="/dashboard/events/download">{{T "dash.events_download"}}</a>
+  </header>
+  {{if .Events}}
+  <ul class="events-list">
+    {{range .Events}}
+    <li class="ev ev-{{.Level}}">
+      <span class="ev-time">{{.Time}}</span>
+      <span class="ev-msg">{{if .ActorName}}<span class="ev-actor{{if .ActorRole}} ev-role-{{.ActorRole}}{{end}}">{{if .ActorText}}{{.ActorText}} {{end}}{{if .ActorLink}}<a class="ev-actor-link" href="{{.ActorLink}}">{{.ActorName}}</a>{{else}}{{.ActorName}}{{end}}</span> — {{end}}{{.Message}}</span>
+    </li>
+    {{end}}
+  </ul>
+  {{else}}
+  <p class="muted">{{T "dash.events_empty"}}</p>
+  {{end}}
+</section>
+{{end}}
 {{end}}
 
 {{define "settings_backup"}}

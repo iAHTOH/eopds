@@ -1338,9 +1338,9 @@ input[type=file]:focus-visible::file-selector-button {
 }
 .popular-sort a.active-sort { color: var(--accent); font-weight: 700; }
 
-/* Сообщения системы (дашборд) */
-.events-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-.events-head h1 { margin: 0; }
+/* Сообщения системы в разделе «Настройки → Журнал» */
+.events-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin: 26px 0 12px; }
+.settings-wrap .events-head .section-title { margin: 0; }
 .events-list { list-style: none; margin: 0; padding: 0; max-height: 460px; overflow-y: auto; }
 .ev {
   display: flex;
@@ -1354,6 +1354,9 @@ input[type=file]:focus-visible::file-selector-button {
 .ev:last-child { border-bottom: none; }
 .ev-time { color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; font-size: 12px; }
 .ev-msg { color: var(--text); overflow-wrap: anywhere; }
+@media (max-width: 560px) {
+  .ev { flex-direction: column; align-items: stretch; gap: 2px; }
+}
 .ev-actor { font-weight: 600; color: var(--text); }
 .ev-role-reader { color: var(--muted); font-weight: 600; }
 .ev-role-moderator { color: var(--accent); font-weight: 600; }

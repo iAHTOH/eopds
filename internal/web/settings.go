@@ -207,9 +207,8 @@ func (s *Server) settingsData(r *http.Request, data map[string]any) {
 	sec := settingsSectionAllowed(groups, r.URL.Query().Get("sec"))
 	data["Sec"] = sec
 	data["NavGroups"] = groups
-	if u != nil {
-		data["IsAdmin"] = rank(u.Role, u.IsRoot) >= 3
-	}
+	isAdmin := u != nil && rank(u.Role, u.IsRoot) >= 3
+	data["IsAdmin"] = isAdmin
 
 	st := s.getStore()
 	if st == nil {
@@ -340,8 +339,10 @@ func (s *Server) settingsData(r *http.Request, data map[string]any) {
 		data["GenreGroups"] = groups
 
 	case "log":
-		// Журнал: уровень и построчный лог запросов, применяются на лету.
-		s.logData(r, data)
+		if isAdmin {
+			s.logData(r, data)
+		}
+		s.addEventsData(r, data, st)
 
 	case "speech":
 		// Озвучка: серверный синтез речи (Silero) и проверка ресурсов.

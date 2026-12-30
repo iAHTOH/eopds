@@ -101,7 +101,7 @@ func TestScanSectionHasNoSaveButton(t *testing.T) {
 	}
 }
 
-func TestDashboardReportsEmptyBookFiles(t *testing.T) {
+func TestLogSettingsReportEmptyBookFiles(t *testing.T) {
 	srv, st := newTestServer(t)
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "empty.fb2"), nil, 0o600); err != nil {
@@ -135,18 +135,18 @@ func TestDashboardReportsEmptyBookFiles(t *testing.T) {
 	}
 
 	_, sess, csrfC := adminSession(t, srv)
-	w := doWithCookies(t, srv, http.MethodGet, "/dashboard?lang=ru", nil, nil, sess, csrfC)
+	w := doWithCookies(t, srv, http.MethodGet, "/settings?sec=log&lang=ru", nil, nil, sess, csrfC)
 	if w.Code != http.StatusOK {
-		t.Fatalf("dashboard returned HTTP %d", w.Code)
+		t.Fatalf("раздел «Журнал» вернул HTTP %d", w.Code)
 	}
 	html := w.Body.String()
 	const reason = "пропущен, потому что он пуст (0 байт)."
 	for _, path := range []string{filepath.Base(root) + "/empty.fb2", "books.zip/nested/empty.fb2"} {
 		if !strings.Contains(html, path+"» "+reason) {
-			t.Errorf("dashboard is missing the warning for %q", path)
+			t.Errorf("в журнале нет предупреждения для %q", path)
 		}
 	}
 	if got := strings.Count(html, reason); got != 2 {
-		t.Errorf("dashboard shows %d empty file warnings, want 2", got)
+		t.Errorf("в журнале %d предупреждений о пустых файлах, ожидалось 2", got)
 	}
 }

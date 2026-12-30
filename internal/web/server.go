@@ -670,7 +670,6 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 			}
 			data["LastScanDur"] = formatDuration(time.Duration(sum.ElapsedMS) * time.Millisecond)
 		}
-		s.addEventsData(r, data, st)
 	}
 	s.render(w, r, "home", data)
 }
