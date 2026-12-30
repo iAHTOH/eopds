@@ -9,12 +9,12 @@ import (
 // Helper пишет prepared непосредственно перед up, способным остановить текущий процесс.
 func TestHelperScript(t *testing.T) {
 	env := &dockerEnv{
-		Service:     "eopds-go",
-		ComposeFile: "/root/eopds/docker-compose.hnas.yml",
-		WorkingDir:  "/root/eopds",
-		OperationID: "operation-123",
+		Service:      "eopds-go",
+		ComposeFiles: []string{"/root/eopds/docker-compose.hnas.yml"},
+		WorkingDir:   "/root/eopds",
+		OperationID:  "operation-123",
 	}
-	script := env.helperScript(env.ComposeFile, "/docker/eopds_test/.ota-status", "/docker/eopds_test/.ota-helper.log", true)
+	script := env.helperScript("/docker/eopds_test/.ota-status", "/docker/eopds_test/.ota-helper.log", true)
 	for _, want := range []string{
 		"write_status pulling",
 		"write_status prepared",
@@ -62,8 +62,8 @@ incomplete plain log entry
 }
 
 func TestHelperScriptNoPull(t *testing.T) {
-	env := &dockerEnv{Service: "eopds-go", ComposeFile: "/p/docker-compose.yml", WorkingDir: "/p"}
-	script := env.helperScript(env.ComposeFile, "/p/s", "/p/l", false)
+	env := &dockerEnv{Service: "eopds-go", ComposeFiles: []string{"/p/docker-compose.yml"}, WorkingDir: "/p"}
+	script := env.helperScript("/p/s", "/p/l", false)
 	if strings.Contains(script, "pull") {
 		t.Errorf("ожидался скрипт без pull:\n%s", script)
 	}

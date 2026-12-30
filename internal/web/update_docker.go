@@ -48,8 +48,9 @@ type dockerEnv struct {
 	Project string
 	// Service — имя сервиса в compose (com.docker.compose.service).
 	Service string
-	// ComposeFile — абсолютный путь к compose-файлу (как его видит хост).
-	ComposeFile string
+	// Порядок файлов важен: последующие файлы переопределяют предыдущие.
+	ComposeFiles []string
+	EnvFiles     []string
 	// WorkingDir — каталог проекта на хосте (bind-mount для helper'а).
 	WorkingDir string
 	// ConfigHostDir — хостовый каталог, смонтированный в контейнер как
@@ -283,8 +284,15 @@ type dockerCreateRequest struct {
 
 // dockerHostConfig — HostConfig helper'а: сокет и каталог проекта.
 type dockerHostConfig struct {
-	Binds      []string `json:"Binds"`
-	AutoRemove bool     `json:"AutoRemove"`
+	Mounts     []dockerMount `json:"Mounts"`
+	AutoRemove bool          `json:"AutoRemove"`
+}
+
+type dockerMount struct {
+	Type     string `json:"Type"`
+	Source   string `json:"Source"`
+	Target   string `json:"Target"`
+	ReadOnly bool   `json:"ReadOnly"`
 }
 
 // Docker Engine не скачивает образ при создании контейнера, поэтому pullImage делает это явно.
@@ -509,20 +517,31 @@ func loadDockerEnv(ctx context.Context, c *dockerClient) (*dockerEnv, error) {
 	env := &dockerEnv{
 		Project:     key("com.docker.compose.project"),
 		Service:     key("com.docker.compose.service"),
-		ComposeFile: key("com.docker.compose.project.config_files"),
 		WorkingDir:  key("com.docker.compose.project.working_dir"),
 		ContainerID: info.ID,
 		Image:       info.Config.Image,
 		TargetImage: key("com.docker.compose.image"),
 		Env:         parseEnvList(info.Config.Env),
 	}
-	if env.Project == "" || env.Service == "" || env.ComposeFile == "" {
+	files := key("com.docker.compose.project.config_files")
+	if env.Project == "" || env.Service == "" || files == "" {
 		return nil, errors.New("admin: container is not managed by docker compose")
 	}
 	if env.WorkingDir == "" {
-		if i := strings.LastIndex(env.ComposeFile, "/"); i > 0 {
-			env.WorkingDir = env.ComposeFile[:i]
-		}
+		first, _, _ := strings.Cut(files, ",")
+		env.WorkingDir = filepath.Dir(strings.TrimSpace(first))
+	}
+	env.WorkingDir = filepath.Clean(env.WorkingDir)
+	if !filepath.IsAbs(env.WorkingDir) || env.WorkingDir == "/" {
+		return nil, errors.New("OTA: некорректный каталог проекта Compose")
+	}
+	env.ComposeFiles, err = composePaths(env.WorkingDir, files)
+	if err != nil {
+		return nil, fmt.Errorf("OTA: файлы Compose: %w", err)
+	}
+	env.EnvFiles, err = composePaths(env.WorkingDir, key("com.docker.compose.project.environment_file"))
+	if err != nil {
+		return nil, fmt.Errorf("OTA: файлы окружения Compose: %w", err)
 	}
 	// Хостовый каталог, соответствующий /config, — из списка монтирований.
 	for _, m := range info.Mounts {
@@ -531,10 +550,61 @@ func loadDockerEnv(ctx context.Context, c *dockerClient) (*dockerEnv, error) {
 			break
 		}
 	}
-	if env.ConfigHostDir == "" {
+	if !filepath.IsAbs(env.ConfigHostDir) || filepath.Clean(env.ConfigHostDir) == "/" {
 		return nil, errors.New("admin: /config is not a bind mount; cannot share status with helper")
 	}
 	return env, nil
+}
+
+// Compose записывает пути в метки через запятую. Нельзя пропускать даже
+// один файл: иначе при пересоздании изменятся параметры сервиса.
+func composePaths(dir, label string) ([]string, error) {
+	if label == "" {
+		return nil, nil
+	}
+	paths := strings.Split(label, ",")
+	for i, path := range paths {
+		path = strings.TrimSpace(path)
+		if path == "" || path == "-" || strings.ContainsAny(path, "\x00\r\n") {
+			return nil, fmt.Errorf("некорректный путь №%d", i+1)
+		}
+		if !filepath.IsAbs(path) {
+			path = filepath.Join(dir, path)
+		}
+		paths[i] = filepath.Clean(path)
+		if paths[i] == "/" {
+			return nil, errors.New("нельзя монтировать корень хоста")
+		}
+	}
+	return paths, nil
+}
+
+// Mounts в отличие от Binds не создаёт каталог, если исходный файл исчез.
+// Внешние файлы (например, global.env в OMV) открываем по одному, без
+// доступа к соседним проектам. Запись нужна только в каталог статуса и сокет.
+func (e *dockerEnv) helperMounts() []dockerMount {
+	const socket = "/var/run/docker.sock"
+	mounts := []dockerMount{
+		{Type: "bind", Source: socket, Target: socket},
+		{Type: "bind", Source: e.ConfigHostDir, Target: e.ConfigHostDir},
+	}
+	if e.WorkingDir != e.ConfigHostDir {
+		mounts = append(mounts, dockerMount{Type: "bind", Source: e.WorkingDir, Target: e.WorkingDir, ReadOnly: true})
+	}
+	if target := configDirInContainer(); target != e.ConfigHostDir && target != e.WorkingDir {
+		mounts = append(mounts, dockerMount{Type: "bind", Source: e.ConfigHostDir, Target: target})
+	}
+	seen := map[string]bool{}
+	for _, list := range [][]string{e.ComposeFiles, e.EnvFiles} {
+		for _, path := range list {
+			if seen[path] || strings.HasPrefix(path, e.WorkingDir+"/") || strings.HasPrefix(path, e.ConfigHostDir+"/") {
+				continue
+			}
+			mounts = append(mounts, dockerMount{Type: "bind", Source: path, Target: path, ReadOnly: true})
+			seen[path] = true
+		}
+	}
+	return mounts
 }
 
 // configDirInContainer — каталог конфигурации внутри контейнера. Совпадает
@@ -577,11 +647,22 @@ func shellQuote(s string) string {
 }
 
 // helperScript использует хостовые пути к Compose, статусу и журналу, доступные через bind mounts.
-func (e *dockerEnv) helperScript(composeFile, statusPath, logPath string, pull bool) string {
+func (e *dockerEnv) helperScript(statusPath, logPath string, pull bool) string {
 	opID := e.OperationID
 	if opID == "" {
 		opID = instanceID
 	}
+	compose := "docker compose"
+	for _, path := range e.ComposeFiles {
+		compose += " -f " + shellQuote(path)
+	}
+	for _, path := range e.EnvFiles {
+		compose += " --env-file " + shellQuote(path)
+	}
+	if e.Project != "" {
+		compose += " -p " + shellQuote(e.Project) + " --project-directory " + shellQuote(e.WorkingDir)
+	}
+	service := shellQuote(e.Service)
 	var b strings.Builder
 	b.WriteString("#!/bin/sh\n")
 	b.WriteString("set -u\n")
@@ -597,16 +678,23 @@ func (e *dockerEnv) helperScript(composeFile, statusPath, logPath string, pull b
 	b.WriteString("{\n")
 	b.WriteString("  cd " + shellQuote(e.WorkingDir) + " || { write_status failed; exit 1; }\n")
 	if pull {
+		// Не трогаем чужой проект или сервис с несколькими репликами.
+		b.WriteString("  current=$(" + compose + " ps -q " + service + ") || { write_status failed; exit 1; }\n")
+		b.WriteString("  if [ \"$current\" != " + shellQuote(e.ContainerID) + " ]; then echo 'OTA: Compose указывает на другой контейнер'; write_status failed; exit 1; fi\n")
 		b.WriteString("  write_status pulling || exit 1\n")
-		b.WriteString("  COMPOSE_PROGRESS=json COMPOSE_ANSI=never docker compose -f " + shellQuote(composeFile) + " pull " + shellQuote(e.Service) + "\n")
+		b.WriteString("  COMPOSE_PROGRESS=json COMPOSE_ANSI=never " + compose + " pull " + service + "\n")
 		b.WriteString("  rc=$?\n")
 		b.WriteString("  if [ $rc -ne 0 ]; then echo \"compose pull failed (rc=$rc)\"; write_status failed; exit 1; fi\n")
 	}
 	// prepared marks the transition from pulling the image to replacing the container.
 	b.WriteString("  write_status prepared || exit 1\n")
-	b.WriteString("  docker compose -f " + shellQuote(composeFile) + " up -d --no-deps " + shellQuote(e.Service) + "\n")
+	b.WriteString("  " + compose + " up -d --no-deps " + service + "\n")
 	b.WriteString("  rc=$?\n")
 	b.WriteString("  if [ $rc -ne 0 ]; then echo \"compose up failed (rc=$rc)\"; write_status failed; exit 1; fi\n")
+	if pull {
+		b.WriteString("  updated=$(" + compose + " ps -q " + service + ") || { write_status failed; exit 1; }\n")
+		b.WriteString("  if [ -z \"$updated\" ] || [ \"$updated\" = \"$current\" ]; then echo 'OTA: контейнер не заменён. Проверьте тег образа в Compose (например, :latest).'; write_status failed; exit 1; fi\n")
+	}
 	b.WriteString("} > " + shellQuote(logPath) + " 2>&1\n")
 	b.WriteString("write_status done\n")
 	return b.String()
@@ -855,11 +943,15 @@ func updateInContainer() bool {
 // определим. Дешёвая проверка (без запроса к демону) — вызывается при
 // каждом рендере страницы настроек.
 func (s *Server) dockerOTAEnabled() bool {
+	return dockerOTAIssue() == ""
+}
+
+func dockerOTAIssue() string {
 	if !updateInContainer() {
-		return false
+		return "outside"
 	}
 	if v := strings.TrimSpace(os.Getenv("EOPDS_UPDATE_DOCKER")); v == "0" {
-		return false
+		return "disabled"
 	}
 	// Проверяем наличие сокета (DOCKER_HOST может указывать на tcp).
 	host := strings.TrimSpace(os.Getenv("DOCKER_HOST"))
@@ -867,14 +959,14 @@ func (s *Server) dockerOTAEnabled() bool {
 		host = "unix:///var/run/docker.sock"
 	}
 	if strings.HasPrefix(host, "unix://") {
-		if _, err := os.Stat(strings.TrimPrefix(host, "unix://")); err != nil {
-			return false
+		if info, err := os.Stat(strings.TrimPrefix(host, "unix://")); err != nil || info.Mode()&os.ModeSocket == 0 {
+			return "no_socket"
 		}
 	}
 	if _, err := selfContainerID(); err != nil {
-		return false
+		return "no_id"
 	}
-	return true
+	return ""
 }
 
 // startDockerOTA запускает OTA: проверяет окружение, создаёт helper и
@@ -925,9 +1017,7 @@ func (s *Server) startDockerOTAWithResult(ctx context.Context, pull bool, onResu
 	env.OperationID = opID
 	// Helper видит файлы статуса по хостовым путям каталога конфигурации.
 	statusPath, logPath := env.otaHelperPaths()
-	// Каталог проекта монтируется по своему хостовому пути, поэтому
-	// env.ComposeFile, полученный из метки compose, доступен как есть.
-	script := env.helperScript(env.ComposeFile, statusPath, logPath, pull)
+	script := env.helperScript(statusPath, logPath, pull)
 
 	if err := writeOTAStatusFor(opID, "starting", ""); err != nil {
 		return nil, fmt.Errorf("OTA: write status: %w", err)
@@ -943,16 +1033,7 @@ func (s *Server) startDockerOTAWithResult(ctx context.Context, pull bool, onResu
 		AttachStdout: true,
 		AttachStderr: true,
 		HostConfig: dockerHostConfig{
-			// Каталог проекта — для compose (по хостовому пути, чтобы
-			// env.ComposeFile существовал); каталог конфигурации — файлы
-			// статуса по тем же хостовым путям, что видим мы; сокет —
-			// управление Docker.
-			Binds: []string{
-				env.WorkingDir + ":" + env.WorkingDir,
-				env.ConfigHostDir + ":" + env.ConfigHostDir,
-				env.ConfigHostDir + ":" + configDirInContainer(),
-				"/var/run/docker.sock:/var/run/docker.sock",
-			},
+			Mounts:     env.helperMounts(),
 			AutoRemove: true,
 		},
 	}

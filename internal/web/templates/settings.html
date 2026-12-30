@@ -1112,8 +1112,9 @@
 <p class="muted">{{T "upd.docker_hint"}}</p>
 {{else if $st.InContainer}}
 <h2 class="section-title">{{T "upd.how_container"}}</h2>
-<p class="muted">{{T "upd.container_hint"}}</p>
-<pre class="upd-cmd"><code>docker compose pull &amp;&amp; docker compose up -d</code></pre>
+<p class="muted">{{if eq .UpdDockerIssue "no_socket"}}{{T "upd.socket_hint"}}{{else if eq .UpdDockerIssue "disabled"}}{{T "upd.docker_disabled"}}{{else if eq .UpdDockerIssue "no_id"}}{{T "upd.no_id"}}{{else}}{{T "upd.container_hint"}}{{end}}
+  <a href="/help/admin/self-update#docker-ota">{{T "upd.setup_ota"}}</a>
+</p>
 {{else if not $st.CanSelfUpdate}}
 <h2 class="section-title">{{T "upd.how_manual"}}</h2>
 <p class="muted">{{T "upd.manual_hint"}}</p>

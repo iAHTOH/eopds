@@ -24,6 +24,10 @@ services:
     #   context: .
     #   dockerfile: Dockerfile
     container_name: eopds
+    # Обновление одной кнопкой: см. docs/admin/self-update.md#docker-ota.
+    # Раскомментируйте group_add и сокет ниже. Укажите GID из stat -c '%g' /var/run/docker.sock.
+    # group_add:
+    #   - "982"
     depends_on:
       db:
         condition: service_healthy
@@ -35,6 +39,7 @@ services:
     volumes:
       - ./config:/config
       - ${EOPDS_BOOKS_DIR:-./books}:/books:ro
+      # - /var/run/docker.sock:/var/run/docker.sock
     ports:
       - "8080:8080"
     restart: unless-stopped

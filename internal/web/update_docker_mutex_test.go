@@ -16,6 +16,8 @@ const fakeDockerSelfID = "0123456789ab"
 
 // fakeDockerState управляет заглушкой Docker Engine API в тестах OTA.
 type fakeDockerState struct {
+	composeLabels  map[string]string
+	created        chan []byte
 	createStatus   int
 	startStatus    int
 	existingHelper bool
@@ -47,18 +49,22 @@ func newFakeDockerAPI(t *testing.T, state *fakeDockerState) *httptest.Server {
 			}
 			_, _ = w.Write([]byte(`[]`))
 		case strings.HasSuffix(p, "/containers/"+fakeDockerSelfID+"/json"):
+			labels := map[string]string{
+				"com.docker.compose.project":              "eopds-test",
+				"com.docker.compose.service":              "eopds-go",
+				"com.docker.compose.project.working_dir":  "/srv/project",
+				"com.docker.compose.project.config_files": "/srv/project/docker-compose.hnas.yml",
+				"com.docker.compose.image":                "sha256:abcdef",
+			}
+			for key, value := range state.composeLabels {
+				labels["com.docker.compose."+key] = value
+			}
 			cfg := map[string]any{
 				"Id": fakeDockerSelfID,
 				"Config": map[string]any{
-					"Image": "ghcr.io/iahtoh/eopds:0.1.15",
-					"Env":   []string{"EOPDS_CONFIG_DIR=/config"},
-					"Labels": map[string]string{
-						"com.docker.compose.project":              "eopds-test",
-						"com.docker.compose.service":              "eopds-go",
-						"com.docker.compose.project.working_dir":  "/srv/project",
-						"com.docker.compose.project.config_files": "/srv/project/docker-compose.hnas.yml",
-						"com.docker.compose.image":                "sha256:abcdef",
-					},
+					"Image":  "ghcr.io/iahtoh/eopds:0.1.15",
+					"Env":    []string{"EOPDS_CONFIG_DIR=/config"},
+					"Labels": labels,
 				},
 				"Mounts": []map[string]string{{
 					"Type":        "bind",
@@ -77,6 +83,13 @@ func newFakeDockerAPI(t *testing.T, state *fakeDockerState) *httptest.Server {
 			_, _ = w.Write([]byte(`{"status":"Done"}`))
 		case strings.HasSuffix(p, "/containers/create"):
 			state.createCalls.Add(1)
+			if state.created != nil {
+				var body json.RawMessage
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					t.Errorf("запрос создания helper: %v", err)
+				}
+				state.created <- body
+			}
 			if state.createStatus != http.StatusCreated {
 				w.WriteHeader(state.createStatus)
 				_, _ = w.Write([]byte(`{"message":"create failed"}`))

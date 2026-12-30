@@ -2,9 +2,35 @@ package web
 
 import (
 	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
+
+	"github.com/iAHTOH/eopds/internal/platform/version"
 )
+
+func TestDockerOTARestartWithoutVersionChange(t *testing.T) {
+	srv := newUpdateTestServer(t, 0)
+	r := httptest.NewRequest(http.MethodGet, "/settings?sec=updates&upd=applied&from=old&previous="+url.QueryEscape(version.Version), nil)
+	data := map[string]any{}
+	srv.updateData(r, data)
+	if data["UpdFlash"] != "unchanged" {
+		t.Fatalf("перезапуск прежней версии принят за обновление: %v", data["UpdFlash"])
+	}
+}
+
+func TestDockerOTAMissingSocketHint(t *testing.T) {
+	t.Setenv("IN_CONTAINER", "1")
+	t.Setenv("DOCKER_HOST", "unix:///missing/docker.sock")
+	t.Setenv("EOPDS_UPDATE_DOCKER", "")
+	srv := newUpdateTestServer(t, 0)
+	data := map[string]any{}
+	srv.updateData(httptest.NewRequest(http.MethodGet, "/settings?sec=updates", nil), data)
+	if data["UpdDockerOTA"] != false || data["UpdDockerIssue"] != "no_socket" {
+		t.Fatalf("не показана причина недоступности Docker OTA: %v", data["UpdDockerIssue"])
+	}
+}
 
 func TestUpdatesPageLayout(t *testing.T) {
 	h, err := templatesFS.ReadFile("templates/settings.html")

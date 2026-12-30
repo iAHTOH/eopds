@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -22,8 +23,7 @@ import (
 //   - Enabled=false — самообновление выключено (EOPDS_UPDATE_CHECK_INTERVAL=0);
 //   - InContainer + DockerOTA — доступно обновление через Docker (helper
 //     пересоздаёт контейнер на новом образе);
-//   - InContainer без OTA — подменить бинарник нельзя, показываем подсказку
-//     `docker compose pull && docker compose up -d`;
+//   - InContainer без OTA — показываем причину и ссылку на настройку;
 //   - CanSelfUpdate=true — доступна кнопка «Обновить» (подмена + перезапуск);
 //   - иначе (не в контейнере, но бинарник недоступен для записи) — просим
 //     обновиться вручную (скачать релиз).
@@ -41,6 +41,9 @@ func (s *Server) updateData(r *http.Request, data map[string]any) {
 	if origin == "" {
 		origin = instanceID
 	}
+	if flash == "applied" && origin != instanceID && r.URL.Query().Get("previous") == version.Version {
+		flash = "unchanged"
+	}
 	watching := (flash == "applied" && origin == instanceID) ||
 		(ota.active() && ota.Origin == instanceID)
 	if watching {
@@ -49,12 +52,14 @@ func (s *Server) updateData(r *http.Request, data map[string]any) {
 	data["UpdInterval"] = s.cfg.UpdateCheckInterval.String()
 	data["UpdPrerelease"] = s.cfg.UpdatePrerelease
 	// Обновление контейнера через Docker (helper пересоздаёт контейнер).
-	data["UpdDockerOTA"] = s.dockerOTAEnabled()
+	issue := dockerOTAIssue()
+	data["UpdDockerIssue"] = issue
+	data["UpdDockerOTA"] = issue == ""
 	// Автообновление: сама настройка и признак того, что в этом окружении
 	// её есть чем применить (Docker OTA или подмена бинарника). В контейнере
 	// без docker-сокета переключатель не показываем: он ничего не изменит.
 	data["UpdAuto"] = s.autoUpdateEnabled()
-	data["UpdCanApply"] = (st.InContainer && s.dockerOTAEnabled()) || st.CanSelfUpdate
+	data["UpdCanApply"] = (st.InContainer && issue == "") || st.CanSelfUpdate
 	data["UpdOTA"] = ota
 	// Панель «Что нового»: несколько последних версий (кэш апдейтера).
 	data["UpdChangelog"] = changelogEntries(st)
@@ -225,7 +230,7 @@ func (s *Server) handleUpdatePageApply(w http.ResponseWriter, r *http.Request) {
 		_ = storeOTAAttemptDetail("")
 		// Helper запущен: страница опрашивает /api/admin/update и ждёт
 		// перезапуска сервиса (см. шаблон settings_updates).
-		http.Redirect(w, r, back+"applied&from="+instanceID+"#version", http.StatusSeeOther)
+		http.Redirect(w, r, back+"applied&from="+instanceID+"&previous="+url.QueryEscape(version.Version)+"#version", http.StatusSeeOther)
 		return
 	}
 	upd := s.getUpdater()
