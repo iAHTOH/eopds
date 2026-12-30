@@ -9,6 +9,11 @@ html {
   overflow-x: clip;
 }
 
+:root {
+  /* Единая высота всех кнопок и кнопок-иконок в интерфейсе. */
+  --btn-height: 32px;
+}
+
 body {
   margin: 0;
   min-height: 100vh;
@@ -601,6 +606,8 @@ input[type=file]:focus-visible::file-selector-button {
   accent-color: var(--accent);
 }
 
+.backup-clear { margin-top: 8px; }
+
 /* Toggle switch (переключатель «Полный скан») рядом с кнопкой запуска. */
 .switch {
   display: inline-flex;
@@ -695,6 +702,9 @@ input[type=file]:focus-visible::file-selector-button {
 .schedule-row input {
   flex: 1 1 auto;
   min-width: 0;
+  height: var(--btn-height);
+  padding-top: 4px;
+  padding-bottom: 4px;
 }
 
 .schedule-row .btn {
@@ -723,8 +733,8 @@ input[type=file]:focus-visible::file-selector-button {
 
 .scan-dir-row .icon-btn {
   flex: 0 0 auto;
-  height: 38px;
-  width: 38px;
+  height: var(--btn-height);
+  width: var(--btn-height);
 }
 
 /* ==== Единый набор элементов форм (профиль, сканирование, почта) ====
@@ -1593,8 +1603,8 @@ input[type=file]:focus-visible::file-selector-button {
 .settings-wrap .row > span:first-child { color: var(--text); font-size: 14px; }
 .settings-wrap .hint { margin: 8px 0; color: var(--muted); font-size: 13px; max-width: 78ch; }
 .settings-wrap .form-actions { margin-top: 18px; }
-.settings-wrap .btn:not(.btn-sm) { min-height: 38px; padding-inline: 16px; font-size: 14px; }
-.settings-wrap .schedule-row .btn { min-height: 44px; padding-inline: 14px; }
+.settings-wrap .btn:not(.btn-sm) { padding-inline: 16px; font-size: 14px; }
+.settings-wrap .schedule-row .btn { padding-inline: 14px; }
 .settings-wrap .btn-accent { color: var(--btn-text); background: var(--accent); font-weight: 600; }
 .settings-wrap .btn-accent:hover { background: var(--accent-hover); }
 .settings-wrap .badge { text-transform: none; font-size: 12px; padding: 2px 8px; }
@@ -1629,7 +1639,7 @@ input[type=file]:focus-visible::file-selector-button {
 .users-table tbody:hover { background: var(--hover-bg); }
 .users-table tbody tr:hover { background: transparent; }
 .users-table tr + tr td { padding-top: 0; }
-.users-table .inline-form > * { min-height: 32px; }
+.users-table .inline-form > * { min-height: var(--btn-height); }
 .users-table .inline-form:has(.btn-dark-danger) { margin-left: auto; }
 .users-table .user-stats-row[hidden] { display: none; }
 .user-stats-panel {
@@ -1913,6 +1923,27 @@ input[type=file]:focus-visible::file-selector-button {
 /* Управление пользователями (раздел Настройки → Пользователи):
    компактные кнопки действий в строке таблицы. */
 .btn-sm { padding: 3px 9px; font-size: .82rem; line-height: 1.3; }
+
+/* Единая высота кнопок по всему проекту. */
+.btn,
+.btn-primary,
+.btn-sm,
+.dl-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: var(--btn-height);
+  min-height: var(--btn-height);
+  padding-top: 0;
+  padding-bottom: 0;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.icon-btn {
+  width: var(--btn-height);
+  height: var(--btn-height);
+}
 .user-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .bk-check { width: 32px; text-align: center; }
 .bk-check input { width: 16px; height: 16px; cursor: pointer; }
@@ -2161,7 +2192,7 @@ input[type=file]:focus-visible::file-selector-button {
   .mobile-menu-preferences { flex-wrap: wrap; border-top: 1px solid var(--border); }
   .mobile-menu-language { display: flex; align-items: center; gap: 6px; font-size: 13px; }
   .mobile-menu-language select,
-  .mobile-menu-preferences .btn { min-height: 44px; }
+  .mobile-menu-preferences .btn { min-height: var(--btn-height); }
 
   .page { padding: 16px 12px 32px; }
   .settings-wrap { grid-template-columns: minmax(0, 1fr); gap: 12px; }

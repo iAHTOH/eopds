@@ -204,7 +204,7 @@
 .msg-form .btn-primary {
   width: auto;
   margin-top: 0;
-  padding: 8px 18px;
+  padding: 0 18px;
 }
 
 /* --- бейдж непрочитанных в шапке --- */

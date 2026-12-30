@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"html"
 	"io"
 	"log/slog"
 	"net/http"
@@ -156,6 +157,51 @@ func TestBackupPageRenders(t *testing.T) {
 	}
 	if strings.Contains(body, `name="volume_mb"`) {
 		t.Error("предела размера тома больше нет: книги в копию не входят")
+	}
+}
+
+func TestBackupHintsAreQuestionTooltips(t *testing.T) {
+	srv, _, _ := backupTestServer(t)
+	hdr := map[string]string{"Authorization": "Basic " + basicAuth("root", "password")}
+	// Сделаем копию, чтобы на странице появилась и таблица с заголовком «Файл».
+	if w := do(t, srv, http.MethodPost, "/settings/backup/run", nil, hdr); w.Code != http.StatusSeeOther {
+		t.Fatalf("POST /settings/backup/run: %d", w.Code)
+	}
+	if view := waitBackupOperation(t, srv, hdr); view.Error != "" {
+		t.Fatalf("копирование с ошибкой: %s", view.Error)
+	}
+	w := do(t, srv, http.MethodGet, "/settings?sec=backup", nil, hdr)
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET /settings?sec=backup: %d", w.Code)
+	}
+	body := html.UnescapeString(w.Body.String())
+	for _, want := range []string{
+		`data-tip="Directory for backup copies (default: /config/bak inside the container)."`,
+		`data-tip="If set, copy contents are encrypted (scrypt + AES-256-GCM) and open only with this password; leave empty for no encryption. The .eopds file stays an archive in both cases."`,
+		`data-tip="Five-field cron: minute hour day month weekday. Empty turns the schedule off. Examples: 0 3 * * * — every day at 3:00, 0 */6 * * * — every 6 hours, 30 2 * * 0 — Sundays at 2:30. Time is the server clock; inside a container it is usually UTC."`,
+		`data-tip="Copy file name: the date and time the copy was made (UTC)"`,
+		`id="bk-dir-input"`,
+		`id="bk-password-input"`,
+		`id="bk-schedule-input"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("на странице резервного копирования нет %q", want)
+		}
+	}
+	for _, gone := range []string{
+		`<p class="muted small">Directory for backup copies`,
+		`<p class="muted small">If set, copy contents are encrypted`,
+		`<p class="muted small">Five-field cron`,
+		`<th title="Copy file name`,
+	} {
+		if strings.Contains(body, gone) {
+			t.Errorf("описание должно быть скрыто под вопросом, а не показано: %q", gone)
+		}
+	}
+	// Кнопка сохранения — обычная компактная, а не на всю ширину формы.
+	if !strings.Contains(body, `<button type="submit" class="btn">Save settings</button>`) ||
+		strings.Contains(body, `<button type="submit" class="btn btn-primary">Save settings</button>`) {
+		t.Error("кнопка «Сохранить настройки» должна быть компактной, а не на всю ширину")
 	}
 }
 

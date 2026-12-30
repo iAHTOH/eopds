@@ -763,10 +763,14 @@
   {{if .BaseURLError}}<div class="alert" role="alert">{{T .BaseURLError}}</div>{{end}}
   <form method="post" action="/settings/general/base-url">
     {{csrfField $}}
-    <label class="row"><span>{{T "general.base_url"}}</span>
-      <input name="public_url" type="url" value="{{.BaseURL}}" spellcheck="false"
-             placeholder="https://library.example.com" maxlength="2048" aria-describedby="base-url-hint"></label>
-    <p class="hint" id="base-url-hint">{{T "general.base_url_hint"}}</p>
+    <div class="row">
+      <span class="field-label-tip">
+        <label for="base-url-input">{{T "general.base_url"}}</label>
+        <button type="button" class="help-tip" aria-label="{{T "general.base_url_hint"}}" data-tip="{{T "general.base_url_hint"}}">?</button>
+      </span>
+      <input id="base-url-input" name="public_url" type="url" value="{{.BaseURL}}" spellcheck="false"
+             placeholder="https://library.example.com" maxlength="2048">
+    </div>
     <div class="form-actions"><button type="submit" class="btn">{{T "settings.save"}}</button></div>
   </form>
 </section>
@@ -1410,33 +1414,41 @@
 <form method="post" action="/settings/backup/save" class="form-grid">
   {{csrfField $}}
   <div class="field">
-    <label class="row"><span>{{T "bk.dir"}}</span>
-      <input type="text" name="dir" value="{{.BackupSettings.Dir}}" placeholder="{{.BackupDefaultDir}}">
-    </label>
-    <p class="muted small">{{T "bk.dir_hint"}}</p>
+    <div class="row">
+      <span class="field-label-tip">
+        <label for="bk-dir-input">{{T "bk.dir"}}</label>
+        <button type="button" class="help-tip" aria-label="{{T "bk.dir_hint"}}" data-tip="{{T "bk.dir_hint"}}">?</button>
+      </span>
+      <input id="bk-dir-input" type="text" name="dir" value="{{.BackupSettings.Dir}}" placeholder="{{.BackupDefaultDir}}">
+    </div>
   </div>
   <div class="field">
-    <label class="row"><span>{{T "bk.password"}}</span>
-      <input type="password" name="password" value="" autocomplete="new-password">
-    </label>
-    <p class="muted small">{{T "bk.password_hint"}}</p>
+    <div class="row">
+      <span class="field-label-tip">
+        <label for="bk-password-input">{{T "bk.password"}}</label>
+        <button type="button" class="help-tip" aria-label="{{T "bk.password_hint"}}" data-tip="{{T "bk.password_hint"}}">?</button>
+      </span>
+      <input id="bk-password-input" type="password" name="password" value="" autocomplete="new-password">
+    </div>
     {{if .BackupSettings.Password}}
-    <label class="check">
+    <label class="check backup-clear">
       <input type="checkbox" name="password_clear" value="1">
       <span>{{T "bk.password_clear"}}</span>
     </label>
     {{end}}
   </div>
   <div class="field">
-    <label class="row"><span>{{T "bk.schedule"}}</span>
-      <input type="text" name="schedule" value="{{.BackupSettings.Schedule}}" placeholder="0 3 * * *" spellcheck="false" autocomplete="off">
-    </label>
-    <p class="muted small">{{T "sched.hint"}}
-      <a href="/help/admin/backup#schedule">{{T "sched.more"}}</a></p>
-    <p class="muted small">{{if .BackupNext}}{{T "sched.next"}} {{.BackupNext}}{{else}}{{T "sched.off"}}{{end}}</p>
+    <div class="row">
+      <span class="field-label-tip">
+        <label for="bk-schedule-input">{{T "bk.schedule"}}</label>
+        <button type="button" class="help-tip" aria-label="{{T "sched.hint"}}" data-tip="{{T "sched.hint"}}">?</button>
+      </span>
+      <input id="bk-schedule-input" type="text" name="schedule" value="{{.BackupSettings.Schedule}}" placeholder="0 3 * * *" spellcheck="false" autocomplete="off">
+    </div>
+    <p class="muted small"><a href="/help/admin/backup#schedule">{{T "sched.more"}}</a> · {{if .BackupNext}}{{T "sched.next"}} {{.BackupNext}}{{else}}{{T "sched.off"}}{{end}}</p>
   </div>
   <div class="form-actions">
-    <button type="submit" class="btn btn-primary">{{T "bk.save"}}</button>
+    <button type="submit" class="btn">{{T "bk.save"}}</button>
   </div>
 </form>
 
@@ -1483,7 +1495,9 @@
         <th class="bk-check">
           <input type="checkbox" id="bk-all" title="{{T "bk.select_all"}}" aria-label="{{T "bk.select_all"}}">
         </th>
-        <th title="{{T "bk.col_name_hint"}}">{{T "bk.col_name"}}</th>
+        <th>{{T "bk.col_name"}}
+          <button type="button" class="help-tip" aria-label="{{T "bk.col_name_hint"}}" data-tip="{{T "bk.col_name_hint"}}">?</button>
+        </th>
         <th>{{T "bk.col_size"}}</th>
         <th>{{T "bk.col_enc"}}</th>
       </tr>
