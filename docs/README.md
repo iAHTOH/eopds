@@ -55,6 +55,6 @@ EOPDS (Easy OPDS) — личная библиотека электронных �
 
 ### Материалы репозитория
 
-Для воспроизведения старых замеров: [тестовый стенд](deploy/hnas.md),
+Архив замеров: [бывший тестовый стенд](deploy/hnas.md),
 [первый обход](deploy/baseline-scan.md), [сравнение с INPX](deploy/scan-walk-vs-inpx.md).
 Для разработки на NAS: [отдельное окружение](deploy/dev-env/README.md).
