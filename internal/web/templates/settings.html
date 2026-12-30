@@ -1123,6 +1123,25 @@
 
 <h2 class="section-title" id="version">{{T "upd.actions"}}</h2>
 <section class="form-section">
+  <div class="alert alert-info upd-progress" id="upd-restart"
+       {{if not .UpdWaitOrigin}}hidden{{end}}
+       data-instance="{{.UpdInstance}}" data-previous="{{.UpdVersion}}"
+       data-origin="{{.UpdWaitOrigin}}" data-docker="{{.UpdDockerOTA}}"
+       data-phase="{{.UpdOTA.Phase}}" data-operation="{{.UpdOTA.OperationID}}"
+       data-preparing="{{T "upd.preparing"}}" data-helper="{{T "upd.helper"}}"
+       data-starting="{{T "upd.starting"}}" data-pulling="{{T "upd.pulling"}}"
+       data-prepared="{{T "upd.installing"}}" data-restarting="{{T "upd.restarting"}}"
+       data-connecting="{{T "upd.connecting"}}" data-verifying="{{T "upd.verifying"}}"
+       data-timeout="{{T "upd.timeout"}}" data-failed="{{T "upd.flash.failed"}}"
+       data-same-container="{{T "upd.same_container"}}" data-mib="{{T "upd.mib"}}">
+    <div class="upd-progress-head">
+      <strong id="upd-phase" role="status" aria-atomic="true">{{T "upd.preparing"}}</strong>
+      <span id="upd-download-count" hidden></span>
+      <span id="upd-elapsed" class="muted" hidden></span>
+    </div>
+    <progress id="upd-download" max="100" aria-labelledby="upd-phase"></progress>
+    <div id="upd-progress-hint" class="small muted">{{T "upd.progress_hint"}}</div>
+  </div>
   <div class="form-actions">
     <form method="post" action="/settings/update/check" class="inline-form">
       {{csrfField $}}
@@ -1177,19 +1196,7 @@
 {{end}}
 {{end}}
 
-<div class="alert alert-info upd-progress" id="upd-restart"
-     {{if not .UpdWaitOrigin}}hidden{{end}}
-     data-origin="{{.UpdWaitOrigin}}" data-docker="{{.UpdDockerOTA}}"
-     data-phase="{{.UpdOTA.Phase}}"
-     data-starting="{{T "upd.preparing"}}" data-pulling="{{T "upd.pulling"}}"
-     data-restarting="{{T "upd.restarting"}}" data-timeout="{{T "upd.timeout"}}"
-     data-failed="{{T "upd.flash.failed"}}" data-same-container="{{T "upd.same_container"}}"
-     data-mib="{{T "upd.mib"}}">
-  <div id="upd-phase" role="status">{{T "upd.preparing"}}</div>
-  <progress id="upd-download" max="100" aria-label="{{T "upd.pulling"}}"></progress>
-  <span id="upd-download-count" class="small" hidden></span>
-</div>
-<script src="/static/js/update.js?v={{assetVersion}}" defer></script>
+<script nonce="{{.CSPNonce}}" src="/static/js/update.js?v={{assetVersion}}" defer></script>
 {{end}}
 
 {{define "settings_log"}}

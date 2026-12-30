@@ -712,7 +712,7 @@ type otaStatus struct {
 }
 
 func (st otaStatus) active() bool {
-	return st.Phase == "starting" || st.Phase == "pulling" || st.Phase == "prepared"
+	return st.Phase == "helper" || st.Phase == "starting" || st.Phase == "pulling" || st.Phase == "prepared"
 }
 
 type otaDownload struct {
@@ -756,7 +756,7 @@ func readOTAStatus() otaStatus {
 		st.OperationID = strings.TrimSpace(fields[3])
 	}
 	switch st.Phase {
-	case "starting", "pulling", "prepared", "done":
+	case "helper", "starting", "pulling", "prepared", "done":
 	case "failed":
 		if len(fields) >= 3 {
 			st.Message = strings.TrimSpace(fields[2])
@@ -781,7 +781,7 @@ func readOTAStatusWithProgress() otaStatus {
 }
 
 // ResetStaleOTAStatus сбрасывает зависший активный статус OTA
-// (starting/pulling/prepared) от предыдущего процесса. Если helper той
+// от предыдущего процесса. Если helper той
 // операции ещё жив (например, процесс перезапустился во время pull), статус
 // сохраняется: следующий запуск OTA увидит живой helper и не создаст второй.
 func ResetStaleOTAStatus() error {
@@ -1019,7 +1019,7 @@ func (s *Server) startDockerOTAWithResult(ctx context.Context, pull bool, onResu
 	statusPath, logPath := env.otaHelperPaths()
 	script := env.helperScript(statusPath, logPath, pull)
 
-	if err := writeOTAStatusFor(opID, "starting", ""); err != nil {
+	if err := writeOTAStatusFor(opID, "helper", ""); err != nil {
 		return nil, fmt.Errorf("OTA: write status: %w", err)
 	}
 	req := &dockerCreateRequest{
@@ -1044,6 +1044,9 @@ func (s *Server) startDockerOTAWithResult(ctx context.Context, pull bool, onResu
 		s.log.Warn("OTA: загрузка образа helper", "image", helperImage, "err", pullErr)
 		_ = writeOTAStatusFor(opID, "failed", "загрузка образа helper не удалась: "+pullErr.Error())
 		return nil, fmt.Errorf("OTA: загрузка образа helper: %w", pullErr)
+	}
+	if err := writeOTAStatusFor(opID, "starting", ""); err != nil {
+		return nil, fmt.Errorf("OTA: запись статуса запуска: %w", err)
 	}
 	helperID, err := c.createAndStart(ctx, req)
 	if err != nil {

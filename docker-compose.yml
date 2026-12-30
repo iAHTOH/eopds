@@ -18,28 +18,39 @@ services:
     restart: unless-stopped
 
   eopds:
+    # Официальный образ. Тег latest позволяет обновляться одной кнопкой;
+    # фиксированный тег оставит установку на выбранной версии.
     image: ${EOPDS_IMAGE:-ghcr.io/iahtoh/eopds:latest}
     # Для локальной сборки раскомментируйте build и выполните docker compose up -d --build.
+    # Для OTA локальный образ без имени репозитория не подходит.
     # build:
     #   context: .
     #   dockerfile: Dockerfile
     container_name: eopds
     # Обновление одной кнопкой: см. docs/admin/self-update.md#docker-ota.
     # Раскомментируйте group_add и сокет ниже. Укажите GID из stat -c '%g' /var/run/docker.sock.
+    # Доступ к Docker-сокету даёт контейнеру широкие права на хосте.
     # group_add:
     #   - "982"
     depends_on:
       db:
         condition: service_healthy
     environment:
+      # Каталог настроек и файл SQLite/конфигурации внутри контейнера.
       EOPDS_CONFIG_DIR: /config
+      # Корень библиотеки внутри контейнера; должен совпадать с томом /books.
       EOPDS_ROOT_LIB: /books
+      # Внутренний адрес HTTP-сервера.
       EOPDS_SERVER_ADDR: ":8080"
       EOPDS_TELEGRAM_BOT_TOKEN: "${EOPDS_TELEGRAM_BOT_TOKEN:-}"
     volumes:
+      # Bind-том обязателен для OTA: помощник обновления обращается к нему на хосте.
       - ./config:/config
+      # Книги и архивы доступны только для чтения (путь можно задать в .env).
       - ${EOPDS_BOOKS_DIR:-./books}:/books:ro
+      # Docker API для кнопки «Обновить и перезапустить» (нужен только для OTA).
       # - /var/run/docker.sock:/var/run/docker.sock
+    # Порт на хосте. Для доступа только с прокси используйте "127.0.0.1:8080:8080".
     ports:
       - "8080:8080"
     restart: unless-stopped

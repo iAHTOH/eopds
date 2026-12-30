@@ -35,6 +35,8 @@ func (s *Server) updateData(r *http.Request, data map[string]any) {
 	data["UpdEnabled"] = enabled
 	data["UpdStatus"] = st
 	data["CurrentVersion"] = version.String()
+	data["UpdInstance"] = instanceID
+	data["UpdVersion"] = version.Version
 	// A redirect can land on the replacement process if it starts quickly.
 	// Wait only when this process is the one that accepted the update.
 	origin := r.URL.Query().Get("from")
@@ -230,7 +232,7 @@ func (s *Server) handleUpdatePageApply(w http.ResponseWriter, r *http.Request) {
 		_ = storeOTAAttemptDetail("")
 		// Helper запущен: страница опрашивает /api/admin/update и ждёт
 		// перезапуска сервиса (см. шаблон settings_updates).
-		http.Redirect(w, r, back+"applied&from="+instanceID+"&previous="+url.QueryEscape(version.Version)+"#version", http.StatusSeeOther)
+		http.Redirect(w, r, back+"applied&from="+instanceID+"&previous="+url.QueryEscape(version.Version)+"#upd-restart", http.StatusSeeOther)
 		return
 	}
 	upd := s.getUpdater()
@@ -249,7 +251,7 @@ func (s *Server) handleUpdatePageApply(w http.ResponseWriter, r *http.Request) {
 		map[string]string{"version": upd.Status().LatestVersion})
 	// Бинарник подменён; перезапуск произойдёт через ~0.5 с. Отдаём страницу,
 	// которая дождётся подъёма сервиса (см. шаблон settings_updates).
-	http.Redirect(w, r, back+"applied&from="+instanceID+"#version", http.StatusSeeOther)
+	http.Redirect(w, r, back+"applied&from="+instanceID+"#upd-restart", http.StatusSeeOther)
 }
 
 func otaErrorCode(err error) string {

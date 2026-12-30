@@ -14,7 +14,7 @@ import (
 func TestResetStaleOTAStatus(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("EOPDS_CONFIG_DIR", dir)
-	for _, phase := range []string{"starting", "pulling", "prepared"} {
+	for _, phase := range []string{"helper", "starting", "pulling", "prepared"} {
 		if err := writeOTAStatus(phase, ""); err != nil {
 			t.Fatalf("writeOTAStatus(%s): %v", phase, err)
 		}

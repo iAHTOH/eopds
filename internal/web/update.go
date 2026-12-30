@@ -209,9 +209,17 @@ func (s *Server) handleUpdateApply(w http.ResponseWriter, r *http.Request) {
 			case errors.Is(err, ErrLocalImage), errors.Is(err, ErrDockerUnavailable):
 				code = http.StatusBadRequest
 			}
-			writeJSON(w, code, map[string]string{"error": otaErrorCode(err)})
+			tr := s.translatorFor(r)
+			reason := otaErrorCode(err)
+			message := tr("upd.flash." + reason)
+			if reason == "failed" || reason == "no_socket" {
+				message += " " + err.Error()
+				_ = storeOTAAttemptDetail(err.Error())
+			}
+			writeJSON(w, code, map[string]string{"error": reason, "message": message})
 			return
 		}
+		_ = storeOTAAttemptDetail("")
 		writeJSON(w, http.StatusAccepted, map[string]string{"status": "restarting", "mode": "docker"})
 		return
 	}

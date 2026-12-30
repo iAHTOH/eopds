@@ -3,13 +3,40 @@ package web
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
 
 	"github.com/iAHTOH/eopds/internal/platform/config"
 	"github.com/iAHTOH/eopds/internal/platform/version"
+	selfupdater "github.com/iAHTOH/go-selfupdater"
 )
+
+func TestUpdateProgressBeforeButtons(t *testing.T) {
+	srv := newUpdateTestServer(t, config.DefaultUpdateCheckInterval)
+	t.Setenv("EOPDS_CONFIG_DIR", srv.cfg.ConfigDir)
+	t.Setenv("IN_CONTAINER", "1")
+	t.Setenv("DOCKER_HOST", "tcp://127.0.0.1:1")
+	t.Setenv("EOPDS_SELF_CONTAINER_ID", fakeDockerSelfID)
+	t.Setenv("EOPDS_UPDATE_DOCKER", "1")
+	r := httptest.NewRequest(http.MethodGet, "/settings?sec=updates", nil)
+	data := srv.baseData(r)
+	data["Sec"] = "updates"
+	srv.updateData(r, data)
+	data["UpdStatus"] = selfupdater.Status{InContainer: true, UpdateAvailable: true, LatestVersion: "1.2.3"}
+	w := httptest.NewRecorder()
+	srv.render(w, r, "settings", data)
+	body := w.Body.String()
+	progress := strings.Index(body, `id="upd-restart"`)
+	apply := strings.Index(body, `id="upd-apply-form"`)
+	if progress < 0 || apply < 0 || progress > apply {
+		t.Errorf("индикатор должен идти до кнопки обновления: %d / %d", progress, apply)
+	}
+	if !strings.Contains(body, `data-instance="`+instanceID+`"`) || !strings.Contains(body, `data-previous="`+version.Version+`"`) {
+		t.Error("для отслеживания без перехода нужны исходные процесс и версия")
+	}
+}
 
 // После OTA меняется URL страницы, но ссылки префикса /static остаются рабочими.
 func TestUpdatesPageWithCacheBustKeepsCSS(t *testing.T) {
