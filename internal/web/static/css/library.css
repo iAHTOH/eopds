@@ -80,7 +80,7 @@ table.lib-index span { margin-left: .4rem; }
   font-weight: 600;
   font-size: 14px;
 }
-.welcome-links a:last-child { background: transparent; color: inherit; border: 1px solid #ac998b; }
+.welcome-links a:not(:first-child) { background: transparent; color: inherit; border: 1px solid #ac998b; }
 .welcome-links a:hover { background: #ffd5a1; color: #291a11; border-color: transparent; }
 .welcome-copy a:focus-visible { outline-color: #fff; }
 .portal .home-about { margin: 24px auto; max-width: 74ch; overflow-wrap: anywhere; }

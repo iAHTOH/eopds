@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Форум поддержки / Support forum
+    url: https://eopds.ru/
+    about: Вопросы, помощь и обсуждение EOPDS / Questions, help and community discussions
+  - name: Документация / Documentation
+    url: https://github.com/iAHTOH/eopds/tree/master/docs
+    about: Руководство пользователя и администратора / User and administrator guide

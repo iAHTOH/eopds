@@ -42,11 +42,10 @@
     </div>
     {{end}}
   </form>
-  {{if .MailReady}}
   <p class="muted small" style="margin-top:12px">
-    <a href="/reset">{{T "login.forgot"}}</a>
+    {{if .MailReady}}<a href="/reset">{{T "login.forgot"}}</a> &middot; {{end}}
+    <a href="https://eopds.ru/" target="_blank" rel="noopener">{{T "login.support"}}</a>
   </p>
-  {{end}}
 </div>
 <script nonce="{{.CSPNonce}}">
 (function () {

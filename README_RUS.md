@@ -1,6 +1,6 @@
 # EOPDS — Easy OPDS
 
-[Попробовать демо](https://demo.eopds.ru/) · [English](README.md) · [Документация](docs/README.md) · [Последний релиз](https://github.com/iAHTOH/eopds/releases/latest)
+[Попробовать демо](https://demo.eopds.ru/) · [Форум поддержки](https://eopds.ru/) · [English](README.md) · [Документация](docs/README.md) · [Последний релиз](https://github.com/iAHTOH/eopds/releases/latest)
 
 **Личная электронная библиотека на вашем сервере.** Соберите FB2, EPUB, PDF, DjVu, офисные документы и другие форматы,
 в том числе ZIP-архивы, в одном каталоге, читайте в браузере, подключайте OPDS-читалки и получайте
@@ -73,6 +73,12 @@
 | **WhatsApp** | Откройте **Настройки → WhatsApp** и отсканируйте QR-код как связанное устройство. Читатель открывает **Профиль → WhatsApp** и отправляет одноразовый код в чат. [Настройка WhatsApp](docs/guide/whatsapp.md) |
 
 [Развёртывание публичного демо](docs/deploy/demo.md)
+
+## Поддержка и сообщество
+
+Вопросы, опыт использования и обсуждение EOPDS — на [форуме поддержки](https://eopds.ru/).
+Об ошибках и предложениях пишите в [GitHub Issues](https://github.com/iAHTOH/eopds/issues);
+об уязвимостях сообщайте приватно, как описано в [SECURITY.md](SECURITY.md).
 
 ## Лицензия
 

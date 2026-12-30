@@ -1,6 +1,6 @@
 # EOPDS — Easy OPDS
 
-[Live demo](https://demo.eopds.ru/) · [Русский](README_RUS.md) · [Documentation in Russian](docs/README.md) · [Latest release](https://github.com/iAHTOH/eopds/releases/latest)
+[Live demo](https://demo.eopds.ru/) · [Support forum](https://eopds.ru/) · [Русский](README_RUS.md) · [Documentation in Russian](docs/README.md) · [Latest release](https://github.com/iAHTOH/eopds/releases/latest)
 
 **A personal ebook library on your own server.** Bring FB2, EPUB, PDF, DjVu, Office documents and other ebook formats,
 including ZIP archives, into one catalogue. Read in your browser, connect an OPDS app,
@@ -73,6 +73,12 @@ personal bookshelf.
 | **WhatsApp** | Open **Settings → WhatsApp** and scan the QR code as a linked device. Readers go to **Profile → WhatsApp** and send a one-time code to the chat. [WhatsApp setup guide](docs/guide/whatsapp.md) |
 
 [Deploy a public demo (Russian)](docs/deploy/demo.md)
+
+## Support and community
+
+Ask questions, share experience and discuss EOPDS on the [support forum](https://eopds.ru/).
+Bug reports and feature requests are welcome in [GitHub Issues](https://github.com/iAHTOH/eopds/issues);
+please report security issues privately as described in [SECURITY.md](SECURITY.md).
 
 ## License
 

@@ -1103,6 +1103,21 @@ input[type=file]:focus-visible::file-selector-button {
 .footer-link { color: inherit; text-decoration: none; }
 .footer-link:hover { color: var(--accent); }
 
+.footer-support {
+  max-width: 980px;
+  margin: 0 auto;
+  padding: 0 20px 18px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  align-items: center;
+  color: var(--muted);
+  font-size: 12px;
+}
+.footer-support a { color: var(--muted); text-decoration: none; }
+.footer-support a:hover { color: var(--accent); }
+.portal .footer-support { max-width: 1180px; }
+
 @media (max-width: 480px) {
   .card {
     padding: 20px;

@@ -17,7 +17,7 @@
 
 .help-hero-body { min-width: 0; }
 .help-hero-body h1 { margin: 0 0 8px; }
-.help-hero-actions { margin: 12px 0 0; }
+.help-hero-actions { margin: 12px 0 0; display: flex; flex-wrap: wrap; gap: 8px; }
 
 .help-group {
   margin: 22px 0 4px;
