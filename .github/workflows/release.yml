@@ -44,3 +44,26 @@ jobs:
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  forum:
+    needs: release
+    if: github.repository == 'iAHTOH/eopds' && !contains(github.ref_name, '-')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    concurrency: forum-${{ github.ref }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Получить описание опубликованной версии
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release view "$GITHUB_REF_NAME" --json tagName,isDraft,isPrerelease,body > "$RUNNER_TEMP/release.json"
+      - name: Подготовить новость и список инструкций для проверки
+        env:
+          FORUM_TOKEN: ${{ secrets.FORUM_TOKEN }}
+        run: node .github/scripts/forum.mjs --publish < "$RUNNER_TEMP/release.json"

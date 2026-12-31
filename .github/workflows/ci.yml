@@ -37,6 +37,12 @@ jobs:
       - name: go test
         run: go test -count=1 ./...
 
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Проверка публикации новостей
+        run: node --test .github/scripts/forum.test.mjs
+
   docker:
     name: docker build
     runs-on: ubuntu-latest
