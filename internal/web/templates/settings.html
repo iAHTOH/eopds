@@ -35,7 +35,7 @@
 <header class="card-head">
   <h1>{{T "settings.nav_users"}}</h1>
   <p class="muted">{{T "settings.users_subtitle"}}</p>
-  <p class="help-more"><a href="/help/admin/users#settings-users">{{T "help.more"}}</a></p>
+  <p class="help-more"><a href="/help/admin/users#settings-users">{{T "help.more"}}</a> {{template "forum_guide" 16}}</p>
 </header>
 
 {{if .GeneratedPassword}}
@@ -304,7 +304,7 @@
 <header class="card-head">
   <h1>{{T "settings.nav_scan"}}</h1>
   <p class="muted">{{T "settings.scan_subtitle"}}</p>
-  <p class="help-more"><a href="/help/admin/scanner#settings-scan">{{T "help.more"}}</a></p>
+  <p class="help-more"><a href="/help/admin/scanner#settings-scan">{{T "help.more"}}</a> {{template "forum_guide" 15}}</p>
 </header>
 
 <!-- Строка каталога сканирования: минус (удалить) и плюс (добавить) стоят
@@ -854,7 +854,7 @@
 <header class="card-head">
   <h1>{{T "settings.nav_mail"}}</h1>
   <p class="muted">{{T "settings.mail_subtitle"}}</p>
-  <p class="help-more"><a href="/help/guide/mail#settings-mail">{{T "help.more"}}</a></p>
+  <p class="help-more"><a href="/help/guide/mail#settings-mail">{{T "help.more"}}</a> {{template "forum_guide" 28}}</p>
 </header>
 
 <div class="mail-status">
@@ -974,7 +974,7 @@
 <header class="card-head">
   <h1>{{T "settings.nav_telegram"}}</h1>
   <p class="muted">{{T "telegram.admin.subtitle"}}</p>
-  <p class="help-more"><a href="/help/guide/telegram#settings-telegram">{{T "help.more"}}</a></p>
+  <p class="help-more"><a href="/help/guide/telegram#settings-telegram">{{T "help.more"}}</a> {{template "forum_guide" 26}} {{template "forum_bot"}}</p>
 </header>
 
 {{if .TelegramNotice}}<div class="alert alert-ok" role="status">{{T .TelegramNotice}}</div>{{end}}
@@ -1058,7 +1058,7 @@
 <header class="card-head">
   <h1>WhatsApp</h1>
   <p class="muted">{{T "whatsapp.admin.subtitle"}}</p>
-  <p class="help-more"><a href="/help/guide/whatsapp#settings-whatsapp">{{T "help.more"}}</a></p>
+  <p class="help-more"><a href="/help/guide/whatsapp#settings-whatsapp">{{T "help.more"}}</a> {{template "forum_guide" 27}} {{template "forum_bot"}}</p>
 </header>
 
 {{if .WhatsAppError}}<div class="alert" role="alert">{{T .WhatsAppError}}</div>{{end}}
@@ -1101,7 +1101,7 @@
 <header class="card-head">
   <h1>{{T "settings.nav_speech"}}</h1>
   <p class="muted">{{T "speech.subtitle"}}</p>
-  <p class="help-more"><a href="/help/guide/speech#settings-speech">{{T "help.more"}}</a></p>
+  <p class="help-more"><a href="/help/guide/speech#settings-speech">{{T "help.more"}}</a> {{template "forum_guide" 23}}</p>
 </header>
 
 {{if .SpeechFlash}}<div class="alert alert-ok" role="status">{{T "speech.saved"}}</div>{{end}}
@@ -1174,7 +1174,7 @@
 <header class="card-head">
   <h1>{{T "settings.nav_updates"}}</h1>
   <p class="muted">{{T "upd.subtitle"}}</p>
-  <p class="help-more"><a href="/help/admin/self-update#settings-updates">{{T "help.more"}}</a></p>
+  <p class="help-more"><a href="/help/admin/self-update#settings-updates">{{T "help.more"}}</a> {{template "forum_guide" 18}}</p>
 </header>
 
 {{$flash := .UpdFlash}}
@@ -1318,7 +1318,7 @@
   {{if .IsAdmin}}
   <p class="muted">{{T "settings.log_subtitle"}}</p>
   {{end}}
-  <p class="help-more"><a href="/help/admin/logging#settings-log">{{T "help.more"}}</a></p>
+  <p class="help-more"><a href="/help/admin/logging#settings-log">{{T "help.more"}}</a> {{template "forum_guide" 19}}</p>
 </header>
 
 {{if .IsAdmin}}
@@ -1369,6 +1369,33 @@
 
 {{if .ShowEvents}}
 <section id="system-events" aria-labelledby="events-title">
+  <details class="support-request">
+    <summary>{{T "support.prepare"}}</summary>
+    <p class="muted">{{T "support.notice"}}</p>
+    <textarea id="support-draft" rows="10" aria-label="{{T "support.prepare"}}" autocomplete="off">Easy OPDS {{.Version}} · {{if .SupportContainer}}{{T "support.container"}}{{else}}{{T "support.binary"}}{{end}} · {{.SupportDB}}
+{{T "support.fields"}}{{if .SupportEvents}}
+{{T "dash.events"}}:{{.SupportEvents}}{{end}}</textarea>
+    <div class="form-actions">
+      <button type="button" class="btn btn-accent" id="support-copy" data-ok="{{T "users.copied"}}" data-failed="{{T "support.manual"}}">{{T "support.copy"}}</button>
+      <a href="https://eopds.ru/category/5" target="_blank" rel="noopener noreferrer">{{T "help.forum"}}</a>
+      <a href="https://eopds.ru/category/6" target="_blank" rel="noopener noreferrer">{{T "support.bug"}}</a>
+    </div>
+    <span role="status" class="muted"></span>
+  </details>
+  <script nonce="{{.CSPNonce}}">
+    document.getElementById('support-copy').addEventListener('click', async function () {
+      const field = document.getElementById('support-draft');
+      const status = this.closest('details').querySelector('[role="status"]');
+      try {
+        await navigator.clipboard.writeText(field.value);
+        status.textContent = this.dataset.ok;
+      } catch {
+        field.focus();
+        field.select();
+        status.textContent = this.dataset.failed;
+      }
+    });
+  </script>
   <header class="events-head">
     <h2 class="section-title" id="events-title">{{T "dash.events"}}</h2>
     <a class="dl-link" href="/dashboard/events/download">{{T "dash.events_download"}}</a>
@@ -1393,7 +1420,7 @@
 <header class="card-head">
   <h1>{{T "settings.nav_backup"}}</h1>
   <p class="muted">{{T "bk.subtitle"}}</p>
-  <p class="help-more"><a href="/help/admin/backup#settings-backup">{{T "help.more"}}</a></p>
+  <p class="help-more"><a href="/help/admin/backup#settings-backup">{{T "help.more"}}</a> {{template "forum_guide" 17}}</p>
 </header>
 
 {{$flash := .BackupFlash}}

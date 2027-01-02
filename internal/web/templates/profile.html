@@ -156,6 +156,7 @@
 {{if .OPDSURL}}
 <div class="card settings-content" id="opds">
   <h2 class="section-title">{{T "profile.opds_title"}}</h2>
+  <p class="help-more"><a href="https://eopds.ru/topic/24" target="_blank" rel="noopener noreferrer">{{T "support.guide"}}</a></p>
   {{if .OPDSNotice}}<div class="alert alert-ok" role="status">{{T .OPDSNotice}}</div>{{end}}
   {{if .OPDSError}}<div class="alert" role="alert">{{T .OPDSError}}</div>{{end}}
   <ol>

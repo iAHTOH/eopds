@@ -1,6 +1,24 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { hash } from 'node:crypto';
 import { announce } from './forum.mjs';
+import * as forum from './forum-guides.mjs';
+
+test('замена статуса сохраняет метки и исключает конфликтующие статусы', () => {
+  assert.deepEqual(forum.statusTags(['zip', 'новый', 'в работе'], 'решено'), ['zip', 'решено']);
+  assert.throws(() => forum.statusTags(['zip'], 'неизвестно'));
+  assert.throws(() => forum.statusTags(['zip','fb2','nas','docker','epub'], 'новый'));
+});
+
+test('синхронизация меняет только исходный пост и отклоняет чужую правку', () => {
+  const topic = { tid: 6, cid: 3, mainPid: 7, posts: [{ pid: 9 }], title: 'Навигатор', tags: [{value: 'форум'}] };
+  const previous = hash('sha256', 'старый текст');
+  const plan = forum.editGuide(topic, 'старый текст', previous, 'новый текст');
+  assert.deepEqual(plan, { path: '/api/v3/posts/7', body: { content: 'новый текст', title: 'Навигатор', tags: ['форум'] } });
+  assert.equal(forum.editGuide(topic, 'новый текст', previous, 'новый текст'), null);
+  assert.throws(() => forum.editGuide(topic, 'правка автора', previous, 'новый текст'));
+  assert.throws(() => forum.editGuide({...topic, cid: 1}, 'старый текст', previous, 'после'));
+});
 
 const release = {
   tagName: 'v1.1.3', isDraft: false, isPrerelease: false,

@@ -1,0 +1,236 @@
+{
+  "docs/admin/install.md": {
+    "hash": "105b4bbb0a1f2df2a83bdb8fef5c07ba087d35ead5352bc9d2a3c03d7e7e8bc0",
+    "topics": [
+      "4",
+      "6",
+      "7",
+      "9",
+      "10",
+      "11",
+      "12",
+      "14",
+      "38"
+    ]
+  },
+  "docs/admin/backup.md": {
+    "hash": "c93502017554fb652fcabf2597abb93a14ceab8e84fd635e371fbaeb5ce8179b",
+    "topics": [
+      "4",
+      "6",
+      "7",
+      "9",
+      "17",
+      "36"
+    ]
+  },
+  "docs/admin/self-update.md": {
+    "hash": "88fa61b9ef858c47414f85a42425fd937a86a00a8d48fa87dfff8c4dab03a76f",
+    "topics": [
+      "4",
+      "6",
+      "7",
+      "17",
+      "18"
+    ]
+  },
+  "docs/deploy/docker.md": {
+    "hash": "d5655fa2ec6c90dc464cb942057ab26d38ff2560bba2d115a9471f4193bb7778",
+    "topics": [
+      "4",
+      "6",
+      "18"
+    ]
+  },
+  "docs/deploy/proxy.md": {
+    "hash": "946343dc9ce82018af290a9b656fb1acf3d367b46b5ce27e71ce65682f2bd1cd",
+    "topics": [
+      "4",
+      "6",
+      "7",
+      "12",
+      "13"
+    ]
+  },
+  "docs/admin/scanner.md": {
+    "hash": "646dab03c9a5bc31d5027d3fe2739b549c66ba233dd1512576390b8895bd5f67",
+    "topics": [
+      "6",
+      "7",
+      "15",
+      "38"
+    ]
+  },
+  "docs/admin/users.md": {
+    "hash": "294014971062a124a4f3d2598e290b4bae7702ef021e319aba5091be5b898696",
+    "topics": [
+      "6",
+      "7",
+      "16"
+    ]
+  },
+  "docs/guide/library.md": {
+    "hash": "1cc5946e6a087d927776ea3ee27e6a9e4af563aa87b6ad75a235c8891289c96a",
+    "topics": [
+      "6",
+      "16",
+      "20",
+      "21",
+      "29"
+    ]
+  },
+  "docs/guide/reader.md": {
+    "hash": "c75feb910dd580a4503e99652f6419dd1c0b355973964219e58bfa5b2c15f6a1",
+    "topics": [
+      "6",
+      "7",
+      "21",
+      "22",
+      "23"
+    ]
+  },
+  "docs/guide/speech.md": {
+    "hash": "996abeb702fde7ad0beff507170504bd4fe0c8e1fd6e733fb4b02c5e7050367b",
+    "topics": [
+      "6",
+      "7",
+      "23",
+      "37"
+    ]
+  },
+  "docs/guide/opds.md": {
+    "hash": "31087b7ee98953b6dd7045347b936147a5ae4c62059e64c740a559469c80a73c",
+    "topics": [
+      "6",
+      "7",
+      "13",
+      "24",
+      "25"
+    ]
+  },
+  "docs/guide/epub.md": {
+    "hash": "73ca1c431ccdb7eee40a9a634747999267eb89f94320694c3d430deac87e87b1",
+    "topics": [
+      "6",
+      "25"
+    ]
+  },
+  "docs/guide/telegram.md": {
+    "hash": "f87954804a3dbbbf101e4eed84b55da7a7cb91fbbb4f3d5fc99312a8f8bf156e",
+    "topics": [
+      "6",
+      "7",
+      "26",
+      "29"
+    ]
+  },
+  "docs/guide/whatsapp.md": {
+    "hash": "61cded65ff756f179460f42d02231404cf296b918f447665d26dd3040efd5eec",
+    "topics": [
+      "6",
+      "7",
+      "27",
+      "29"
+    ]
+  },
+  "docs/guide/profile-settings.md": {
+    "hash": "5648c7924173249ca9cc308c7d89fed9a671d098209b52494e238fa6bf6cd840",
+    "topics": [
+      "6",
+      "22",
+      "24",
+      "35"
+    ]
+  },
+  "docs/guide/mail.md": {
+    "hash": "a16d2817b25ec25ee232cfc8cf2ecf100d4ce5f1d3c6747e1133370710ba30a0",
+    "topics": [
+      "6",
+      "16",
+      "28"
+    ]
+  },
+  "docs/guide/messages.md": {
+    "hash": "f852d4373ca63a5ef3e97a9518e62b8fb7b6e0b3b88fe8841c0da342802eed2e",
+    "topics": [
+      "6",
+      "35"
+    ]
+  },
+  "docs/admin/logging.md": {
+    "hash": "765fefc4d1f0eb1c3cd69a2a88e54c39770cbc8d7e2e86d02d262265f48f5e10",
+    "topics": [
+      "6",
+      "7",
+      "14",
+      "19"
+    ]
+  },
+  "docs/admin/system-events.md": {
+    "hash": "5fc3d3fedad4c82f481b135bc71c267071247de8f38db253f6b7fd6515ff9836",
+    "topics": [
+      "6",
+      "15",
+      "19",
+      "34"
+    ]
+  },
+  "docs/admin/cli.md": {
+    "hash": "df7f4ec9dc2b196cc478abbfa86924e63ae339c45456fc1a84176e89d40ebe22",
+    "topics": [
+      "6",
+      "33"
+    ]
+  },
+  "docs/admin/api.md": {
+    "hash": "c2f6e714e0d02fe68b3326d954d55a1bbb24d4b707c81f5b8c22f4fb8c6228aa",
+    "topics": [
+      "6",
+      "33"
+    ]
+  },
+  "docs/admin/i18n-themes.md": {
+    "hash": "43fd0e7ae3289999c7050ab9b9b1425ae3773b9b1179e4a2d151187a8c51b1ca",
+    "topics": [
+      "6"
+    ]
+  },
+  "docs/deploy/configuration.md": {
+    "hash": "4ed462c2f56f0f5d21e8b07162a348ba2531bf477916cd28ec67dc5d906a3c7f",
+    "topics": [
+      "6",
+      "10",
+      "11"
+    ]
+  },
+  "docs/architecture.md": {
+    "hash": "ff2e84776d478e1bf7a32351c621858accf7ca3a0c5872d522131887b5383c24",
+    "topics": [
+      "6"
+    ]
+  },
+  "docs/db-schema.md": {
+    "hash": "c7ab4bc8be14534558151e0bd270793c25bc363096817421c70777581511a0a3",
+    "topics": [
+      "6"
+    ]
+  },
+  "docs/versioning.md": {
+    "hash": "e7627abcb0462a418767fa18f38f1ca2472ce942e3e11db6419825618f8834c9",
+    "topics": [
+      "6"
+    ]
+  },
+  "docs/roadmap.md": {
+    "hash": "c2d1180666416bfd28cd77040faadb4799113ef408b40f57a50ad9eb634c5065",
+    "topics": [
+      "6"
+    ]
+  },
+  "docs/README.md": {
+    "hash": "77b8de02c040258db591646cba194b4a6adca3270d0d6098c7d2dabce160e179",
+    "topics": [
+      "6"
+    ]
+  }
+}

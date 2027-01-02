@@ -166,6 +166,25 @@ func (s *Server) addEventsData(r *http.Request, data map[string]any, st store.St
 		return
 	}
 	data["ShowEvents"] = true
+	data["SupportContainer"] = updateInContainer()
+	data["SupportDB"] = string(s.cfg.DBType)
+	// В публичный черновик не переносим аргументы, сообщения и имена.
+	var summary strings.Builder
+	n := 0
+	for _, ev := range evs {
+		if ev.Level != store.EventError && ev.Level != store.EventWarn {
+			continue
+		}
+		switch ev.Category {
+		case "scan.error", "scan.empty_file", "mail.error", "mail.verify_failed", "auth.login_failed":
+			summary.WriteString("\n" + time.UnixMilli(ev.TS).UTC().Format(time.RFC3339) + " " + ev.Level + " " + ev.Category)
+			n++
+		}
+		if n == 5 {
+			break
+		}
+	}
+	data["SupportEvents"] = summary.String()
 	data["Events"] = eventViews(evs, tr, time.Local)
 	data["EventsLimit"] = displayEventsLimit
 	data["EventsTotal"], _ = st.CountSystemEvents(r.Context())

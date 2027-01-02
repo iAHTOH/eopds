@@ -256,9 +256,14 @@ a:hover {
   font-size: 13px;
 }
 
-.help-more a::after {
+.help-more a:first-child::after {
   content: " \2192";
 }
+.settings-wrap .help-more a { display: block; }
+.support-request { margin-top: 20px; border-inline-start: 3px solid var(--accent); padding-inline-start: 14px; }
+.support-request summary { cursor: pointer; color: var(--accent); font-weight: 600; }
+.support-request .muted, .support-request textarea { margin-top: 10px; }
+.support-request .form-actions { justify-content: flex-start; align-items: center; flex-wrap: wrap; }
 
 .muted {
   color: var(--muted);

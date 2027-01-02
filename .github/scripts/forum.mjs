@@ -68,7 +68,10 @@ async function request(path, topic) {
   return response.json();
 }
 
-if (import.meta.main) {
+if (import.meta.main && ['--check', '--review', '--audit', '--sync', '--status'].includes(process.argv[2])) {
+  const { run } = await import('./forum-guides.mjs');
+  await run(process.argv.slice(2));
+} else if (import.meta.main) {
   const version = readFileSync('VERSION', 'utf8').trim();
   const release = JSON.parse(readFileSync(0, 'utf8'));
   const { topic, review } = await announce(release, version);

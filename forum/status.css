@@ -1,0 +1,13 @@
+/* NodeBB Harmony: состояние заявки остаётся читаемым без различения цветов. */
+.tag:is([data-tag="новый"], [data-tag="уточнение"]) {
+  background-color: #fff1c4 !important;
+  color: #694000 !important;
+}
+.tag:is([data-tag="подтверждено"], [data-tag="в работе"]) {
+  background-color: #daedff !important;
+  color: #123e70 !important;
+}
+.tag:is([data-tag="решено"], [data-tag="исправлено"]) {
+  background-color: #d7f4e3 !important;
+  color: #125138 !important;
+}

@@ -42,6 +42,8 @@ jobs:
           node-version: 24
       - name: Проверка публикации новостей
         run: node --test .github/scripts/forum.test.mjs
+      - name: Сверка глав и инструкций форума
+        run: node .github/scripts/forum.mjs --check
 
   docker:
     name: docker build
