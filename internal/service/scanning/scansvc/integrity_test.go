@@ -2,6 +2,7 @@ package scansvc
 
 import (
 	"archive/zip"
+	"bytes"
 	"context"
 	"io"
 	"os"
@@ -72,6 +73,60 @@ func TestIncompleteZipIsRetried(t *testing.T) {
 		first.BooksCreated, first.ImportErrors, second.Skipped, second.ImportErrors)
 	if first.BooksCreated != 1 || first.ImportErrors != 1 || second.Skipped != 0 || second.ImportErrors != 1 {
 		t.Fatal("an incomplete archive must be retried")
+	}
+}
+
+func TestLargeFB2DoesNotPreventZipCheckpoint(t *testing.T) {
+	root := t.TempDir()
+	st := newScanStoreWithRoot(t, root)
+	var archive bytes.Buffer
+	zw := zip.NewWriter(&archive)
+	small, err := zw.Create("small.fb2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.WriteString(small, reviewFB2("Рассказ")); err != nil {
+		t.Fatal(err)
+	}
+	large, err := zw.Create("books/large.fb2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const head = `<FictionBook><description><title-info><book-title>Атлас</book-title><lang>ru</lang></title-info></description><body><section><p>`
+	const tail = `</p></section></body></FictionBook>`
+	if _, err := io.WriteString(large, head); err != nil {
+		t.Fatal(err)
+	}
+	// Книга больше всего бюджета распаковки ZIP (128 МиБ).
+	const bodyMiB = 137
+	block := bytes.Repeat([]byte("A"), 1<<20)
+	for range bodyMiB {
+		if _, err := large.Write(block); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := io.WriteString(large, tail); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "shelf.zip"), archive.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	opts := Options{Roots: []string{root}, Workers: 2, Zip: true}
+	first, second := reviewRun(t, st, opts), reviewRun(t, st, opts)
+	if first.BooksCreated != 2 || first.ImportErrors != 0 || second.Skipped != 1 || second.BooksFound != 0 || second.ImportErrors != 0 {
+		t.Fatalf("первый скан: %+v; повторный: %+v", first, second)
+	}
+	book, err := st.GetBook(t.Context(), bookIDByTitle(t, st, "Атлас"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantSize := int64(len(head) + bodyMiB*len(block) + len(tail))
+	if book.SizeBytes != wantSize || book.Filename != "books/large.fb2" || book.Lang != "ru" {
+		t.Fatalf("неверные данные большой книги: %+v", book)
 	}
 }
 

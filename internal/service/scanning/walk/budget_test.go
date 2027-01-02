@@ -5,10 +5,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
+	"testing/iotest"
 	"time"
 )
 
@@ -16,6 +19,34 @@ func TestReadZipEntryRejectsOversizedHeader(t *testing.T) {
 	f := &zip.File{FileHeader: zip.FileHeader{UncompressedSize64: maxZipEntry + 1}}
 	if _, _, err := readZipEntry(context.Background(), f); err == nil {
 		t.Fatal("ожидалась ошибка для записи сверх лимита размера")
+	}
+}
+
+func TestLargeFB2MetadataKeepsReadErrors(t *testing.T) {
+	// После <FictionBook> парсер допускает неполный XML, но ошибка чтения
+	// не должна превращать оборванный заголовок в успешный импорт.
+	const start = `<FictionBook><description><title-info><book-title>Атлас</book-title>`
+	for _, cause := range []error{io.ErrUnexpectedEOF, zip.ErrChecksum, context.Canceled} {
+		src := io.MultiReader(strings.NewReader(start), iotest.ErrReader(cause))
+		if _, err := readLargeFB2Metadata(t.Context(), src); !errors.Is(err, cause) {
+			t.Errorf("ожидалась ошибка %v, получено %v", cause, err)
+		}
+	}
+	if got := zipReadBudget.usedTokens(); got != 0 {
+		t.Fatalf("после ошибок занято %d токенов", got)
+	}
+}
+
+func TestLargeFB2MetadataStopsAtLimit(t *testing.T) {
+	src := strings.NewReader(`<FictionBook><description>` + strings.Repeat(" ", 3<<20) + `</description></FictionBook>`)
+	if _, err := readLargeFB2Metadata(t.Context(), src); err == nil {
+		t.Fatal("незавершённое описание принято за полное")
+	}
+	if read := src.Size() - int64(src.Len()); read > 2<<20 {
+		t.Fatalf("прочитано %d байт, лимит заголовка 2 МиБ", read)
+	}
+	if got := zipReadBudget.usedTokens(); got != 0 {
+		t.Fatalf("после превышения лимита занято %d токенов", got)
 	}
 }
 

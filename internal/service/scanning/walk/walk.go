@@ -487,9 +487,8 @@ func emitFileBook(j job, opts Options, em *emit.Emitter, log *logx.Logger, stats
 
 // processZip открывает архив и отправляет его записи на разбор.
 //
-// Здесь только чтение и распаковка в память: разбор XML делает пул
-// разборщиков. Так воркер, занятый распаковкой (а она в 150 раз дороже
-// разбора), не простаивает на XML, и наоборот.
+// Обычные FB2 распаковываем в память и передаём пулу разборщиков.
+// У крупных книг читаем метаданные прямо из потока, пока архив открыт.
 func processZip(j job, opts Options, em *emit.Emitter, log *logx.Logger, stats *Stats, extSet map[string]struct{}, entries chan<- zipEntry) {
 	// rel_path для книг внутри ZIP — путь к каталогу с архивом.
 	archiveRel := filepath.Join(j.relDir, j.name)
@@ -551,8 +550,8 @@ func processZip(j job, opts Options, em *emit.Emitter, log *logx.Logger, stats *
 			em.Write(meta.Record{Kind: meta.KindEmptyFile, RelPath: archiveRel, ArchivePath: archiveRel, Filename: f.Name})
 			continue
 		}
-		if format != "fb2" {
-			parseOtherZipEntry(ctx, f, archiveRel, legacyFilename, format, em, log, stats)
+		if format != "fb2" || f.UncompressedSize64 > maxZipEntry {
+			parseStreamedZipEntry(ctx, f, archiveRel, legacyFilename, format, em, log, stats)
 			continue
 		}
 
@@ -639,18 +638,78 @@ func parseZipEntry(e zipEntry, opts Options, em *emit.Emitter, log *logx.Logger,
 	emitArchiveBook(e, parsed, em, stats)
 }
 
-func parseOtherZipEntry(ctx context.Context, f *zip.File, archive, legacy, format string, em *emit.Emitter, log *logx.Logger, stats *Stats) {
+func parseStreamedZipEntry(ctx context.Context, f *zip.File, archive, legacy, format string, em *emit.Emitter, log *logx.Logger, stats *Stats) {
+	var data meta.BookData
 	reader, err := f.Open()
+	if err == nil {
+		if format == "fb2" {
+			start := time.Now()
+			data, err = readLargeFB2Metadata(ctx, reader)
+			addNS(&stats.zipReadNS, time.Since(start))
+		} else {
+			data = readOtherMetadata(ctx, reader, int64(f.UncompressedSize64), format, archive+"/"+f.Name, log)
+		}
+		if closeErr := reader.Close(); err == nil && closeErr != nil {
+			err = fmt.Errorf("закрытие записи ZIP: %w", closeErr)
+		}
+	}
+	if ctx.Err() != nil {
+		return
+	}
 	if err != nil {
 		atomic.AddInt64(&stats.badBooks, 1)
+		log.Warnf("walk", "cannot read %s in %s: %v", f.Name, archive, err)
 		em.Write(meta.Record{Kind: meta.KindError, RelPath: archive, ArchivePath: archive, Filename: f.Name, Error: err.Error()})
 		return
 	}
-	defer reader.Close()
-	data := readOtherMetadata(ctx, reader, int64(f.UncompressedSize64), format, archive+"/"+f.Name, log)
-	if ctx.Err() == nil {
-		emitArchiveBook(zipEntry{key: contentkey.KeyZipEntry(f), archiveRel: archive, legacyFilename: legacy, name: f.Name, format: format, size: int64(f.UncompressedSize64)}, data, em, stats)
+	emitArchiveBook(zipEntry{key: contentkey.KeyZipEntry(f), archiveRel: archive, legacyFilename: legacy, name: f.Name, format: format, size: int64(f.UncompressedSize64)}, data, em, stats)
+}
+
+const maxFB2Header = 2 << 20
+
+// Парсер допускает частичный XML. Запоминаем ошибку источника отдельно,
+// чтобы при сбое распаковки не сохранить отпечаток всего архива.
+type fb2HeaderReader struct {
+	ctx context.Context
+	src io.LimitedReader
+	err error
+}
+
+func (r *fb2HeaderReader) Read(p []byte) (int, error) {
+	if r.err != nil {
+		return 0, r.err
 	}
+	if err := r.ctx.Err(); err != nil {
+		r.err = err
+		return 0, err
+	}
+	if r.src.N == 0 {
+		r.err = fmt.Errorf("заголовок FB2 превышает предел %d байт", maxFB2Header)
+		return 0, r.err
+	}
+	n, err := r.src.Read(p)
+	r.err = err
+	return n, err
+}
+
+// fb2.Parse останавливается на </description>. Ограничиваем и случай, когда
+// этого тега нет: тело книги и вложения могут занимать сотни мегабайт.
+func readLargeFB2Metadata(ctx context.Context, r io.Reader) (meta.BookData, error) {
+	tokens := zipReadBudget.tokensFor(maxFB2Header)
+	if err := zipReadBudget.acquireTokens(ctx, tokens); err != nil {
+		return meta.BookData{}, fmt.Errorf("резерв памяти для заголовка FB2: %w", err)
+	}
+	defer zipReadBudget.release(tokens)
+
+	header := &fb2HeaderReader{ctx: ctx, src: io.LimitedReader{R: r, N: maxFB2Header}}
+	data, err := fb2.Parse(header)
+	if header.err != nil {
+		return meta.BookData{}, fmt.Errorf("чтение заголовка FB2: %w", header.err)
+	}
+	if err != nil {
+		return meta.BookData{}, fmt.Errorf("разбор заголовка FB2: %w", err)
+	}
+	return data, nil
 }
 
 func emitArchiveBook(e zipEntry, data meta.BookData, em *emit.Emitter, stats *Stats) {
@@ -880,8 +939,7 @@ func parseBookBytes(data []byte, format string) (meta.BookData, error) {
 	return bookformat.ReadMetadata(context.Background(), format, bytes.NewReader(data), int64(len(data)))
 }
 
-// maxZipEntry ограничивает размер распаковываемой записи при сканировании:
-// для извлечения метаданных больше не нужно.
+// maxZipEntry ограничивает размер записи, распаковываемой в память целиком.
 const maxZipEntry = 64 << 20
 
 // zipMemoryBudget ограничивает суммарный объём одновременно удерживаемых
