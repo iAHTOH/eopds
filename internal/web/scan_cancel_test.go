@@ -20,8 +20,15 @@ func TestScanCancelStopsRunning(t *testing.T) {
 	tok, sess, csrfC := adminSession(t, srv)
 	form := url.Values{csrfFormField: {tok}}
 	w := doWithCookies(t, srv, http.MethodPost, "/scan/cancel", form, nil, sess, csrfC)
-	if w.Code != http.StatusSeeOther && w.Code != http.StatusOK {
-		t.Fatalf("ожидался редирект/200, получено %d: %s", w.Code, w.Body.String())
+	if w.Code != http.StatusSeeOther {
+		t.Fatalf("ожидался редирект 303, получено %d: %s", w.Code, w.Body.String())
+	}
+	loc, err := w.Result().Location()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loc.Path != "/settings" || loc.Query().Get("sec") != "scan" || loc.Fragment != "" {
+		t.Errorf("после отмены ожидался раздел сканирования без якоря, получено %q", loc)
 	}
 
 	select {

@@ -147,7 +147,7 @@ func (s *Server) handleScanStatus(w http.ResponseWriter, r *http.Request) {
 // Прерванный скан сохраняет уже импортированные книги (пачки коммитятся
 // по ходу), а итог пишется в scan.last как обычно.
 func (s *Server) handleScanCancel(w http.ResponseWriter, r *http.Request) {
-	back := "/settings?sec=scan&lang=" + resolveLang(r) + "#run"
+	back := "/settings?sec=scan&lang=" + resolveLang(r)
 	if r.Header.Get("Accept") == "application/json" ||
 		strings.HasPrefix(r.Header.Get("Content-Type"), "application/x-www-form-urlencoded") && r.PostFormValue("json") == "1" {
 		ok := s.scan.cancelScan()

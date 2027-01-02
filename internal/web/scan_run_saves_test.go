@@ -10,6 +10,43 @@ import (
 	"testing"
 )
 
+// Прогресс расположен выше кнопки запуска. Якорь в редиректе уводит
+// страницу вниз и скрывает от сервера параметры, дописанные после него.
+func TestScanRunRedirect(t *testing.T) {
+	root := t.TempDir()
+	for _, tc := range []struct {
+		name, path, wantErr string
+	}{
+		{"start", root, ""},
+		{"missing", filepath.Join(root, "missing"), "no_dir"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, _ := newTestServer(t)
+			srv.cfg.ConfigDir = t.TempDir()
+			tok, sess, csrfC := adminSession(t, srv)
+			form := url.Values{csrfFormField: {tok}, "path": {tc.path}}
+			w := doWithCookies(t, srv, http.MethodPost, "/scan/run?lang=ru", form, nil, sess, csrfC)
+			if err := srv.WaitBackground(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if w.Code != http.StatusSeeOther {
+				t.Fatalf("ожидался редирект 303, получено %d", w.Code)
+			}
+			loc, err := w.Result().Location()
+			if err != nil {
+				t.Fatal(err)
+			}
+			q := loc.Query()
+			if loc.Path != "/settings" || q.Get("sec") != "scan" || q.Get("lang") != "ru" || loc.Fragment != "" {
+				t.Errorf("ожидался раздел сканирования без прокрутки к якорю, получено %q", loc)
+			}
+			if q.Get("scan_err") != tc.wantErr {
+				t.Errorf("ожидалось scan_err=%q, получено %q", tc.wantErr, loc)
+			}
+		})
+	}
+}
+
 func TestScanRunSavesInputs(t *testing.T) {
 	srv, st := newTestServer(t)
 	ctx := context.Background()

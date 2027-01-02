@@ -23,7 +23,7 @@ var defaultScanExts = bookformat.Extensions()
 func (s *Server) handleScanRun(w http.ResponseWriter, r *http.Request) {
 	_ = r.ParseForm()
 	fullRescan := r.PostFormValue("full") == "1"
-	back := "/settings?sec=scan&lang=" + resolveLang(r) + "#run"
+	back := "/settings?sec=scan&lang=" + resolveLang(r)
 
 	st := s.getStore()
 	if st == nil {
